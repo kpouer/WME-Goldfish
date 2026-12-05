@@ -1,0 +1,8 @@
+{
+  "name": "goldfish",
+  "private": true,
+  "description": "Goldfish userscript for the Waze Map Editor (dev tooling only: SDK typings for IDE completion)",
+  "devDependencies": {
+    "wme-sdk-typings": "https://web-assets.waze.com/wme_sdk_docs/production/latest/wme-sdk-typings.tgz"
+  }
+}
