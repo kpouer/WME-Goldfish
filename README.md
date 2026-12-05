@@ -32,11 +32,11 @@ A node is useless when it joins exactly two segments with the same road type, st
 
 ### 3. Summary before applying
 
-No action writes anything directly. Clicking a button first shows a **summary** of the planned changes, by category, with an estimate of the scripted edits against the hourly cap. Clicking a line selects the segments concerned, and the planned segments are surrounded by a halo (its color is set in the WME *Scripts* tab, green by default). Nothing is changed until you click **Apply**. If the map changed in the meantime, the summary is recomputed.
+No action writes anything directly. Clicking a button first shows a **summary** of the planned changes, by category, with an estimate of the scripted edits against the hourly cap. Clicking a line selects the segments concerned, and the planned segments are surrounded by a halo (its color is set in the WME *Scripts* tab, green by default). Nothing is changed until you click **Apply**. If the map changed in the meantime, the summary is recomputed. The summary window is modal: while it is open, the map, the Save button and every WME keyboard shortcut (Save included) are blocked; Escape closes it.
 
-### 4. Report and undo
+### 4. Applying
 
-After applying, a report lists the changes made by type (a click selects the segments that still exist) and offers **Undo**, which reverts the whole run. Undo is refused if the map was edited since, and is no longer available after saving. Goldfish never saves anything by itself.
+During the run, the same window stays open (buttons disabled), then closes; a message gives the number of changes applied. The changes can be reverted with WME's own undo. Goldfish never saves anything by itself.
 
 ## Country rules
 
@@ -61,13 +61,13 @@ Functions that are the same in every country (not configurable):
 | ⛰ Remove "unpaved" | Unsaved segments only |
 | ⇄ Two-way | Unsaved segments only |
 | 〰 Remove useless shape points | All segments (selection or visible ones) |
-| Summary before applying, report, undo | Always active |
+| Summary before applying | Always active |
 
 How the hourly cap is counted:
 
 - Every modified object counts **once until it is saved**, whatever the number of actions on it. Deleting a short segment does not count (it was never saved).
 - A merge counts its segments, plus the segment it creates.
-- The count is kept per country, over a sliding hour, and shared between WME tabs. Edits move from *pending* to the hour's count when you save; a complete undo releases them.
+- The count is kept per country, over a sliding hour, and shared between WME tabs. Edits move from *pending* to the hour's count when you save; they are dropped if every unsaved change is undone.
 - Before applying, the summary shows the estimated edits against what is left this hour. When the cap is reached during a run, the run stops, the following steps are skipped and a message is shown.
 
 Configuring a country (top of `goldfish.user.js`, by WME country code or country name):
@@ -89,7 +89,7 @@ Configuring a country (top of `goldfish.user.js`, by WME country code or country
 1. Draw or import segments, or select the ones to process.
 2. Open **▾** to choose the actions run by **Clean**, or click a single action button.
 3. Check the summary, then click **Apply**.
-4. Check the result (or **Undo**), then save in WME as usual. Goldfish never saves anything by itself.
+4. Check the result (WME undo reverts it), then save in WME as usual. Goldfish never saves anything by itself.
 
 ## Limitations
 

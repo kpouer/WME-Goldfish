@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.13.0
+// @version      0.14.0
 // @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. It can delete unsaved segments shorter than 1 m, remove their name and city, set them to Street type and two-way, remove the "unpaved" option, merge segments joined by a useless node and simplify their geometry; it also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation.
 // @description:fr  Goldfish un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Il peut supprimer les segments non enregistrés de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, retirer l'option « non bitumé », fusionner les segments reliés par un nœud inutile et simplifier leur géométrie ; il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation.
 // @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. It can delete unsaved segments shorter than 1 m, remove their name and city, set them to Street type and two-way, remove the "unpaved" option, merge segments joined by a useless node and simplify their geometry; it also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation.
@@ -81,11 +81,13 @@
     let quotaBlocked = false;
     /** True while Clean runs: reserved edits are not all written yet. */
     let cleanRunning = false;
-    /** Log of the current Clean run: change type -> { ids, extra }. */
+    /** Log of the current Clean run: change type -> { ids, extra, actions }. */
     let runLog = null;
-    /** Last undoable run: { log, beforeCount, afterCount, actions, freshKeys } (null if nothing to undo). */
-    let lastRun = null;
     let reportPanel;
+    /** Covers the page while the panel is open or a run is in progress (modal: no click on the map nor on Save). */
+    let reportBackdrop;
+    /** True while a summary or a run is being computed. */
+    let busyNow = false;
 
     /** Current result: [{ id, length, geometry }] (unsaved segments < MAX_LENGTH_M) */
     let shortSegments = [];
@@ -106,6 +108,7 @@
             planTitle: 'Goldfish : changements prévus',
             planNone: 'Aucun changement à faire',
             planApply: 'Appliquer',
+            planApplying: 'Goldfish : application en cours…',
             planDelete: (n) => `${n} segment(s) non enregistré(s) < ${MAX_LENGTH_M} m à supprimer`,
             planClean: (n) => `${n} segment(s) à passer sans nom ni ville`,
             planRoadType: (n) => `${n} segment(s) à passer en type Street`,
@@ -135,22 +138,10 @@
             geometryDesc: `Sur la sélection, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse, puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées).`,
             descNote: 'Un résumé des changements est affiché avant toute modification.',
             mergeFailed: (msg) => `Goldfish : fusion impossible (${msg})`,
-            reportTitle: 'Goldfish : changements effectués',
-            reportNone: 'Aucun changement',
-            reportStopped: 'Interrompu : plafond horaire atteint',
+            appliedDone: (n) => `Goldfish : ${n} changement(s) appliqué(s) (annulables avec l'annulation de WME)`,
+            appliedStopped: (n) => `Goldfish : interrompu, plafond horaire atteint (${n} changement(s) appliqué(s))`,
             reportSelect: 'Cliquer pour sélectionner les segments encore présents',
-            undo: 'Annuler',
             close: 'Fermer',
-            undoDone: (n) => `Goldfish : ${n} action(s) annulée(s)`,
-            undoStale: 'Goldfish : la carte a été modifiée depuis, annulation impossible (utilisez l\'annulation de WME)',
-            undoFailed: 'Goldfish : annulation incomplète',
-            logDelete: (n) => `${n} segment(s) < ${MAX_LENGTH_M} m supprimé(s)`,
-            logClean: (n) => `${n} segment(s) passé(s) sans nom ni ville`,
-            logRoadType: (n) => `${n} segment(s) passé(s) en type Street`,
-            logUnpaved: (n) => `« Non bitumé » retiré sur ${n} segment(s)`,
-            logTwoWay: (n) => `${n} segment(s) passé(s) en double sens`,
-            logMerge: (n) => `${n} fusion(s) de segments (nœuds inutiles)`,
-            logGeometry: (n, p) => `${n} segment(s) simplifié(s) (${p} point(s) de forme retiré(s))`,
             quotaTitle: (name, used, limit, pending) => `${name} : ${used}/${limit} éditions scriptées sur la dernière heure (+ ${pending} en attente d'enregistrement)`,
             quotaCountry: (name) => `Pays : ${name} (pas de plafond d'éditions scriptées)`,
             quotaReached: (name, limit) => `Goldfish : plafond de ${limit} éditions scriptées par heure atteint (${name}), actions interrompues`,
@@ -165,6 +156,7 @@
             planTitle: 'Goldfish: planned changes',
             planNone: 'Nothing to change',
             planApply: 'Apply',
+            planApplying: 'Goldfish: applying…',
             planDelete: (n) => `${n} unsaved segment(s) < ${MAX_LENGTH_M} m to delete`,
             planClean: (n) => `${n} segment(s) to set to no name, no city`,
             planRoadType: (n) => `${n} segment(s) to set to Street type`,
@@ -194,22 +186,10 @@
             geometryDesc: `On the selection, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits, then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept).`,
             descNote: 'A summary of the changes is shown before anything is modified.',
             mergeFailed: (msg) => `Goldfish: merge failed (${msg})`,
-            reportTitle: 'Goldfish: changes made',
-            reportNone: 'No change',
-            reportStopped: 'Stopped: hourly limit reached',
+            appliedDone: (n) => `Goldfish: ${n} change(s) applied (can be undone with WME undo)`,
+            appliedStopped: (n) => `Goldfish: stopped, hourly limit reached (${n} change(s) applied)`,
             reportSelect: 'Click to select the segments that still exist',
-            undo: 'Undo',
             close: 'Close',
-            undoDone: (n) => `Goldfish: ${n} action(s) undone`,
-            undoStale: 'Goldfish: the map was edited since, cannot undo (use WME undo)',
-            undoFailed: 'Goldfish: undo incomplete',
-            logDelete: (n) => `${n} segment(s) < ${MAX_LENGTH_M} m deleted`,
-            logClean: (n) => `${n} segment(s) set to no name, no city`,
-            logRoadType: (n) => `${n} segment(s) set to Street type`,
-            logUnpaved: (n) => `"Unpaved" removed on ${n} segment(s)`,
-            logTwoWay: (n) => `${n} segment(s) set to two-way`,
-            logMerge: (n) => `${n} segment merge(s) (useless nodes)`,
-            logGeometry: (n, p) => `${n} segment(s) simplified (${p} shape point(s) removed)`,
             quotaTitle: (name, used, limit, pending) => `${name}: ${used}/${limit} scripted edits in the last hour (+ ${pending} pending save)`,
             quotaCountry: (name) => `Country: ${name} (no scripted-edit limit)`,
             quotaReached: (name, limit) => `Goldfish: hourly limit of ${limit} scripted edits reached (${name}), actions stopped`,
@@ -733,13 +713,28 @@
         document.addEventListener('click', () => setExpanded(false));
         window.addEventListener('resize', positionOptions);
 
-        // Report of the last run (changes made + undo).
+        // Modal backdrop below the panel: blocks clicks on the map, the toolbar and WME's Save button.
+        reportBackdrop = document.createElement('div');
+        reportBackdrop.id = `${SCRIPT_ID}-backdrop`;
+        Object.assign(reportBackdrop.style, {
+            display: 'none',
+            position: 'fixed',
+            inset: '0',
+            zIndex: 10001,
+            background: 'rgba(0,0,0,0.15)',
+        });
+        for (const type of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel']) {
+            reportBackdrop.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+        }
+        document.body.appendChild(reportBackdrop);
+
+        // Summary panel (planned changes, Apply).
         reportPanel = document.createElement('div');
         reportPanel.id = `${SCRIPT_ID}-report`;
         Object.assign(reportPanel.style, {
             display: 'none',
             position: 'fixed',
-            zIndex: 10000,
+            zIndex: 10002,
             minWidth: '220px',
             maxWidth: '420px',
             padding: '6px 10px',
@@ -751,7 +746,15 @@
             color: '#222',
         });
         reportPanel.addEventListener('click', (e) => e.stopPropagation());
+        // Keys allowed inside the panel (button activation) must not reach WME's shortcuts.
+        for (const type of ['keydown', 'keypress', 'keyup']) {
+            reportPanel.addEventListener(type, (e) => e.stopPropagation());
+        }
         document.body.appendChild(reportPanel);
+        // Modal: every keyboard shortcut (Save included, Ctrl/Cmd+S) is blocked while the panel is open.
+        for (const type of ['keydown', 'keypress', 'keyup']) {
+            window.addEventListener(type, blockKeysWhileModal, true);
+        }
 
         // Gives focus back to the map after a click: a button or checkbox that keeps focus blocks WME shortcuts.
         const releaseFocus = () => {
@@ -882,7 +885,7 @@
         updateQuotaLabel();
     }
 
-    // ------------------------------------------------- report, undo
+    // ------------------------------------------------- panel
 
     /** Records a successful change of the current run (one SDK write = one action). */
     function logChange(kind, ids, extra = 0) {
@@ -894,19 +897,37 @@
         runLog.set(kind, entry);
     }
 
-    const LOG_ORDER = [
-        ['delete', (e) => t('logDelete', e.ids.length)],
-        ['clean', (e) => t('logClean', e.ids.length)],
-        ['roadType', (e) => t('logRoadType', e.ids.length)],
-        ['unpaved', (e) => t('logUnpaved', e.ids.length)],
-        ['twoWay', (e) => t('logTwoWay', e.ids.length)],
-        ['merge', (e) => t('logMerge', e.actions)],
-        ['geometry', (e) => t('logGeometry', e.ids.length, e.extra)],
-    ];
-
     function hideReport() {
         if (reportPanel) reportPanel.style.display = 'none';
         clearHalo();
+        updateModal();
+    }
+
+    /** Modal while the panel is shown or a summary/run is in progress. */
+    function isModal() {
+        return busyNow || reportPanel?.style.display === 'block';
+    }
+
+    function updateModal() {
+        if (reportBackdrop) reportBackdrop.style.display = isModal() ? 'block' : 'none';
+    }
+
+    /** Keys that stay usable on the panel buttons (without modifier). */
+    const PANEL_KEYS = new Set(['Enter', ' ', 'Tab']);
+
+    /**
+     * Capture listener on window: while modal, blocks every key before WME sees it (Save shortcut included).
+     * Escape closes the panel (not during a run); Enter, Space and Tab still work on the panel buttons.
+     */
+    function blockKeysWhileModal(e) {
+        if (!isModal()) return;
+        if (e.key === 'Escape') {
+            if (e.type === 'keydown' && !busyNow) hideReport();
+        } else if (reportPanel.contains(e.target) && PANEL_KEYS.has(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            return;
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
     }
 
     /** Segments currently surrounded by the halo (those of the displayed summary). */
@@ -1019,17 +1040,20 @@
 
         reportPanel.style.display = 'block';
         positionBelowToolbar(reportPanel);
+        updateModal();
+        // Focus in the panel (primary button, otherwise the last one): leaves the map, keyboard usable.
+        const buttonsEls = [...row.querySelectorAll('button')];
+        (buttonsEls.find((b) => b.style.fontWeight === 'bold') ?? buttonsEls[buttonsEls.length - 1])?.focus();
     }
 
-    /** Shows below the bar the list of changes of the last run, with an Undo button. */
-    function showReport(log, stopped) {
-        const items = LOG_ORDER.filter(([kind]) => log.has(kind))
-            .map(([kind, format]) => ({ text: format(log.get(kind)), ids: log.get(kind).ids }));
-        const notes = stopped ? [{ text: t('reportStopped'), color: '#c62828' }] : [];
-        const buttons = [];
-        if (lastRun) buttons.push({ label: t('undo'), onClick: undoLastRun });
-        buttons.push({ label: t('close'), onClick: hideReport });
-        showPanel(t('reportTitle'), items, t('reportNone'), notes, buttons);
+    /** Keeps the panel open while the plan is applied: same window, title changed, buttons disabled. */
+    function markPanelApplying() {
+        if (reportPanel?.style.display !== 'block') return;
+        if (reportPanel.firstChild) reportPanel.firstChild.textContent = t('planApplying');
+        for (const b of reportPanel.querySelectorAll('button')) {
+            b.disabled = true;
+            b.style.opacity = '0.5';
+        }
     }
 
     const PLAN_ORDER = [
@@ -1065,45 +1089,6 @@
         showPanel(t('planTitle'), items, t('planNone'), notes, buttons);
         // Segments that may be modified: highlighted on the map while the summary is open.
         drawHalo(items.flatMap((item) => item.ids));
-    }
-
-    /**
-     * Undoes the last Clean run via WME's undo, only if the map has not been
-     * modified since (otherwise the user's own edits would be undone).
-     */
-    async function undoLastRun() {
-        const run = lastRun;
-        if (!run) return;
-        hideReport();
-        if (await sdk.Editing.getUnsavedChangesCount() !== run.afterCount) {
-            lastRun = null;
-            showToast(t('undoStale'), 6000);
-            return;
-        }
-        // WME's counter gives the exact number of added actions; fall back to our own count.
-        const delta = run.afterCount - run.beforeCount;
-        const count = delta > 0 ? delta : run.actions;
-        let undone = 0;
-        cleanRunning = true; // no move to the quota log during the undo
-        try {
-            for (let i = 0; i < count; i++) {
-                await sdk.Editing.undo();
-                undone++;
-            }
-        } catch (e) {
-            console.warn(`[${SCRIPT_ID}] annulation interrompue après ${undone} action(s)`, e);
-        } finally {
-            // Undone edits will not be saved: they no longer count toward the cap.
-            if (undone === count) {
-                const pending = pendingEdits.get(run.countryKey);
-                for (const k of run.freshKeys) pending?.delete(k);
-            }
-            cleanRunning = false;
-            lastRun = null;
-        }
-        showToast(undone === count ? t('undoDone', undone) : t('undoFailed'), undone === count ? 2500 : 6000);
-        updateQuotaLabel();
-        await refresh();
     }
 
     // ------------------------------------------------------- deletion
@@ -1225,6 +1210,8 @@
 
     /** Greys out the Clean and action buttons while the summary is computed or the plan is applied. */
     function setBusy(busy) {
+        busyNow = busy;
+        updateModal();
         for (const button of [cleanButton, ...Object.values(actionButtons)]) {
             button.disabled = busy;
             button.style.opacity = busy ? '0.5' : '1';
@@ -1240,9 +1227,9 @@
      * Clean button (checked actions) or action button (`keys` = that action): computes the changes
      * without writing anything, then shows the summary.
      */
-    async function runClean(keys = new Set(ACTIONS.filter((k) => checkboxes[k].checked))) {
+    async function runClean(keys = new Set(ACTIONS.filter((k) => checkboxes[k].checked)), keepPanel = false) {
         setBusy(true);
-        hideReport();
+        if (!keepPanel) hideReport();
         try {
             showPlan(await buildPlan(keys));
         } catch (e) {
@@ -1332,23 +1319,20 @@
 
     /** Applies the summary's plan, step by step; nothing outside the plan is written. */
     async function applyPlan(plan) {
-        hideReport();
+        // Single window: the summary stays open during the run, then closes (a toast gives the result).
         setBusy(true);
+        markPanelApplying();
         await refreshCountry();
         // The map changed since the summary (other edit, other country): recompute and show it again.
         if (currentCountry.key !== plan.countryKey || await sdk.Editing.getUnsavedChangesCount() !== plan.unsavedCount) {
             showToast(t('planStale'), 4000);
             setBusy(false);
-            return runClean(plan.keys);
+            return runClean(plan.keys, true);
         }
         quotaBlocked = false;
         cleanRunning = true;
         updateQuotaLabel();
-        // State before the run, to be able to undo exactly what Clean did.
         runLog = new Map();
-        const countryKey = currentCountry.key;
-        const pendingBefore = new Set(pendingEdits.get(countryKey) ?? []);
-        const beforeCount = plan.unsavedCount;
         const steps = [
             ['delete', deleteShortSegments],
             ['clean', cleanNewSegments],
@@ -1368,17 +1352,11 @@
             }
             if (!quotaBlocked && (plan.steps.has('merge') || plan.steps.has('geometry'))) await simplifyGeometry(plan);
         } finally {
-            const log = runLog;
+            const actions = [...runLog.values()].reduce((sum, e) => sum + e.actions, 0);
             runLog = null;
-            try {
-                const afterCount = await sdk.Editing.getUnsavedChangesCount();
-                const actions = [...log.values()].reduce((sum, e) => sum + e.actions, 0);
-                const freshKeys = [...(pendingEdits.get(countryKey) ?? [])].filter((k) => !pendingBefore.has(k));
-                lastRun = actions > 0 ? { log, beforeCount, afterCount, actions, countryKey, freshKeys } : null;
-                showReport(log, quotaBlocked);
-            } catch (e) {
-                console.error(`[${SCRIPT_ID}] erreur du rapport`, e);
-            }
+            hideReport();
+            if (quotaBlocked) showToast(t('appliedStopped', actions), 6000);
+            else showToast(t('appliedDone', actions), 4000);
             cleanRunning = false;
             setBusy(false);
             await refresh();
@@ -1480,7 +1458,7 @@
         toast.textContent = text;
         Object.assign(toast.style, {
             position: 'fixed', bottom: '40px', left: '50%', transform: 'translateX(-50%)',
-            zIndex: 10001, padding: '8px 16px', borderRadius: '6px',
+            zIndex: 10003, padding: '8px 16px', borderRadius: '6px',
             background: 'rgba(0,0,0,0.8)', color: '#fff', font: '13px sans-serif',
             pointerEvents: 'none', opacity: '0', transition: 'opacity 0.3s',
         });
@@ -1491,7 +1469,7 @@
             stack.id = `${SCRIPT_ID}-toasts`;
             Object.assign(stack.style, {
                 position: 'fixed', bottom: '40px', left: '50%', transform: 'translateX(-50%)',
-                zIndex: 10001, display: 'flex', flexDirection: 'column', alignItems: 'center',
+                zIndex: 10003, display: 'flex', flexDirection: 'column', alignItems: 'center',
                 pointerEvents: 'none',
             });
             document.body.appendChild(stack);
@@ -1697,8 +1675,6 @@
             eventHandler: ({ dataModelName }) => {
                 if (dataModelName !== 'segments') return;
                 commitPendingEdits();
-                // Saved: nothing left to undo on Goldfish's side.
-                lastRun = null;
                 hideReport();
                 scheduleRefresh();
             },
