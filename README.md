@@ -22,21 +22,21 @@ The toolbar holds a split button: the fish (**Clean**, runs all checked actions)
 | Button | Action | Segments concerned | Effect |
 |---|---|---|---|
 | 🗑 | Delete short segments | Unsaved segments < 1 m | Deletes them. |
-| ⌫ | Clean | Unsaved segments | Sets an empty street name and no city (creates the empty city and street if needed). The name of a saved road is never erased. |
+| ⌫ | Clean | Unsaved segments | Puts them on the unnamed street of the unnamed city. Goldfish never creates a city nor a street: if they do not exist in the country, the step is skipped (a note says so in the summary). The name of a saved road is never erased. |
 | St | Street type | Unsaved segments | Sets the *Street* road type. |
 | ⛰ | Remove "unpaved" | Unsaved segments | Removes the *unpaved* attribute. |
 | ⇄ | Two-way | Unsaved segments | Makes them two-way. |
-| 〰 | Simplify geometry | Selection, otherwise the segments visible on the map | Merges segments joined by a useless node (see the country rules below), then removes useless shape points (Douglas-Peucker, 1 m tolerance, end points kept, repeated until nothing changes). Segments created by the merges are simplified too. |
+| 〰 | Simplify geometry | Selection, otherwise the segments visible on the map | Merges segments joined by a useless node (see the country rules below), then removes useless shape points (Douglas-Peucker, 1 m tolerance, end points kept, repeated until nothing changes). The first and last shape points are kept when they lie within 10 m of their node (micro-doglegs, which set the junction angle and so the turn instruction). Segments created by the merges are simplified too. Saved segments are only processed when visible on screen and when your rank (lock level) and editing area allow it. |
 
 A node is useless when it joins exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits.
 
 ### 3. Summary before applying
 
-No action writes anything directly. Clicking a button first shows a **summary** of the planned changes, by category, with an estimate of the scripted edits against the hourly cap. Clicking a line selects the segments concerned, and the planned segments are surrounded by a halo (its color is set in the WME *Scripts* tab, green by default). Nothing is changed until you click **Apply**. If the map changed in the meantime, the summary is recomputed. The summary window is modal: while it is open, the map, the Save button and every WME keyboard shortcut (Save included) are blocked; Escape closes it.
+No action writes anything directly. Clicking a button first shows a **summary** of the planned changes, by category, with an estimate of the scripted edits against the hourly cap. Clicking a line selects the segments concerned, and the planned segments are surrounded by a halo (its color is set in the WME *Scripts* tab, green by default). When saved segments would be modified, a table lists each of them with its name, id, length and the actions applied to it (a click on a row selects the segment). Nothing is changed until you click **Apply**. If the map changed in the meantime, the summary is recomputed. The summary window is modal: while it is open, the map, the Save button and every WME keyboard shortcut (Save included) are blocked; Escape closes it.
 
 ### 4. Applying
 
-During the run, the same window stays open (buttons disabled), then closes; a message gives the number of changes applied. The changes can be reverted with WME's own undo. Goldfish never saves anything by itself.
+During the run, the same window stays open (buttons disabled), then closes; a message gives the number of changes applied. The changes can be reverted with WME's own undo. Goldfish never saves anything by itself and never creates any object (city, street).
 
 ## Country rules
 
@@ -49,7 +49,7 @@ Settings that depend on the country:
 | Country | Scripted edits per hour | 〰 Merge useless nodes |
 |---|---|---|
 | Default (France, non-configured countries, unknown country) | 500 (sliding hour) | Unsaved segments only (merging recreates the segment, charter §3.1) |
-| AG | No cap (∞) | All segments (selection or visible ones) |
+| AG | No cap (∞) | All segments (selection or visible ones), saved ones within your rank and editing area |
 
 Functions that are the same in every country (not configurable):
 
@@ -60,7 +60,7 @@ Functions that are the same in every country (not configurable):
 | St Street type | Unsaved segments only |
 | ⛰ Remove "unpaved" | Unsaved segments only |
 | ⇄ Two-way | Unsaved segments only |
-| 〰 Remove useless shape points | All segments (selection or visible ones) |
+| 〰 Remove useless shape points | Unsaved segments (selection or visible ones) and saved segments visible on screen, within your rank and editing area; micro-doglegs kept |
 | Summary before applying | Always active |
 
 How the hourly cap is counted:
