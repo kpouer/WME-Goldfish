@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.14.0
+// @version      0.14.1
 // @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. It can delete unsaved segments shorter than 1 m, remove their name and city, set them to Street type and two-way, remove the "unpaved" option, merge segments joined by a useless node and simplify their geometry; it also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. Some changes may affect saved segments.
 // @description:fr  Goldfish un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Il peut supprimer les segments non enregistrés de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, retirer l'option « non bitumé », fusionner les segments reliés par un nœud inutile et simplifier leur géométrie ; il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Certaines modifications peuvent toucher des segments enregistrés.
 // @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. It can delete unsaved segments shorter than 1 m, remove their name and city, set them to Street type and two-way, remove the "unpaved" option, merge segments joined by a useless node and simplify their geometry; it also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. Some changes may affect saved segments.
@@ -33,6 +33,7 @@
     const STREET_ROAD_TYPE = 1;    // WME id of the "Street" road type
     const EARTH_RADIUS_M = 6371008.8;
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
+    const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
     const PREFS_KEY = `${SCRIPT_ID}-prefs`;
     const QUOTA_KEY = `${SCRIPT_ID}-quota`;
     const QUOTA_WINDOW_MS = 60 * 60 * 1000;  // one-hour sliding window
@@ -136,7 +137,7 @@
             roadTypeDesc: 'Passe les segments non enregistrés en type Street.',
             unpavedDesc: 'Décoche l\'option « non bitumé » des segments non enregistrés.',
             twoWayDesc: 'Passe les segments non enregistrés en double sens.',
-            geometryDesc: `Sur la sélection, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse, puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées).`,
+            geometryDesc: `Sur la sélection, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse, puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées, ainsi que le premier et le dernier point de forme s'ils sont à moins de ${DOGLEG_PROTECT_M} m de leur nœud : micro-doglegs).`,
             descNote: 'Un résumé des changements est affiché avant toute modification.',
             mergeFailed: (msg) => `Goldfish : fusion impossible (${msg})`,
             appliedDone: (n) => `Goldfish : ${n} changement(s) appliqué(s) (annulables avec l'annulation de WME)`,
@@ -184,7 +185,7 @@
             roadTypeDesc: 'Sets unsaved segments to the Street road type.',
             unpavedDesc: 'Unchecks the "unpaved" option of unsaved segments.',
             twoWayDesc: 'Sets unsaved segments to two-way.',
-            geometryDesc: `On the selection, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits, then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept).`,
+            geometryDesc: `On the selection, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits, then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept, as are the first and last shape points when they lie within ${DOGLEG_PROTECT_M} m of their node: micro-doglegs).`,
             descNote: 'A summary of the changes is shown before anything is modified.',
             mergeFailed: (msg) => `Goldfish: merge failed (${msg})`,
             appliedDone: (n) => `Goldfish: ${n} change(s) applied (can be undone with WME undo)`,
@@ -1424,7 +1425,8 @@
     /**
      * Douglas-Peucker on a list of GeoJSON positions [lon, lat].
      * Distances are computed in meters (local equirectangular projection);
-     * the end points are always kept.
+     * the end points are always kept, and so are the first and last shape points when they lie within
+     * DOGLEG_PROTECT_M of their node (micro-doglegs set the junction angle, hence the turn instruction).
      */
     function douglasPeucker(coords, epsilonM) {
         // A single pass is not idempotent (chords change once points are removed):
@@ -1445,20 +1447,26 @@
             x: lon * rad * Math.cos(lat0) * EARTH_RADIUS_M,
             y: lat * rad * EARTH_RADIUS_M,
         }));
+        const last = coords.length - 1;
         const keep = new Array(coords.length).fill(false);
-        keep[0] = keep[coords.length - 1] = true;
-        const stack = [[0, coords.length - 1]];
+        keep[0] = keep[last] = true;
+        // Micro-doglegs: shape point next to a node, kept whatever its offset from the chord.
+        if (haversine(coords[0], coords[1]) <= DOGLEG_PROTECT_M) keep[1] = true;
+        if (haversine(coords[last], coords[last - 1]) <= DOGLEG_PROTECT_M) keep[last - 1] = true;
+        // Douglas-Peucker on each stretch between two kept points.
+        const anchors = keep.flatMap((k, i) => (k ? [i] : []));
+        const stack = anchors.slice(1).map((end, i) => [anchors[i], end]);
         while (stack.length) {
-            const [first, last] = stack.pop();
+            const [from, to] = stack.pop();
             let maxD = 0;
             let idx = -1;
-            for (let i = first + 1; i < last; i++) {
-                const d = pointToSegmentDist(pts[i], pts[first], pts[last]);
+            for (let i = from + 1; i < to; i++) {
+                const d = pointToSegmentDist(pts[i], pts[from], pts[to]);
                 if (d > maxD) { maxD = d; idx = i; }
             }
             if (idx !== -1 && maxD > epsilonM) {
                 keep[idx] = true;
-                stack.push([first, idx], [idx, last]);
+                stack.push([from, idx], [idx, to]);
             }
         }
         return coords.filter((_, i) => keep[i]);
