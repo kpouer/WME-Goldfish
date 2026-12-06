@@ -478,6 +478,13 @@
         return !isPermissive(currentCountry);
     }
 
+    /** True if the editor's rank allows editing the segment (its lock level is at most the editor's level). */
+    function canEditRank(segment) {
+        const userRank = sdk.State.getUserInfo()?.rank;
+        if (userRank == null) return false;
+        return Math.max(segment.lockRank ?? 0, segment.rank ?? 0) <= userRank;
+    }
+
     function toCountryInfo(country) {
         const name = country.name ?? String(country.id);
         const key = country.abbr ?? name;
@@ -1291,7 +1298,8 @@
             add('twoWay', ids);
         }
         if (checked('geometry')) {
-            const targets = [...(await getTargetSegments()).keys()].filter((id) => sim.has(id) && !deleted.has(id));
+            const targets = [...(await getTargetSegments()).keys()]
+                .filter((id) => sim.has(id) && !deleted.has(id) && (id < 0 || canEditRank(sim.get(id))));
             const unsavedOnly = mergeUnsavedOnly();
             const nodes = await findMergeableNodes(new Set(targets.filter((id) => !unsavedOnly || id < 0)), sim);
             add('merge', [...new Set(nodes.flatMap((n) => n.ids))], nodes.length);
@@ -1543,6 +1551,7 @@
             const current = new Map();
             for (const seg of await sdk.DataModel.Segments.getAll()) {
                 if (unsavedOnly && seg.id >= 0) continue;
+                if (seg.id >= 0 && !canEditRank(seg)) continue;
                 if (allowedIds.has(seg.id) || isCreated(seg.id)) current.set(seg.id, seg);
             }
             const n = await mergePass(current);
@@ -1595,6 +1604,7 @@
             for (const segment of await sdk.DataModel.Segments.getAll()) {
                 const id = segment.id;
                 if (!planned.has(id) && !isCreated(id)) continue;
+                if (id >= 0 && !canEditRank(segment)) continue;
                 if (quotaBlocked) break;
                 const coords = segment.geometry.coordinates;
                 const simplified = douglasPeucker(coords, DP_EPSILON_M);
