@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.14.1
+// @version      0.15.0
 // @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. It can delete unsaved segments shorter than 1 m, remove their name and city, set them to Street type and two-way, remove the "unpaved" option, merge segments joined by a useless node and simplify their geometry; it also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. Some changes may affect saved segments.
 // @description:fr  Goldfish un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Il peut supprimer les segments non enregistrés de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, retirer l'option « non bitumé », fusionner les segments reliés par un nœud inutile et simplifier leur géométrie ; il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Certaines modifications peuvent toucher des segments enregistrés.
 // @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. It can delete unsaved segments shorter than 1 m, remove their name and city, set them to Street type and two-way, remove the "unpaved" option, merge segments joined by a useless node and simplify their geometry; it also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. Some changes may affect saved segments.
@@ -119,6 +119,19 @@
             planMerge: (nodes, segs) => `${nodes} nœud(s) inutile(s) à supprimer par fusion (${segs} segment(s))`,
             planGeometry: (n, p) => `${n} segment(s) à simplifier (${p} point(s) de forme retiré(s))`,
             planMergedNote: 'Les segments issus des fusions seront aussi simplifiés.',
+            savedTitle: (n) => `Segments enregistrés modifiés (${n}) :`,
+            savedHeaders: ['Nom', 'Id', 'Longueur', 'Actions'],
+            savedNoName: '(sans nom)',
+            savedSelect: 'Cliquer pour sélectionner ce segment',
+            savedActions: {
+                delete: () => 'suppression',
+                clean: () => 'sans nom ni ville',
+                roadType: () => 'type Street',
+                unpaved: () => '« non bitumé » retiré',
+                twoWay: () => 'double sens',
+                merge: () => 'fusion',
+                geometry: (p) => `géométrie (−${p} point${p > 1 ? 's' : ''})`,
+            },
             planQuota: (n, left) => `Environ ${n} édition(s) scriptée(s) ; il en reste ${left} dans l'heure`,
             planQuotaOver: (n, left) => `Environ ${n} édition(s) scriptée(s) pour ${left} restante(s) dans l'heure : l'exécution s'arrêtera au plafond`,
             planQuotaNone: (n) => `Environ ${n} édition(s) scriptée(s) (pas de plafond dans ce pays)`,
@@ -167,6 +180,19 @@
             planMerge: (nodes, segs) => `${nodes} useless node(s) to remove by merging (${segs} segment(s))`,
             planGeometry: (n, p) => `${n} segment(s) to simplify (${p} shape point(s) removed)`,
             planMergedNote: 'The segments created by the merges will also be simplified.',
+            savedTitle: (n) => `Saved segments modified (${n}):`,
+            savedHeaders: ['Name', 'Id', 'Length', 'Actions'],
+            savedNoName: '(no name)',
+            savedSelect: 'Click to select this segment',
+            savedActions: {
+                delete: () => 'deletion',
+                clean: () => 'no name, no city',
+                roadType: () => 'Street type',
+                unpaved: () => '"unpaved" removed',
+                twoWay: () => 'two-way',
+                merge: () => 'merge',
+                geometry: (p) => `geometry (−${p} point${p > 1 ? 's' : ''})`,
+            },
             planQuota: (n, left) => `About ${n} scripted edit(s); ${left} left this hour`,
             planQuotaOver: (n, left) => `About ${n} scripted edit(s) for ${left} left this hour: the run will stop at the cap`,
             planQuotaNone: (n) => `About ${n} scripted edit(s) (no cap in this country)`,
@@ -1001,7 +1027,7 @@
      * Fills the panel below the bar: a title, one line per category (a click selects its segments),
      * notes ({ text, color }) and buttons ({ label, onClick, primary }). Shared by the summary and the report.
      */
-    function showPanel(titleText, items, emptyText, notes, buttons) {
+    function showPanel(titleText, items, emptyText, notes, buttons, saved = []) {
         setExpanded(false);
         reportPanel.replaceChildren();
         const title = document.createElement('div');
@@ -1027,6 +1053,8 @@
             none.style.color = '#888';
             reportPanel.appendChild(none);
         }
+        if (saved.length) reportPanel.appendChild(savedSegmentsTable(saved));
+        reportPanel.style.maxWidth = saved.length ? '560px' : '420px';
         for (const { text, color } of notes) {
             const note = document.createElement('div');
             note.textContent = text;
@@ -1053,6 +1081,46 @@
         // Focus in the panel (primary button, otherwise the last one): leaves the map, keyboard usable.
         const buttonsEls = [...row.querySelectorAll('button')];
         (buttonsEls.find((b) => b.style.fontWeight === 'bold') ?? buttonsEls[buttonsEls.length - 1])?.focus();
+    }
+
+    /** Table of the saved segments the plan modifies (name, id, length, actions); a click on a row selects it. */
+    function savedSegmentsTable(saved) {
+        const section = document.createElement('div');
+        section.style.marginTop = '6px';
+        const heading = document.createElement('div');
+        heading.textContent = t('savedTitle', saved.length);
+        heading.style.fontWeight = 'bold';
+        const scroller = document.createElement('div');
+        Object.assign(scroller.style, { maxHeight: '220px', overflowY: 'auto', marginTop: '2px', border: '1px solid #e0e0e0' });
+        const table = document.createElement('table');
+        Object.assign(table.style, { width: '100%', borderCollapse: 'collapse', font: '12px sans-serif' });
+        const cellStyle = { padding: '2px 6px', borderBottom: '1px solid #eee', textAlign: 'left', verticalAlign: 'top' };
+        const head = table.createTHead().insertRow();
+        for (const text of t('savedHeaders')) {
+            const th = document.createElement('th');
+            th.textContent = text;
+            Object.assign(th.style, cellStyle, { position: 'sticky', top: '0', background: '#f5f5f5' });
+            head.appendChild(th);
+        }
+        const tbody = table.createTBody();
+        for (const { id, name, length, actions } of saved) {
+            const row = tbody.insertRow();
+            row.title = t('savedSelect');
+            row.style.cursor = 'pointer';
+            row.addEventListener('click', () => selectSegments([id]));
+            row.addEventListener('mouseenter', () => { row.style.background = '#eef4fd'; });
+            row.addEventListener('mouseleave', () => { row.style.background = ''; });
+            const values = [name, String(id), formatLength(length), actions.join(', ')];
+            values.forEach((text, i) => {
+                const cell = row.insertCell();
+                cell.textContent = text;
+                Object.assign(cell.style, cellStyle);
+                if (i === 1 || i === 2) Object.assign(cell.style, { whiteSpace: 'nowrap', textAlign: 'right' });
+            });
+        }
+        scroller.appendChild(table);
+        section.append(heading, scroller);
+        return section;
     }
 
     /** Keeps the panel open while the plan is applied: same window, title changed, buttons disabled. */
@@ -1095,7 +1163,7 @@
         const buttons = [];
         if (items.length) buttons.push({ label: t('planApply'), onClick: () => applyPlan(plan), primary: true });
         buttons.push({ label: t('close'), onClick: hideReport });
-        showPanel(t('planTitle'), items, t('planNone'), notes, buttons);
+        showPanel(t('planTitle'), items, t('planNone'), notes, buttons, plan.saved ?? []);
         // Segments that may be modified: highlighted on the map while the summary is open.
         drawHalo(items.flatMap((item) => item.ids));
     }
@@ -1308,16 +1376,20 @@
             const nodes = await findMergeableNodes(new Set(targets.filter((id) => !unsavedOnly || id < 0)), sim);
             add('merge', [...new Set(nodes.flatMap((n) => n.ids))], nodes.length);
             const ids = [];
+            const perId = new Map();
             let points = 0;
             for (const id of targets) {
                 const coords = sim.get(id).geometry.coordinates;
                 const removed = coords.length - douglasPeucker(coords, DP_EPSILON_M).length;
                 if (removed === 0) continue;
                 ids.push(id);
+                perId.set(id, removed);
                 points += removed;
             }
             add('geometry', ids, points);
+            if (plan.steps.has('geometry')) plan.steps.get('geometry').perId = perId;
         }
+        plan.saved = await describeSavedSegments(plan, sim);
 
         // Estimated scripted edits: one per object (as reserveEdits counts them); a merge also touches the
         // segments it creates (intermediate ones and a dummy key), hence two more per merged node.
@@ -1328,6 +1400,49 @@
         }
         plan.estimate = [...keys].filter((k) => !pending.has(k)).length + 2 * (plan.steps.get('merge')?.extra ?? 0);
         return plan;
+    }
+
+    /** Name of a segment for the summary: "street, city", or the no-name label. */
+    async function segmentName(id) {
+        let address = null;
+        try {
+            address = await sdk.DataModel.Segments.getAddress({ segmentId: id });
+        } catch (e) { /* segment not found: no name */ }
+        const street = address?.street?.name || '';
+        const city = address?.city?.name || '';
+        return [street || t('savedNoName'), city].filter(Boolean).join(', ');
+    }
+
+    /** Length for the summary: one decimal under 10 m, whole meters above. */
+    function formatLength(m) {
+        return m < 10 ? `${m.toFixed(1)} m` : `${Math.round(m)} m`;
+    }
+
+    /**
+     * Saved segments (id >= 0) the plan modifies, with their name, length and the actions applied to them,
+     * in the order they are applied. Returns [{ id, name, length, actions: [text] }], sorted by name then id.
+     */
+    async function describeSavedSegments(plan, segments) {
+        const labels = t('savedActions');
+        const actionsById = new Map(); // id -> Map(kind -> text): one entry per action and segment
+        for (const [kind, step] of plan.steps) {
+            for (const id of new Set(step.ids)) {
+                if (id < 0) continue;
+                if (!actionsById.has(id)) actionsById.set(id, new Map());
+                actionsById.get(id).set(kind, labels[kind]?.(step.perId?.get(id) ?? 0) ?? kind);
+            }
+        }
+        const rows = [];
+        for (const [id, actions] of actionsById) {
+            const segment = segments.get(id) ?? await sdk.DataModel.Segments.getById({ segmentId: id });
+            rows.push({
+                id,
+                name: await segmentName(id),
+                length: segment ? lineLength(segment.geometry) : 0,
+                actions: [...actions.values()],
+            });
+        }
+        return rows.sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
     }
 
     /** Applies the summary's plan, step by step; nothing outside the plan is written. */
