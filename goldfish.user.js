@@ -1298,8 +1298,11 @@
             add('twoWay', ids);
         }
         if (checked('geometry')) {
+            // Saved segments are limited to those visible on screen (even when selected); unsaved ones are not.
+            const visible = await getVisibleSegments();
             const targets = [...(await getTargetSegments()).keys()]
-                .filter((id) => sim.has(id) && !deleted.has(id) && (id < 0 || canEditRank(sim.get(id))));
+                .filter((id) => sim.has(id) && !deleted.has(id)
+                    && (id < 0 || (visible.has(id) && canEditRank(sim.get(id)))));
             const unsavedOnly = mergeUnsavedOnly();
             const nodes = await findMergeableNodes(new Set(targets.filter((id) => !unsavedOnly || id < 0)), sim);
             add('merge', [...new Set(nodes.flatMap((n) => n.ids))], nodes.length);
