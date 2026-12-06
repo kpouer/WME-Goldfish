@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.15.2
+// @version      0.15.3
 // @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. It can delete unsaved segments shorter than 1 m, remove their name and city, set them to Street type and two-way, remove the "unpaved" option, merge segments joined by a useless node and simplify their geometry; it also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. Some changes may affect saved segments.
 // @description:fr  Goldfish un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Il peut supprimer les segments non enregistrés de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, retirer l'option « non bitumé », fusionner les segments reliés par un nœud inutile et simplifier leur géométrie ; il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Certaines modifications peuvent toucher des segments enregistrés.
 // @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. It can delete unsaved segments shorter than 1 m, remove their name and city, set them to Street type and two-way, remove the "unpaved" option, merge segments joined by a useless node and simplify their geometry; it also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. Some changes may affect saved segments.
@@ -119,6 +119,7 @@
             planMerge: (nodes, segs) => `${nodes} nœud(s) inutile(s) à supprimer par fusion (${segs} segment(s))`,
             planGeometry: (n, p) => `${n} segment(s) à simplifier (${p} point(s) de forme retiré(s))`,
             planMergedNote: 'Les segments issus des fusions seront aussi simplifiés.',
+            planNoEmptyCity: 'Nettoyage ignoré : la ville sans nom n\'existe pas dans ce pays (le script ne crée jamais de ville).',
             savedTitle: (n) => `Segments enregistrés modifiés (${n}) :`,
             savedHeaders: ['Nom', 'Id', 'Longueur', 'Actions'],
             savedNoName: '(sans nom)',
@@ -180,6 +181,7 @@
             planMerge: (nodes, segs) => `${nodes} useless node(s) to remove by merging (${segs} segment(s))`,
             planGeometry: (n, p) => `${n} segment(s) to simplify (${p} shape point(s) removed)`,
             planMergedNote: 'The segments created by the merges will also be simplified.',
+            planNoEmptyCity: 'Clean skipped: the unnamed city does not exist in this country (the script never creates a city).',
             savedTitle: (n) => `Saved segments modified (${n}):`,
             savedHeaders: ['Name', 'Id', 'Length', 'Actions'],
             savedNoName: '(no name)',
@@ -1171,7 +1173,7 @@
     function showPlan(plan) {
         const items = PLAN_ORDER.filter(([kind]) => plan.steps.has(kind))
             .map(([kind, format]) => ({ text: format(plan.steps.get(kind)), ids: plan.steps.get(kind).ids }));
-        const notes = [];
+        const notes = [...(plan.notes ?? [])];
         if (plan.steps.has('merge')) notes.push({ text: t('planMergedNote') });
         if (items.length) {
             const limit = limitFor(currentCountry);
@@ -1215,12 +1217,22 @@
 
     // ------------------------------------------------------------ clean
 
-    /** Unnamed street in an unnamed city (created if needed). */
+    /** Unnamed city of the current country, or null if it does not exist: the script never creates a city. */
+    async function findEmptyCity() {
+        try {
+            const countryId = (await sdk.DataModel.Countries.getTopCountry())?.id;
+            if (countryId == null) return null;
+            return (await sdk.DataModel.Cities.getCity({ cityName: '', countryId })) ?? null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /** Unnamed street of the unnamed city (the street is created if needed, never the city); null without that city. */
     async function getEmptyStreetId() {
-        const countryId = (await sdk.DataModel.Countries.getTopCountry()).id;
-        // Await before `??`: a pending promise is never null, so addCity/addStreet would never be called.
-        const city = (await sdk.DataModel.Cities.getCity({ cityName: '', countryId }))
-            ?? (await sdk.DataModel.Cities.addCity({ cityName: '', countryId }));
+        const city = await findEmptyCity();
+        if (!city) return null;
+        // Await before `??`: a pending promise is never null, so addStreet would never be called.
         const street = (await sdk.DataModel.Streets.getStreet({ streetName: '', cityId: city.id }))
             ?? (await sdk.DataModel.Streets.addStreet({ streetName: '', cityId: city.id }));
         return street.id;
@@ -1229,9 +1241,7 @@
     /** Id of the unnamed street in the unnamed city, without creating anything (null if it does not exist yet). */
     async function findEmptyStreetId() {
         try {
-            const countryId = (await sdk.DataModel.Countries.getTopCountry())?.id;
-            if (countryId == null) return null;
-            const city = await sdk.DataModel.Cities.getCity({ cityName: '', countryId });
+            const city = await findEmptyCity();
             if (!city) return null;
             const street = await sdk.DataModel.Streets.getStreet({ streetName: '', cityId: city.id });
             return street?.id ?? null;
@@ -1245,6 +1255,11 @@
         const targets = ids.filter((id) => id < 0).map((id) => ({ id }));
         if (targets.length === 0) return;
         const streetId = await getEmptyStreetId();
+        if (streetId == null) {
+            // The unnamed city does not exist: the script does not create it, so nothing is cleaned.
+            console.warn(`[${SCRIPT_ID}] ville sans nom introuvable : nettoyage ignoré`);
+            return;
+        }
         let cleaned = 0;
         for (const { id } of targets) {
             try {
@@ -1354,6 +1369,7 @@
             countryKey: currentCountry.key,
             unsavedCount: await sdk.Editing.getUnsavedChangesCount(),
             steps: new Map(),
+            notes: [],
             estimate: 0,
         };
         const add = (kind, ids, extra = 0) => { if (ids.length) plan.steps.set(kind, { ids, extra }); };
@@ -1368,7 +1384,9 @@
             add('delete', ids);
         }
         const unsaved = () => all.filter((s) => s.id < 0 && !deleted.has(s.id)).map((s) => sim.get(s.id));
-        if (checked('clean')) {
+        if (checked('clean') && !(await findEmptyCity())) {
+            plan.notes.push({ text: t('planNoEmptyCity'), color: '#e65100' });
+        } else if (checked('clean')) {
             const emptyId = await findEmptyStreetId();
             const ids = unsaved().filter((s) => emptyId == null || s.primaryStreetId !== emptyId).map((s) => s.id);
             // The empty street may not exist yet: a placeholder id, shared by all the cleaned segments.
