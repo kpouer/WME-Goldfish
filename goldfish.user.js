@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.15.1
+// @version      0.15.2
 // @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. It can delete unsaved segments shorter than 1 m, remove their name and city, set them to Street type and two-way, remove the "unpaved" option, merge segments joined by a useless node and simplify their geometry; it also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. Some changes may affect saved segments.
 // @description:fr  Goldfish un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Il peut supprimer les segments non enregistrés de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, retirer l'option « non bitumé », fusionner les segments reliés par un nœud inutile et simplifier leur géométrie ; il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Certaines modifications peuvent toucher des segments enregistrés.
 // @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. It can delete unsaved segments shorter than 1 m, remove their name and city, set them to Street type and two-way, remove the "unpaved" option, merge segments joined by a useless node and simplify their geometry; it also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. Some changes may affect saved segments.
@@ -1218,12 +1218,12 @@
     /** Unnamed street in an unnamed city (created if needed). */
     async function getEmptyStreetId() {
         const countryId = (await sdk.DataModel.Countries.getTopCountry()).id;
-        const city = sdk.DataModel.Cities.getCity({ cityName: '', countryId })
-            ?? sdk.DataModel.Cities.addCity({ cityName: '', countryId });
-        const cityId = (await city).id;
-        const street = sdk.DataModel.Streets.getStreet({ streetName: '', cityId })
-            ?? sdk.DataModel.Streets.addStreet({ streetName: '', cityId });
-        return (await street).id;
+        // Await before `??`: a pending promise is never null, so addCity/addStreet would never be called.
+        const city = (await sdk.DataModel.Cities.getCity({ cityName: '', countryId }))
+            ?? (await sdk.DataModel.Cities.addCity({ cityName: '', countryId }));
+        const street = (await sdk.DataModel.Streets.getStreet({ streetName: '', cityId: city.id }))
+            ?? (await sdk.DataModel.Streets.addStreet({ streetName: '', cityId: city.id }));
+        return street.id;
     }
 
     /** Id of the unnamed street in the unnamed city, without creating anything (null if it does not exist yet). */
