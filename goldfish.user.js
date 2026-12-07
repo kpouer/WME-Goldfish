@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.15.6
+// @version      0.16.0
 // @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, micro-doglegs near nodes kept). Only the simplification and, outside France, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never creates any object and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de 1 m de la ligne, micro-doglegs près des nœuds conservés). Seules la simplification et, hors de France, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, ne crée aucun objet et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).
 // @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, micro-doglegs near nodes kept). Only the simplification and, outside France, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never creates any object and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
@@ -117,27 +117,20 @@
             planNone: 'Aucun changement à faire',
             planApply: 'Appliquer',
             planApplying: 'Goldfish : application en cours…',
-            planDelete: (n) => `${n} segment(s) non enregistré(s) < ${MAX_LENGTH_M} m à supprimer`,
-            planClean: (n) => `${n} segment(s) à passer sans nom ni ville`,
-            planRoadType: (n) => `${n} segment(s) à passer en type Street`,
-            planUnpaved: (n) => `« Non bitumé » à retirer sur ${n} segment(s)`,
-            planTwoWay: (n) => `${n} segment(s) à passer en double sens`,
-            planMerge: (nodes, segs) => `${nodes} nœud(s) inutile(s) à supprimer par fusion (${segs} segment(s))`,
-            planGeometry: (n, p) => `${n} segment(s) à simplifier (${p} point(s) de forme retiré(s))`,
             planMergedNote: 'Les segments issus des fusions seront aussi simplifiés.',
-            planNoEmptyStreet: 'Nettoyage ignoré : la rue sans nom de la ville sans nom n\'existe pas dans ce pays (le script ne crée jamais de ville ni de rue).',
-            savedTitle: (n) => `Segments enregistrés modifiés (${n}) :`,
-            savedHeaders: ['Nom', 'Id', 'Longueur', 'Actions'],
+            tableTitle: (n, saved) => `${n} segment(s) modifié(s), dont ${saved} enregistré(s) :`,
+            tableHeaders: ['Segment', 'Id', 'Longueur', 'Changements (avant → après)'],
+            tableNew: 'nouveau',
             savedNoName: '(sans nom)',
             savedSelect: 'Cliquer pour sélectionner ce segment',
-            savedActions: {
-                delete: () => 'suppression',
-                clean: () => 'sans nom ni ville',
-                roadType: () => 'type Street',
-                unpaved: () => '« non bitumé » retiré',
-                twoWay: () => 'double sens',
-                merge: () => 'fusion',
-                geometry: (p) => `géométrie (−${p} point${p > 1 ? 's' : ''})`,
+            change: {
+                delete: () => `Supprimé (segment non enregistré < ${MAX_LENGTH_M} m)`,
+                clean: (before) => `Rue et ville : ${before} → Aucune / Aucune`,
+                roadType: (before, after) => `Type : ${before} → ${after}`,
+                unpaved: () => 'Non bitumé : oui → non',
+                twoWay: () => 'Sens : sens unique → double sens',
+                merge: (other, nodeId) => `Fusionné avec le segment ${other} (nœud ${nodeId} supprimé)`,
+                geometry: (before, after) => `Points de géométrie : ${before} → ${after}`,
             },
             planQuota: (n, left) => `Environ ${n} édition(s) scriptée(s) ; il en reste ${left} dans l'heure`,
             planQuotaOver: (n, left) => `Environ ${n} édition(s) scriptée(s) pour ${left} restante(s) dans l'heure : l'exécution s'arrêtera au plafond`,
@@ -162,7 +155,6 @@
             mergeFailed: (msg) => `Goldfish : fusion impossible (${msg})`,
             appliedDone: (n) => `Goldfish : ${n} changement(s) appliqué(s) (annulables avec l'annulation de WME)`,
             appliedStopped: (n) => `Goldfish : interrompu, plafond horaire atteint (${n} changement(s) appliqué(s))`,
-            reportSelect: 'Cliquer pour sélectionner les segments encore présents',
             close: 'Fermer',
             quotaTitle: (name, used, limit, pending) => `${name} : ${used}/${limit} éditions scriptées sur la dernière heure (+ ${pending} en attente d'enregistrement)`,
             quotaCountry: (name) => `Pays : ${name} (pas de plafond d'éditions scriptées)`,
@@ -179,27 +171,20 @@
             planNone: 'Nothing to change',
             planApply: 'Apply',
             planApplying: 'Goldfish: applying…',
-            planDelete: (n) => `${n} unsaved segment(s) < ${MAX_LENGTH_M} m to delete`,
-            planClean: (n) => `${n} segment(s) to set to no name, no city`,
-            planRoadType: (n) => `${n} segment(s) to set to Street type`,
-            planUnpaved: (n) => `"Unpaved" to remove on ${n} segment(s)`,
-            planTwoWay: (n) => `${n} segment(s) to set to two-way`,
-            planMerge: (nodes, segs) => `${nodes} useless node(s) to remove by merging (${segs} segment(s))`,
-            planGeometry: (n, p) => `${n} segment(s) to simplify (${p} shape point(s) removed)`,
             planMergedNote: 'The segments created by the merges will also be simplified.',
-            planNoEmptyStreet: 'Clean skipped: the unnamed street of the unnamed city does not exist in this country (the script never creates a city nor a street).',
-            savedTitle: (n) => `Saved segments modified (${n}):`,
-            savedHeaders: ['Name', 'Id', 'Length', 'Actions'],
+            tableTitle: (n, saved) => `${n} segment(s) modified, ${saved} of them saved:`,
+            tableHeaders: ['Segment', 'Id', 'Length', 'Changes (before → after)'],
+            tableNew: 'new',
             savedNoName: '(no name)',
             savedSelect: 'Click to select this segment',
-            savedActions: {
-                delete: () => 'deletion',
-                clean: () => 'no name, no city',
-                roadType: () => 'Street type',
-                unpaved: () => '"unpaved" removed',
-                twoWay: () => 'two-way',
-                merge: () => 'merge',
-                geometry: (p) => `geometry (−${p} point${p > 1 ? 's' : ''})`,
+            change: {
+                delete: () => `Deleted (unsaved segment < ${MAX_LENGTH_M} m)`,
+                clean: (before) => `Street and city: ${before} → None / None`,
+                roadType: (before, after) => `Type: ${before} → ${after}`,
+                unpaved: () => 'Unpaved: yes → no',
+                twoWay: () => 'Direction: one-way → two-way',
+                merge: (other, nodeId) => `Merged with segment ${other} (node ${nodeId} removed)`,
+                geometry: (before, after) => `Geometry points: ${before} → ${after}`,
             },
             planQuota: (n, left) => `About ${n} scripted edit(s); ${left} left this hour`,
             planQuotaOver: (n, left) => `About ${n} scripted edit(s) for ${left} left this hour: the run will stop at the cap`,
@@ -224,7 +209,6 @@
             mergeFailed: (msg) => `Goldfish: merge failed (${msg})`,
             appliedDone: (n) => `Goldfish: ${n} change(s) applied (can be undone with WME undo)`,
             appliedStopped: (n) => `Goldfish: stopped, hourly limit reached (${n} change(s) applied)`,
-            reportSelect: 'Click to select the segments that still exist',
             close: 'Close',
             quotaTitle: (name, used, limit, pending) => `${name}: ${used}/${limit} scripted edits in the last hour (+ ${pending} pending save)`,
             quotaCountry: (name) => `Country: ${name} (no scripted-edit limit)`,
@@ -1061,10 +1045,10 @@
     }
 
     /**
-     * Fills the panel below the bar: a title, one line per category (a click selects its segments),
-     * notes ({ text, color }) and buttons ({ label, onClick, primary }). Shared by the summary and the report.
+     * Fills the panel below the bar: a title, the per-segment table (a click on a row selects the segment),
+     * notes ({ text, color }) and buttons ({ label, onClick, primary }).
      */
-    function showPanel(titleText, items, emptyText, notes, buttons, saved = []) {
+    function showPanel(titleText, rows, emptyText, notes, buttons) {
         setExpanded(false);
         reportPanel.replaceChildren();
         const title = document.createElement('div');
@@ -1072,26 +1056,15 @@
         Object.assign(title.style, { fontWeight: 'bold', marginBottom: '4px' });
         reportPanel.appendChild(title);
 
-        if (items.length) {
-            const list = document.createElement('ul');
-            Object.assign(list.style, { margin: '0', padding: '0 0 0 18px' });
-            for (const { text, ids } of items) {
-                const item = document.createElement('li');
-                item.textContent = text;
-                item.title = `${t('reportSelect')}\n${[...new Set(ids)].join(', ')}`;
-                Object.assign(item.style, { cursor: 'pointer', margin: '2px 0' });
-                item.addEventListener('click', () => selectSegments(ids));
-                list.appendChild(item);
-            }
-            reportPanel.appendChild(list);
+        if (rows.length) {
+            reportPanel.appendChild(segmentsTable(rows));
         } else {
             const none = document.createElement('div');
             none.textContent = emptyText;
             none.style.color = '#888';
             reportPanel.appendChild(none);
         }
-        if (saved.length) reportPanel.appendChild(savedSegmentsTable(saved));
-        reportPanel.style.maxWidth = saved.length ? '560px' : '420px';
+        reportPanel.style.maxWidth = rows.length ? 'min(720px, calc(100vw - 8px))' : '420px';
         for (const { text, color } of notes) {
             const note = document.createElement('div');
             note.textContent = text;
@@ -1120,40 +1093,50 @@
         (buttonsEls.find((b) => b.style.fontWeight === 'bold') ?? buttonsEls[buttonsEls.length - 1])?.focus();
     }
 
-    /** Table of the saved segments the plan modifies (name, id, length, actions); a click on a row selects it. */
-    function savedSegmentsTable(saved) {
+    /**
+     * Table of every segment the plan modifies, one row per segment: name, id, length and each change
+     * (before → after) on its own line. A click on a row selects the segment.
+     */
+    function segmentsTable(rows) {
         const section = document.createElement('div');
-        section.style.marginTop = '6px';
+        section.style.marginTop = '2px';
         const heading = document.createElement('div');
-        heading.textContent = t('savedTitle', saved.length);
-        heading.style.fontWeight = 'bold';
+        heading.textContent = t('tableTitle', rows.length, rows.filter((r) => r.id >= 0).length);
         const scroller = document.createElement('div');
-        Object.assign(scroller.style, { maxHeight: '220px', overflowY: 'auto', marginTop: '2px', border: '1px solid #e0e0e0' });
+        Object.assign(scroller.style, { maxHeight: '50vh', overflowY: 'auto', marginTop: '2px', border: '1px solid #e0e0e0' });
         const table = document.createElement('table');
         Object.assign(table.style, { width: '100%', borderCollapse: 'collapse', font: '12px sans-serif' });
         const cellStyle = { padding: '2px 6px', borderBottom: '1px solid #eee', textAlign: 'left', verticalAlign: 'top' };
         const head = table.createTHead().insertRow();
-        for (const text of t('savedHeaders')) {
+        for (const text of t('tableHeaders')) {
             const th = document.createElement('th');
             th.textContent = text;
             Object.assign(th.style, cellStyle, { position: 'sticky', top: '0', background: '#f5f5f5' });
             head.appendChild(th);
         }
         const tbody = table.createTBody();
-        for (const { id, name, length, actions } of saved) {
+        for (const { id, name, length, changes } of rows) {
             const row = tbody.insertRow();
-            row.title = t('savedSelect');
+            row.title = `${t('savedSelect')} (${id})`;
             row.style.cursor = 'pointer';
             row.addEventListener('click', () => selectSegments([id]));
             row.addEventListener('mouseenter', () => { row.style.background = '#eef4fd'; });
             row.addEventListener('mouseleave', () => { row.style.background = ''; });
-            const values = [name, String(id), formatLength(length), actions.join(', ')];
+            const values = [name, id >= 0 ? String(id) : t('tableNew'), formatLength(length)];
             values.forEach((text, i) => {
                 const cell = row.insertCell();
                 cell.textContent = text;
                 Object.assign(cell.style, cellStyle);
-                if (i === 1 || i === 2) Object.assign(cell.style, { whiteSpace: 'nowrap', textAlign: 'right' });
+                if (i > 0) Object.assign(cell.style, { whiteSpace: 'nowrap', textAlign: 'right' });
+                if (i === 1 && id < 0) cell.style.color = '#888';
             });
+            const cell = row.insertCell();
+            Object.assign(cell.style, cellStyle);
+            for (const text of changes) {
+                const line = document.createElement('div');
+                line.textContent = text;
+                cell.appendChild(line);
+            }
         }
         scroller.appendChild(table);
         section.append(heading, scroller);
@@ -1170,23 +1153,12 @@
         }
     }
 
-    const PLAN_ORDER = [
-        ['delete', (e) => t('planDelete', e.ids.length)],
-        ['clean', (e) => t('planClean', e.ids.length)],
-        ['roadType', (e) => t('planRoadType', e.ids.length)],
-        ['unpaved', (e) => t('planUnpaved', e.ids.length)],
-        ['twoWay', (e) => t('planTwoWay', e.ids.length)],
-        ['merge', (e) => t('planMerge', e.extra, e.ids.length)],
-        ['geometry', (e) => t('planGeometry', e.ids.length, e.extra)],
-    ];
-
-    /** Summary before applying (charter §3.3): changes by category, estimated edits against the hourly cap. */
+    /** Summary before applying (charter §3.3): changes segment by segment, estimated edits against the hourly cap. */
     function showPlan(plan) {
-        const items = PLAN_ORDER.filter(([kind]) => plan.steps.has(kind))
-            .map(([kind, format]) => ({ text: format(plan.steps.get(kind)), ids: plan.steps.get(kind).ids }));
+        const rows = plan.rows ?? [];
         const notes = [...(plan.notes ?? [])];
         if (plan.steps.has('merge')) notes.push({ text: t('planMergedNote') });
-        if (items.length) {
+        if (rows.length) {
             const limit = limitFor(currentCountry);
             if (!Number.isFinite(limit)) {
                 notes.push({ text: t('planQuotaNone', plan.estimate) });
@@ -1198,11 +1170,11 @@
             }
         }
         const buttons = [];
-        if (items.length) buttons.push({ label: t('planApply'), onClick: () => applyPlan(plan), primary: true });
+        if (rows.length) buttons.push({ label: t('planApply'), onClick: () => applyPlan(plan), primary: true });
         buttons.push({ label: t('close'), onClick: hideReport });
-        showPanel(t('planTitle'), items, t('planNone'), notes, buttons, plan.saved ?? []);
+        showPanel(t('planTitle'), rows, t('planNone'), notes, buttons);
         // Segments that may be modified: highlighted on the map while the summary is open.
-        drawHalo(items.flatMap((item) => item.ids));
+        drawHalo(rows.map((row) => row.id));
     }
 
     // ------------------------------------------------------- deletion
@@ -1228,51 +1200,51 @@
 
     // ------------------------------------------------------------ clean
 
-    /** Unnamed city of the current country, or null if it does not exist: the script never creates a city. */
-    async function findEmptyCity() {
+    /** True when the address has no street name and no city ("None" street and "None" city in WME). */
+    function isEmptyAddress(address) {
+        const streetEmpty = !address?.street || address.street.isEmpty || !address.street.name;
+        const cityEmpty = !address?.city || address.city.isEmpty || !address.city.name;
+        return streetEmpty && cityEmpty;
+    }
+
+    /** Address of a segment, or null if it cannot be read. */
+    async function readAddress(segmentId) {
         try {
-            const countryId = (await sdk.DataModel.Countries.getTopCountry())?.id;
-            if (countryId == null) return null;
-            return (await sdk.DataModel.Cities.getCity({ cityName: '', countryId })) ?? null;
+            return await sdk.DataModel.Segments.getAddress({ segmentId });
         } catch (e) {
             return null;
         }
     }
 
     /**
-     * Id of the unnamed street in the unnamed city, or null if either does not exist:
-     * the script never creates a city nor a street.
+     * Address data that sets "None" street and "None" city, as the WME address form does: empty names,
+     * same country and state as the segment (top country otherwise). WME resolves them to its empty city
+     * and street itself; alternate names are left untouched.
      */
-    async function findEmptyStreetId() {
-        try {
-            const city = await findEmptyCity();
-            if (!city) return null;
-            const street = await sdk.DataModel.Streets.getStreet({ streetName: '', cityId: city.id });
-            return street?.id ?? null;
-        } catch (e) {
-            return null;
-        }
+    async function noneAddressData(address) {
+        const data = { streetName: '', cityName: '' };
+        const countryId = address?.country?.id ?? (await sdk.DataModel.Countries.getTopCountry())?.id;
+        if (countryId != null) data.countryId = countryId;
+        if (address?.state?.id != null) data.stateId = address.state.id;
+        return data;
     }
 
     async function cleanNewSegments({ ids }) {
         // Planned segments: unsaved only (negative id), an existing segment keeps its name and city.
-        const targets = ids.filter((id) => id < 0).map((id) => ({ id }));
-        if (targets.length === 0) return;
-        const streetId = await findEmptyStreetId();
-        if (streetId == null) {
-            // The unnamed street (or city) does not exist: the script does not create it, so nothing is cleaned.
-            console.warn(`[${SCRIPT_ID}] rue sans nom introuvable : nettoyage ignoré`);
-            return;
-        }
+        const targets = ids.filter((id) => id < 0);
         let cleaned = 0;
-        for (const { id } of targets) {
+        for (const id of targets) {
             try {
-                const segment = await sdk.DataModel.Segments.getById({ segmentId: id });
-                if (segment?.primaryStreetId !== streetId) {
-                    if (!reserveEdits([`s${id}`])) break;
-                    await sdk.DataModel.Segments.updateAddress({ segmentId: id, addressData: { primaryStreetId: streetId } });
-                    logChange('clean', [id]);
+                const address = await readAddress(id);
+                if (!address || isEmptyAddress(address)) continue;
+                if (!reserveEdits([`s${id}`])) break;
+                await sdk.DataModel.Segments.updateAddress({ segmentId: id, addressData: await noneAddressData(address) });
+                // Never count a success without checking it: re-read the address.
+                if (!isEmptyAddress(await readAddress(id))) {
+                    console.warn(`[${SCRIPT_ID}] segment ${id} : rue ou ville toujours présente après la mise à « Aucune »`);
+                    continue;
                 }
+                logChange('clean', [id]);
                 cleaned++;
             } catch (e) {
                 console.warn(`[${SCRIPT_ID}] nettoyage impossible du segment ${id}`, e);
@@ -1389,14 +1361,18 @@
         }
         const unsaved = () => all.filter((s) => s.id < 0 && !deleted.has(s.id)).map((s) => sim.get(s.id));
         if (checked('clean')) {
-            const emptyId = await findEmptyStreetId();
-            if (emptyId == null) {
-                plan.notes.push({ text: t('planNoEmptyStreet'), color: '#e65100' });
-            } else {
-                const ids = unsaved().filter((s) => s.primaryStreetId !== emptyId).map((s) => s.id);
-                for (const id of ids) patch(id, { primaryStreetId: emptyId });
-                add('clean', ids);
+            // Segments whose street or city is not "None" yet. The simulated copies all get the same street id
+            // (that of a segment already on "None", if any), so the merges planned after the clean see them as equal.
+            const ids = [];
+            let emptyId = null;
+            for (const s of unsaved()) {
+                const address = await readAddress(s.id);
+                if (!address) continue;
+                if (isEmptyAddress(address)) emptyId ??= s.primaryStreetId;
+                else ids.push(s.id);
             }
+            for (const id of ids) patch(id, { primaryStreetId: emptyId ?? 'goldfish-none' });
+            add('clean', ids);
         }
         if (checked('roadType')) {
             const ids = unsaved().filter((s) => s.roadType !== STREET_ROAD_TYPE).map((s) => s.id);
@@ -1428,21 +1404,23 @@
             }
             const nodes = await findMergeableNodes(mergeable, sim);
             add('merge', [...new Set(nodes.flatMap((n) => n.ids))], nodes.length);
+            if (plan.steps.has('merge')) plan.steps.get('merge').nodes = nodes;
             const ids = [];
             const perId = new Map();
             let points = 0;
             for (const id of targets) {
                 const coords = sim.get(id).geometry.coordinates;
-                const removed = coords.length - douglasPeucker(coords, DP_EPSILON_M).length;
+                const after = douglasPeucker(coords, DP_EPSILON_M).length;
+                const removed = coords.length - after;
                 if (removed === 0) continue;
                 ids.push(id);
-                perId.set(id, removed);
+                perId.set(id, { before: coords.length, after });
                 points += removed;
             }
             add('geometry', ids, points);
             if (plan.steps.has('geometry')) plan.steps.get('geometry').perId = perId;
         }
-        plan.saved = await describeSavedSegments(plan, sim);
+        plan.rows = await describeSegments(plan, new Map(all.map((s) => [s.id, s])));
 
         // Estimated scripted edits: one per object (as reserveEdits counts them); a merge also touches the
         // segments it creates (intermediate ones and a dummy key), hence two more per merged node.
@@ -1471,28 +1449,59 @@
         return m < 10 ? `${m.toFixed(1)} m` : `${Math.round(m)} m`;
     }
 
+    /** Localized road type names (id -> name), from the SDK; the id itself when unknown. */
+    async function roadTypeNames() {
+        const names = new Map();
+        try {
+            for (const type of await sdk.DataModel.Segments.getRoadTypes()) names.set(type.id, type.localizedName || type.name);
+        } catch (e) { /* names unavailable: ids shown */ }
+        return (id) => names.get(id) ?? String(id ?? '?');
+    }
+
     /**
-     * Saved segments (id >= 0) the plan modifies, with their name, length and the actions applied to them,
-     * in the order they are applied. Returns [{ id, name, length, actions: [text] }], sorted by name then id.
+     * Every segment the plan modifies, one row per segment, with each change described as "before → after"
+     * from the original segments (`original`, id -> segment as read before any simulated change), in the order
+     * the steps are applied. Returns [{ id, name, length, changes: [text] }], sorted by name then id.
      */
-    async function describeSavedSegments(plan, segments) {
-        const labels = t('savedActions');
-        const actionsById = new Map(); // id -> Map(kind -> text): one entry per action and segment
+    async function describeSegments(plan, original) {
+        const describe = t('change');
+        const typeName = await roadTypeNames();
+        const changesById = new Map(); // id -> [text]
+        const push = (id, text) => {
+            if (!changesById.has(id)) changesById.set(id, []);
+            changesById.get(id).push(text);
+        };
+        const names = new Map();
+        const nameOf = async (id) => {
+            if (!names.has(id)) names.set(id, await segmentName(id));
+            return names.get(id);
+        };
         for (const [kind, step] of plan.steps) {
+            if (kind === 'merge') {
+                for (const { nodeId, ids: [a, b] } of step.nodes ?? []) {
+                    push(a, describe.merge(b >= 0 ? b : t('tableNew'), nodeId));
+                    push(b, describe.merge(a >= 0 ? a : t('tableNew'), nodeId));
+                }
+                continue;
+            }
             for (const id of new Set(step.ids)) {
-                if (id < 0) continue;
-                if (!actionsById.has(id)) actionsById.set(id, new Map());
-                actionsById.get(id).set(kind, labels[kind]?.(step.perId?.get(id) ?? 0) ?? kind);
+                const seg = original.get(id);
+                if (kind === 'clean') push(id, describe.clean(await nameOf(id)));
+                else if (kind === 'roadType') push(id, describe.roadType(typeName(seg?.roadType), typeName(STREET_ROAD_TYPE)));
+                else if (kind === 'geometry') {
+                    const { before, after } = step.perId?.get(id) ?? {};
+                    push(id, describe.geometry(before ?? '?', after ?? '?'));
+                } else push(id, describe[kind]?.() ?? kind);
             }
         }
         const rows = [];
-        for (const [id, actions] of actionsById) {
-            const segment = segments.get(id) ?? await sdk.DataModel.Segments.getById({ segmentId: id });
+        for (const [id, changes] of changesById) {
+            const segment = original.get(id) ?? await sdk.DataModel.Segments.getById({ segmentId: id });
             rows.push({
                 id,
-                name: await segmentName(id),
+                name: await nameOf(id),
                 length: segment ? lineLength(segment.geometry) : 0,
-                actions: [...actions.values()],
+                changes,
             });
         }
         return rows.sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
