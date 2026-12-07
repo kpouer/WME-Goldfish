@@ -28,7 +28,7 @@ The toolbar holds a split button: the fish (**Clean**, runs all checked actions)
 | ⇄ | Two-way | Unsaved segments | Makes them two-way. |
 | 〰 | Simplify geometry | Selection, otherwise the segments visible on the map | Merges segments joined by a useless node (see the country rules below), then removes useless shape points (Douglas-Peucker, 1 m tolerance, end points kept, repeated until nothing changes). The first and last shape points are kept when they lie within 10 m of their node (micro-doglegs, which set the junction angle and so the turn instruction). Segments created by the merges are simplified too. Saved segments are only processed when visible on screen and when your rank (lock level) and editing area allow it. |
 
-A node is useless when it joins exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits.
+A node is useless when it joins exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits, and the two segments meet at the node at an angle of at least 90° (a sharper turn is kept), and no merge that would create a segment joining the same two nodes as an existing segment.
 
 ### 3. Summary before applying
 

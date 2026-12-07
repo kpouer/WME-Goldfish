@@ -33,7 +33,7 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 
 **Simplify geometry** does two things:
 
-1. It merges segments joined by a useless node (exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits). By default, and always in France, only unsaved segments are merged.
+1. It merges segments joined by a useless node (exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits, meeting at the node at an angle of at least 90°, and never when the merged segment would join the same two nodes as another segment). By default, and always in France, only unsaved segments are merged.
 2. It removes useless shape points (Douglas-Peucker, 1 m tolerance). End points are kept, and so are the first and last shape points when they lie within 10 m of their node: these micro-doglegs set the junction angle, and therefore the turn instruction.
 
 Saved segments are only touched by this action, only when they are visible on screen, and only when your rank (lock level) and editing area allow it.
@@ -109,7 +109,7 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 
 **Simplifier la géométrie** fait deux choses :
 
-1. Elle fusionne les segments reliés par un nœud inutile (exactement deux segments de même type de route, même rue, même sens, même option *non bitumé*, mêmes restrictions et mêmes limitations de vitesse). Par défaut, et toujours en France, seuls les segments non enregistrés sont fusionnés.
+1. Elle fusionne les segments reliés par un nœud inutile (exactement deux segments de même type de route, même rue, même sens, même option *non bitumé*, mêmes restrictions et mêmes limitations de vitesse, formant au nœud un angle d'au moins 90°, et jamais si le segment fusionné relierait les mêmes deux nœuds qu'un autre segment). Par défaut, et toujours en France, seuls les segments non enregistrés sont fusionnés.
 2. Elle retire les points de forme inutiles (Douglas-Peucker, tolérance 1 m). Les extrémités sont conservées, ainsi que le premier et le dernier point de forme lorsqu'ils sont à moins de 10 m de leur nœud : ces micro-doglegs fixent l'angle de l'intersection, et donc l'instruction de navigation.
 
 Les segments enregistrés ne sont touchés que par cette action, uniquement s'ils sont visibles à l'écran et si votre rang (niveau de verrouillage) et votre zone d'édition le permettent.

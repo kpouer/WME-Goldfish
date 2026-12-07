@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.17.0
+// @version      0.18.0
 // @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, micro-doglegs near nodes kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de 1 m de la ligne, micro-doglegs près des nœuds conservés). Seules la simplification et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).
 // @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, micro-doglegs near nodes kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
@@ -37,6 +37,7 @@
     const EARTH_RADIUS_M = 6371008.8;
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
+    const MIN_MERGE_ANGLE_DEG = 90; // a node is not merged when its two segments meet at a sharper angle (180 = straight)
     const PREFS_KEY = `${SCRIPT_ID}-prefs`;
     const QUOTA_KEY = `${SCRIPT_ID}-quota`;
     const QUOTA_WINDOW_MS = 60 * 60 * 1000;  // one-hour sliding window
@@ -161,7 +162,7 @@
             roadTypeDesc: 'Passe les segments non enregistrés en type Street.',
             unpavedDesc: 'Décoche l\'option « non bitumé » des segments non enregistrés.',
             twoWayDesc: 'Passe les segments non enregistrés en double sens.',
-            geometryDesc: `Sur la sélection, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse, puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées, ainsi que le premier et le dernier point de forme s'ils sont à moins de ${DOGLEG_PROTECT_M} m de leur nœud : micro-doglegs).`,
+            geometryDesc: `Sur la sélection, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse et qu'ils forment au nœud un angle d'au moins ${MIN_MERGE_ANGLE_DEG}° (jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées, ainsi que le premier et le dernier point de forme s'ils sont à moins de ${DOGLEG_PROTECT_M} m de leur nœud : micro-doglegs).`,
             descNote: 'Un résumé des changements est affiché avant toute modification.',
             mergeFailed: (msg) => `Goldfish : fusion impossible (${msg})`,
             appliedDone: (n) => `Goldfish : ${n} changement(s) appliqué(s) (annulables avec l'annulation de WME)`,
@@ -217,7 +218,7 @@
             roadTypeDesc: 'Sets unsaved segments to the Street road type.',
             unpavedDesc: 'Unchecks the "unpaved" option of unsaved segments.',
             twoWayDesc: 'Sets unsaved segments to two-way.',
-            geometryDesc: `On the selection, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits, then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept, as are the first and last shape points when they lie within ${DOGLEG_PROTECT_M} m of their node: micro-doglegs).`,
+            geometryDesc: `On the selection, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits and meet at the node at an angle of at least ${MIN_MERGE_ANGLE_DEG}° (never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept, as are the first and last shape points when they lie within ${DOGLEG_PROTECT_M} m of their node: micro-doglegs).`,
             descNote: 'A summary of the changes is shown before anything is modified.',
             mergeFailed: (msg) => `Goldfish: merge failed (${msg})`,
             appliedDone: (n) => `Goldfish: ${n} change(s) applied (can be undone with WME undo)`,
@@ -1852,10 +1853,12 @@
 
     /**
      * True if the node `nodeId` joining `a` and `b` is "useless": same road type, same street (name and city),
-     * compatible directions, same speed limits, same "unpaved" option and same restrictions, and no loop.
+     * compatible directions, same speed limits, same "unpaved" option and same restrictions, no loop, and an angle
+     * of at least MIN_MERGE_ANGLE_DEG between the two segments at the node.
      */
     function canMergeAt(nodeId, a, b) {
         if (!a || !b || a.id === b.id) return false;
+        if (!(angleAtNode(nodeId, a, b) >= MIN_MERGE_ANGLE_DEG)) return false; // sharp turn (or unknown angle)
         // Direction of the segment seen from the node: 'both', 'in' (arrives at the node) or 'out' (leaves the node).
         const dirAt = (seg) => {
             if (seg.isTwoWay) return 'both';
@@ -1871,7 +1874,56 @@
         const speedOut = (s) => (nodeId === s.fromNodeId ? s.fwdSpeedLimit : s.revSpeedLimit);
         if ((speedIn(a) ?? null) !== (speedOut(b) ?? null)) return false;
         if ((speedOut(a) ?? null) !== (speedIn(b) ?? null)) return false;
-        return !(a.fromNodeId === b.fromNodeId && a.toNodeId === b.toNodeId); // loop
+        return otherEnd(a, nodeId) !== otherEnd(b, nodeId); // the merged segment would be a loop
+    }
+
+    /** Node at the end of `segment` opposite to `nodeId`. */
+    function otherEnd(segment, nodeId) {
+        return nodeId === segment.fromNodeId ? segment.toNodeId : segment.fromNodeId;
+    }
+
+    /**
+     * True if a segment other than `a` and `b` already joins the two nodes the merge of `a` and `b` at `nodeId`
+     * would join: the merged segment would duplicate it, so the node must not be merged.
+     */
+    async function mergeWouldDuplicate(nodeId, a, b, segments) {
+        const ends = [otherEnd(a, nodeId), otherEnd(b, nodeId)];
+        const node = await sdk.DataModel.Nodes.getById({ nodeId: ends[0] });
+        for (const id of node?.connectedSegmentIds ?? []) {
+            if (id === a.id || id === b.id) continue;
+            let seg = segments.get(id);
+            if (!seg) {
+                try { seg = await sdk.DataModel.Segments.getById({ segmentId: id }); } catch { seg = null; }
+            }
+            if (!seg) continue;
+            const nodes = [seg.fromNodeId, seg.toNodeId];
+            if (ends.every((n) => nodes.includes(n))) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Angle in degrees (0 to 180) between segments `a` and `b` at the node `nodeId` they share, measured between
+     * the node and the first distinct shape point of each segment (local equirectangular projection).
+     * 180 means the two segments are aligned. NaN when it cannot be computed.
+     */
+    function angleAtNode(nodeId, a, b) {
+        const leg = (seg) => {
+            const coords = seg.geometry?.coordinates ?? [];
+            const pts = nodeId === seg.fromNodeId ? coords : nodeId === seg.toNodeId ? [...coords].reverse() : [];
+            const next = pts.slice(1).find((p) => p[0] !== pts[0][0] || p[1] !== pts[0][1]);
+            return next ? [pts[0], next] : null;
+        };
+        const la = leg(a);
+        const lb = leg(b);
+        if (!la || !lb) return NaN;
+        const rad = Math.PI / 180;
+        const cosLat = Math.cos(la[0][1] * rad);
+        const vec = ([o, p]) => [(p[0] - o[0]) * cosLat, p[1] - o[1]];
+        const [ax, ay] = vec(la);
+        const [bx, by] = vec(lb);
+        const cos = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by));
+        return Math.acos(Math.max(-1, Math.min(1, cos))) / rad;
     }
 
     /**
@@ -1891,7 +1943,8 @@
                 const connected = node?.connectedSegmentIds ?? [];
                 if (connected.length !== 2 || !connected.every((c) => ids.has(c))) continue;
                 const [a, b] = connected.map((c) => segments.get(c));
-                if (canMergeAt(nodeId, a, b)) result.push({ nodeId, ids: connected });
+                if (!canMergeAt(nodeId, a, b) || await mergeWouldDuplicate(nodeId, a, b, segments)) continue;
+                result.push({ nodeId, ids: connected });
             }
         }
         return result;
