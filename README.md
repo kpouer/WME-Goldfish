@@ -17,7 +17,7 @@ Two layers are added to the map to spot problems. Detection updates automaticall
 
 ### 2. Cleanup actions
 
-The toolbar holds a split button: the fish (**Clean**, runs all checked actions), one button per action (runs that action alone), then **▾** (options: which actions are checked). Actions are applied in this order:
+The toolbar holds a split button: the fish (**Clean**, runs all checked actions), one button per action (runs that action alone), then the **options** button (which actions are checked) and **«** to collapse the bar down to the fish and its counters (**»** expands it again). Actions are applied in this order:
 
 | Button | Action | Segments concerned | Effect |
 |---|---|---|---|
@@ -87,7 +87,7 @@ Configuring a country (top of `goldfish.user.js`, by WME country code or country
 ## Usage
 
 1. Draw or import segments, or select the ones to process.
-2. Open **▾** to choose the actions run by **Clean**, or click a single action button.
+2. Open the **options** button to choose the actions run by **Clean**, or click a single action button.
 3. Check the summary, then click **Apply**.
 4. Check the result (WME undo reverts it), then save in WME as usual. Goldfish never saves anything by itself.
 

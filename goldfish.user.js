@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.16.0
+// @version      0.17.0
 // @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, micro-doglegs near nodes kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de 1 m de la ligne, micro-doglegs près des nœuds conservés). Seules la simplification et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).
 // @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, micro-doglegs near nodes kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
@@ -75,6 +75,9 @@
     const optionRows = {};
     let toggleButton;
     let expanded = false;
+    /** Collapse button: hides the actions and the options, keeps the fish and the counters. */
+    let collapseButton;
+    let collapsed = false;
     let floating = false;
     let grip;
     let refreshTimer = null;
@@ -111,6 +114,8 @@
             grip: 'Déplacer (double-clic : réinitialiser)',
             optHide: 'Masquer les options',
             optShow: 'Options',
+            collapse: 'Réduire la barre',
+            expand: 'Afficher toutes les actions',
             cleanTitle: 'Clean : résumé des actions cochées, puis application',
             cleanTitleCount: (n) => `Clean : résumé des actions cochées, puis application (${n} segment${n > 1 ? 's' : ''} < ${MAX_LENGTH_M} m)`,
             planTitle: 'Goldfish : changements prévus',
@@ -165,6 +170,8 @@
             grip: 'Move (double-click: reset)',
             optHide: 'Hide options',
             optShow: 'Options',
+            collapse: 'Collapse the bar',
+            expand: 'Show all actions',
             cleanTitle: 'Clean: summary of the checked actions, then apply',
             cleanTitleCount: (n) => `Clean: summary of the checked actions, then apply (${n} segment${n > 1 ? 's' : ''} < ${MAX_LENGTH_M} m)`,
             planTitle: 'Goldfish: planned changes',
@@ -631,14 +638,116 @@
 
     /** Actions, in the order they are applied (checkboxes and toolbar buttons). */
     const ACTIONS = ['delete', 'clean', 'roadType', 'unpaved', 'twoWay', 'geometry'];
-    const ACTION_ICONS = {
-        delete: '🗑',
-        clean: '⌫',
-        roadType: 'St',
-        unpaved: '⛰',
-        twoWay: '⇄',
-        geometry: '〰',
+    /**
+     * Toolbar icons: 24x24 line drawings (stroke = currentColor), built with createElementNS (no innerHTML).
+     * `d` is stroked, `dots` are filled circles [cx, cy, r].
+     */
+    const ICONS = {
+        delete: { d: 'M4 7h16M10 11v6M14 11v6M5.5 7l1 12a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2l1-12M9 7V4.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V7' },
+        clean: { d: 'M19 20H8.5l-4.2-4.3a1 1 0 0 1 0-1.4l10-10a1 1 0 0 1 1.4 0l5 5a1 1 0 0 1 0 1.4L11.5 20M17.5 13.5L11 7' },
+        roadType: { d: 'M5 20L9 4M19 20L15 4M12 5v2.5M12 10.5v3M12 16.5V19' },
+        unpaved: { d: 'M2.5 19h19L15 8.5l-3.2 5-2.3-3L2.5 19', dots: [[6, 21.5, 0.9], [12, 21.5, 0.9], [18, 21.5, 0.9]] },
+        twoWay: { d: 'M4 8h15M15.5 4.5L19 8l-3.5 3.5M20 16H5M8.5 12.5L5 16l3.5 3.5' },
+        geometry: { d: 'M3.5 17.5L9 10l5 5 6.5-9', dots: [[3.5, 17.5, 1.8], [9, 10, 1.8], [14, 15, 1.8], [20.5, 6, 1.8]] },
+        options: { d: 'M4 6h8M16 6h4M4 12h2M10 12h10M4 18h11M19 18h1', dots: [[14, 6, 2], [8, 12, 2], [17, 18, 2]] },
+        collapse: { d: 'M11 7l-5 5 5 5M18 7l-5 5 5 5' },
+        expand: { d: 'M13 7l5 5-5 5M6 7l5 5-5 5' },
+        grip: { dots: [[9, 6, 1.6], [15, 6, 1.6], [9, 12, 1.6], [15, 12, 1.6], [9, 18, 1.6], [15, 18, 1.6]] },
     };
+
+    function svgIcon(name, size = 18) {
+        const NS = 'http://www.w3.org/2000/svg';
+        const { d, dots = [] } = ICONS[name];
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('width', size);
+        svg.setAttribute('height', size);
+        svg.setAttribute('aria-hidden', 'true');
+        if (d) {
+            const path = document.createElementNS(NS, 'path');
+            path.setAttribute('d', d);
+            Object.entries({ fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
+                .forEach(([k, v]) => path.setAttribute(k, v));
+            svg.appendChild(path);
+        }
+        for (const [cx, cy, r] of dots) {
+            const c = document.createElementNS(NS, 'circle');
+            c.setAttribute('cx', cx);
+            c.setAttribute('cy', cy);
+            c.setAttribute('r', r);
+            c.setAttribute('fill', name === 'options' || name === 'geometry' ? '#fff' : 'currentColor');
+            if (name === 'options' || name === 'geometry') {
+                c.setAttribute('stroke', 'currentColor');
+                c.setAttribute('stroke-width', '1.6');
+            }
+            svg.appendChild(c);
+        }
+        return svg;
+    }
+
+    /** Toolbar stylesheet (hover, press, disabled states live in CSS rather than inline styles). */
+    const TOOLBAR_CSS = `
+#${SCRIPT_ID}-toolbar {
+    display: inline-flex; align-items: center; height: 32px; margin: 0 4px; padding: 0 2px;
+    border: 1px solid #d5d9de; border-radius: 8px; background: #fff; color: #3c4043;
+    font: 13px sans-serif; user-select: none; vertical-align: middle;
+    box-shadow: 0 1px 2px rgba(60,64,67,0.12);
+}
+#${SCRIPT_ID}-toolbar .gf-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    height: 26px; min-width: 26px; margin: 0 1px; padding: 0 4px;
+    border: none; border-radius: 6px; background: transparent; color: inherit;
+    font: 13px sans-serif; cursor: pointer; transition: background 0.12s, color 0.12s, transform 0.08s;
+}
+#${SCRIPT_ID}-toolbar .gf-btn:hover:not(:disabled) { background: #eef3fb; color: #1a73e8; }
+#${SCRIPT_ID}-toolbar .gf-btn:active:not(:disabled) { background: #d6e4f7; transform: scale(0.92); }
+#${SCRIPT_ID}-toolbar .gf-btn[data-action="delete"]:hover:not(:disabled) { background: #fdecea; color: #c62828; }
+#${SCRIPT_ID}-toolbar .gf-btn:disabled { opacity: 0.45; cursor: default; }
+#${SCRIPT_ID}-toolbar .gf-btn:focus-visible { outline: 2px solid #1a73e8; outline-offset: -2px; }
+#${SCRIPT_ID}-toolbar .gf-btn.gf-on { background: #e8f0fe; color: #1a73e8; }
+#${SCRIPT_ID}-toolbar .gf-clean { padding: 0 6px 0 4px; }
+#${SCRIPT_ID}-toolbar .gf-clean img { width: 22px; height: 22px; transition: transform 0.15s; }
+#${SCRIPT_ID}-toolbar .gf-clean:hover:not(:disabled) img { transform: rotate(-8deg) scale(1.08); }
+#${SCRIPT_ID}-toolbar .gf-count {
+    min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px;
+    background: #c2185b; color: #fff; font: bold 11px/18px sans-serif; text-align: center;
+}
+#${SCRIPT_ID}-toolbar .gf-count:empty { display: none; }
+#${SCRIPT_ID}-toolbar .gf-quota {
+    padding: 1px 6px; border-radius: 9px; background: #f1f3f4; font: 11px sans-serif; white-space: nowrap;
+}
+#${SCRIPT_ID}-toolbar .gf-sep { width: 1px; height: 18px; margin: 0 3px; background: #e0e3e7; }
+#${SCRIPT_ID}-toolbar .gf-actions { display: inline-flex; align-items: center; }
+#${SCRIPT_ID}-toolbar.gf-collapsed .gf-actions { display: none; }
+#${SCRIPT_ID}-toolbar .gf-grip {
+    display: inline-flex; align-items: center; height: 26px; padding: 0 1px; border-radius: 6px;
+    color: #9aa0a6; cursor: move; touch-action: none;
+}
+#${SCRIPT_ID}-toolbar .gf-grip:hover { color: #5f6368; background: #f1f3f4; }
+`;
+
+    function injectStyles() {
+        if (document.getElementById(`${SCRIPT_ID}-style`)) return;
+        const style = document.createElement('style');
+        style.id = `${SCRIPT_ID}-style`;
+        style.textContent = TOOLBAR_CSS;
+        document.head.appendChild(style);
+    }
+
+    /** Toolbar button with an icon (CSS class gf-btn). */
+    function toolbarButton(icon, extraClass = '') {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `gf-btn ${extraClass}`.trim();
+        if (icon) button.appendChild(svgIcon(icon));
+        return button;
+    }
+
+    function separator() {
+        const sep = document.createElement('span');
+        sep.className = 'gf-sep';
+        return sep;
+    }
 
     /** Short label of an action (the geometry one depends on the country). */
     function actionLabel(key) {
@@ -668,74 +777,59 @@
     /** Fish icon (inline SVG, served as a data URI to avoid HTML injection). */
     const FISH_ICON_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><g fill="#F37934"><path d="M240.835,288.625c-19.528,25.107-64.51,122.453-145.4,116.873c-80.901-5.579-89.27-58.583-89.27-58.583c13.948,0,69.015,22.068,75.603-22.828c8.684-59.159,90.377-62.252,90.377-62.252c-71.131-2.79-59.039-53.905-84.949-72.347C58.974,169.408,0,199.074,0,199.074c61.503-209.497,234.181,16.781,234.181,16.781c-13.21,10.377-21.59,21.862-21.59,33.954C212.591,263.822,223.847,277.022,240.835,288.625z"/><path d="M428.437,179.378c-14.969-6.111-31.88-9.997-50.67-9.997c-23.305,0-66.008,9.52-102.632,24.89c-41.444-46.708,4.982-63.815,13.981-63.945c17.596-0.25,43.321,0,97.02-20.928C439.834,88.48,428.437,179.378,428.437,179.378z"/><path d="M429.368,367.453c-24.999,18.138-117.351,11.875-116.58-2.725c1.042-19.81,9.965-31.783,19.549-40.586c17.161,3.929,32.673,6.09,43.777,6.09c23.023,0,43.224-5.84,60.483-14.437C442.437,324.305,453.422,346.091,429.368,367.453z"/></g><path fill="#FBA026" d="M512,249.803c0,0-25.313,45.308-73.4,69.243c-17.27,8.608-37.471,14.448-60.494,14.448c-46.22,0-168.77-37.471-168.77-83.69c0-22.914,30.133-43.68,66.138-58.789c36.624-15.37,79.327-24.89,102.632-24.89c18.79,0,35.701,3.886,50.67,9.997C483.235,198.319,512,249.803,512,249.803z"/><g fill="#F37934"><path d="M512,249.803c0,0-25.313,45.308-73.4,69.243h-0.011c-12.841-7.077-36.602-28.515-36.602-69.243s16.89-63.023,26.79-73.682C483.235,198.319,512,249.803,512,249.803z"/><path d="M363.809,226.055c-11.89,0-21.528-9.639-21.528-21.528c0-11.89,9.639-21.528,21.528-21.528V226.055z"/><path d="M363.809,269.113c-11.89,0-21.528-9.639-21.528-21.528c0-11.89,9.639-21.528,21.528-21.528V269.113z"/><path d="M363.809,312.169c-11.89,0-21.528-9.639-21.528-21.528c0-11.89,9.639-21.528,21.528-21.528V312.169z"/><path d="M304.107,233.808c-7.608,0-13.777-6.168-13.777-13.777c0-7.609,6.168-13.777,13.777-13.777V233.808z"/><path d="M304.107,261.361c-7.608,0-13.777-6.168-13.777-13.777c0-7.608,6.168-13.777,13.777-13.777V261.361z"/><path d="M304.107,288.913c-7.608,0-13.777-6.168-13.777-13.777c0-7.608,6.168-13.777,13.777-13.777V288.913z"/></g><circle fill="#CA463D" cx="446.229" cy="238.903" r="8.684"/></svg>')}`;
 
-    /** Split button in the WME toolbar: fish (runs Clean) + ▾ (opens the options). */
+    /** Split button in the WME toolbar: fish (runs Clean), one button per action, options, collapse. */
     function createToolbar() {
+        injectStyles();
         toolbar = document.createElement('div');
         toolbar.id = `${SCRIPT_ID}-toolbar`;
-        Object.assign(toolbar.style, {
-            display: 'inline-flex',
-            alignItems: 'center',
-            height: '32px',
-            margin: '0 4px',
-            border: '1px solid #c0c0c0',
-            borderRadius: '6px',
-            background: '#fff',
-            font: '13px sans-serif',
-            userSelect: 'none',
-            verticalAlign: 'middle',
-        });
 
-        cleanButton = document.createElement('button');
-        Object.assign(cleanButton.style, BTN_STYLE, { padding: '0 8px' });
+        cleanButton = toolbarButton(null, 'gf-clean');
         cleanButton.addEventListener('click', () => runClean());
-        addPressFeedback(cleanButton);
 
-        countLabel = document.createElement('span');
-        countLabel.style.marginLeft = '4px';
         const fishIcon = document.createElement('img');
         fishIcon.src = FISH_ICON_URL;
         fishIcon.alt = 'Goldfish';
-        Object.assign(fishIcon.style, { width: '20px', height: '20px', verticalAlign: 'middle' });
+        countLabel = document.createElement('span');
+        countLabel.className = 'gf-count';
         quotaLabel = document.createElement('span');
-        Object.assign(quotaLabel.style, { marginLeft: '6px', font: '11px sans-serif' });
+        quotaLabel.className = 'gf-quota';
         cleanButton.append(fishIcon, countLabel, quotaLabel);
 
         // One button per action: summary of that action alone, then apply.
         for (const key of ACTIONS) {
-            const button = document.createElement('button');
-            Object.assign(button.style, BTN_STYLE, { padding: '0 6px', borderLeft: '1px solid #e0e0e0', minWidth: '28px' });
-            button.textContent = ACTION_ICONS[key];
+            const button = toolbarButton(key);
+            button.dataset.action = key;
             button.title = actionTooltip(key);
             button.addEventListener('click', () => runClean(new Set([key])));
-            addPressFeedback(button);
             actionButtons[key] = button;
         }
 
-        toggleButton = document.createElement('button');
-        Object.assign(toggleButton.style, BTN_STYLE, { padding: '0 6px', borderLeft: '1px solid #e0e0e0' });
-        toggleButton.textContent = '▾';
-        addPressFeedback(toggleButton);
+        toggleButton = toolbarButton('options');
         toggleButton.addEventListener('click', (e) => {
             e.stopPropagation();
             setExpanded(!expanded);
         });
 
+        // Collapse: only the fish and the counters stay visible.
+        collapseButton = toolbarButton(null);
+        collapseButton.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setCollapsed(!collapsed);
+        });
+
         // Drag handle (double-click: puts the bar back in the WME toolbar).
         grip = document.createElement('span');
-        grip.textContent = '⠿';
+        grip.className = 'gf-grip';
         grip.title = t('grip');
-        Object.assign(grip.style, {
-            padding: '0 4px',
-            cursor: 'move',
-            color: '#888',
-            touchAction: 'none',
-            lineHeight: '30px',
-            borderRight: '1px solid #e0e0e0',
-        });
+        grip.appendChild(svgIcon('grip', 16));
         enableDrag(grip);
         grip.addEventListener('dblclick', dock);
 
-        toolbar.append(grip, cleanButton, ...ACTIONS.map((key) => actionButtons[key]), toggleButton);
+        const actionsGroup = document.createElement('span');
+        actionsGroup.className = 'gf-actions';
+        actionsGroup.append(separator(), ...ACTIONS.map((key) => actionButtons[key]), separator(), toggleButton);
+
+        toolbar.append(grip, cleanButton, actionsGroup, collapseButton);
 
         // Options panel (added to body so the toolbar does not clip it).
         body = document.createElement('div');
@@ -835,6 +929,7 @@
             mountToolbar();
         }
         setExpanded(false);
+        setCollapsed(!!loadPrefs().collapsed, false);
         window.addEventListener('resize', () => floating && floatAt(toolbar.offsetLeft, toolbar.offsetTop, false));
     }
 
@@ -869,7 +964,7 @@
     function floatAt(left, top, persist = true) {
         if (!floating) {
             floating = true;
-            Object.assign(toolbar.style, { position: 'fixed', zIndex: 10000, margin: '0', boxShadow: '0 1px 4px rgba(0,0,0,0.3)' });
+            Object.assign(toolbar.style, { position: 'fixed', zIndex: 10000, margin: '0', boxShadow: '0 2px 8px rgba(60,64,67,0.25)' });
             document.body.appendChild(toolbar);
         }
         const x = Math.min(Math.max(0, left), Math.max(0, window.innerWidth - toolbar.offsetWidth));
@@ -931,16 +1026,27 @@
         expanded = value;
         if (expanded) hideReport();
         body.style.display = expanded ? 'block' : 'none';
-        toggleButton.textContent = expanded ? '▴' : '▾';
+        toggleButton.classList.toggle('gf-on', expanded);
         toggleButton.title = expanded ? t('optHide') : t('optShow');
         if (expanded) positionOptions();
+    }
+
+    /** Collapses the bar to the fish and the counters (state kept in the prefs). */
+    function setCollapsed(value, persist = true) {
+        collapsed = value;
+        if (collapsed && expanded) setExpanded(false);
+        toolbar.classList.toggle('gf-collapsed', collapsed);
+        collapseButton.replaceChildren(svgIcon(collapsed ? 'expand' : 'collapse', 16));
+        collapseButton.title = collapsed ? t('expand') : t('collapse');
+        if (persist) savePrefs({ ...loadPrefs(), collapsed });
+        // The width changed: keep a floating bar inside the window.
+        if (floating) floatAt(toolbar.offsetLeft, toolbar.offsetTop, false);
+        else positionOptions();
     }
 
     function updateToolbar() {
         const n = shortSegments.length;
         countLabel.textContent = n === 0 ? '' : String(n);
-        countLabel.style.color = '#c2185b';
-        countLabel.style.fontWeight = 'bold';
         cleanButton.title = n === 0 ? t('cleanTitle') : t('cleanTitleCount', n);
         // Segment merging depends on the country: the label follows the current country.
         if (optionLabels.geometry) optionLabels.geometry.textContent = actionLabel('geometry');
@@ -1312,14 +1418,10 @@
     function setBusy(busy) {
         busyNow = busy;
         updateModal();
+        // Hover, press and disabled looks come from the toolbar stylesheet.
         for (const button of [cleanButton, ...Object.values(actionButtons)]) {
             button.disabled = busy;
-            button.style.opacity = busy ? '0.5' : '1';
-            button.style.transform = 'none';
-            if (!busy) {
-                button.blur();
-                button.style.background = 'transparent';
-            }
+            if (!busy) button.blur();
         }
     }
 

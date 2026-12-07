@@ -28,7 +28,8 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 | ⛰ | Remove the *unpaved* attribute | Unsaved segments only |
 | ⇄ | Make two-way | Unsaved segments only |
 | 〰 | Simplify geometry | Selection, otherwise the segments visible on the map |
-| ▾ | Options: choose which actions **Clean** runs | |
+| ⚙ | Options: choose which actions **Clean** runs | |
+| « | Collapse the bar to the fish and its counters (» expands it) | |
 
 **Simplify geometry** does two things:
 
@@ -58,7 +59,7 @@ After the run, a message gives the number of changes applied. Everything can be 
 ## Usage
 
 1. Draw or import segments, or select the ones to process.
-2. Open **▾** to choose the actions run by **Clean**, or click a single action button.
+2. Open the **options** button to choose the actions run by **Clean**, or click a single action button.
 3. Check the summary, then click **Apply**.
 4. Check the result, then save in WME.
 
@@ -103,7 +104,8 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 | ⛰ | Retirer l'option *non bitumé* | Non enregistrés uniquement |
 | ⇄ | Passer en double sens | Non enregistrés uniquement |
 | 〰 | Simplifier la géométrie | Sélection, sinon les segments visibles |
-| ▾ | Options : actions lancées par **Nettoyer** | |
+| ⚙ | Options : actions lancées par **Nettoyer** | |
+| « | Réduire la barre au poisson et à ses compteurs (» la déplie) | |
 
 **Simplifier la géométrie** fait deux choses :
 
@@ -133,7 +135,7 @@ Rien n'est modifié avant de cliquer sur **Appliquer**. Tant que le résumé est
 ## Utilisation
 
 1. Dessinez ou importez des segments, ou sélectionnez ceux à traiter.
-2. Ouvrez **▾** pour choisir les actions lancées par **Nettoyer**, ou cliquez sur le bouton d'une seule action.
+2. Ouvrez le bouton **options** pour choisir les actions lancées par **Nettoyer**, ou cliquez sur le bouton d'une seule action.
 3. Vérifiez le résumé, puis cliquez sur **Appliquer**.
 4. Vérifiez le résultat, puis enregistrez dans WME.
 
