@@ -22,7 +22,7 @@ The toolbar holds a split button: the fish (**Clean**, runs all checked actions)
 | Button | Action | Segments concerned | Effect |
 |---|---|---|---|
 | 🗑 | Delete short segments | Unsaved segments < 1 m | Deletes them. |
-| ⌫ | Clean | Unsaved segments | Puts them on the unnamed street of the unnamed city. Goldfish never creates a city nor a street: if they do not exist in the country, the step is skipped (a note says so in the summary). The name of a saved road is never erased. |
+| ⌫ | Clean | Unsaved segments | Sets their street and city to "None", as the WME address form does. The name of a saved road is never erased. |
 | St | Street type | Unsaved segments | Sets the *Street* road type. |
 | ⛰ | Remove "unpaved" | Unsaved segments | Removes the *unpaved* attribute. |
 | ⇄ | Two-way | Unsaved segments | Makes them two-way. |
@@ -36,7 +36,7 @@ No action writes anything directly. Clicking a button first shows a **summary** 
 
 ### 4. Applying
 
-During the run, the same window stays open (buttons disabled), then closes; a message gives the number of changes applied. The changes can be reverted with WME's own undo. Goldfish never saves anything by itself and never creates any object (city, street).
+During the run, the same window stays open (buttons disabled), then closes; a message gives the number of changes applied. The changes can be reverted with WME's own undo. Goldfish never saves anything by itself and never creates any object.
 
 ## Country rules
 

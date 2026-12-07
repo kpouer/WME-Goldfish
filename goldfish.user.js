@@ -522,13 +522,21 @@
     async function canModify(segment, permissions) {
         if (!segment) return false;
         if (segment.id < 0) return true;
-        if (!canEditRank(segment)) return false;
+        if (!canEditRank(segment)) {
+            console.debug(`[${SCRIPT_ID}] segment ${segment.id} refusé : niveau (lockRank ${segment.lockRank}, rank ${segment.rank}, éditeur ${sdk.State.getUserInfo()?.rank})`);
+            return false;
+        }
         try {
             for (const permission of permissions) {
-                if ((await sdk.DataModel.Segments.hasPermissions({ segmentId: segment.id, permission })) !== true) return false;
+                const answer = await sdk.DataModel.Segments.hasPermissions({ segmentId: segment.id, permission });
+                if (answer !== true) {
+                    console.debug(`[${SCRIPT_ID}] segment ${segment.id} refusé : permission ${permission} = ${String(answer)}`);
+                    return false;
+                }
             }
             return true;
         } catch (e) {
+            console.debug(`[${SCRIPT_ID}] segment ${segment.id} refusé : hasPermissions en erreur`, e);
             return false;
         }
     }
