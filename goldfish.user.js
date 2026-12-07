@@ -41,6 +41,12 @@
     const QUOTA_KEY = `${SCRIPT_ID}-quota`;
     const QUOTA_WINDOW_MS = 60 * 60 * 1000;  // one-hour sliding window
     const QUOTA_DISPLAY_MS = 30 * 1000;      // display refresh (edits leave the window)
+    // Pending reservations of every open tab, shared so that two tabs cannot each reserve up to the cap.
+    const PENDING_KEY = `${SCRIPT_ID}-pending`;
+    // A tab renews its entry every QUOTA_DISPLAY_MS; past this age (tab closed or crashed) the entry is ignored.
+    const PENDING_STALE_MS = 3 * 60 * 1000;
+    /** Id of this tab in the shared pending reservations. */
+    const TAB_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     // Default rules = French charter: cap of 500 scripted edits per hour (§3.3), segment merging
     // limited to unsaved segments. They apply everywhere, including when the country is unknown.
     const DEFAULT_HOURLY_LIMIT = 500;
@@ -275,8 +281,16 @@
         createToolbar();
         registerEvents();
         // Display only: old edits leave the one-hour window, or another tab saved them.
-        setInterval(updateQuotaLabel, QUOTA_DISPLAY_MS);
-        window.addEventListener('storage', (e) => e.key === QUOTA_KEY && updateQuotaLabel());
+        setInterval(() => {
+            publishPending(); // heartbeat: keeps this tab's reservations alive for the other tabs
+            updateQuotaLabel();
+        }, QUOTA_DISPLAY_MS);
+        window.addEventListener('storage', (e) => (e.key === QUOTA_KEY || e.key === PENDING_KEY) && updateQuotaLabel());
+        // Tab closed: its reservations will never be saved, release them for the other tabs.
+        window.addEventListener('pagehide', () => {
+            pendingEdits.clear();
+            publishPending();
+        });
         await refresh();
         console.log(`[${SCRIPT_ID}] chargé`);
     }
@@ -489,8 +503,51 @@
         return (loadQuota()[key] ?? []).reduce((sum, [, n]) => sum + n, 0);
     }
 
+    /**
+     * Pending reservations of the other tabs: { [tabId]: { ts, edits: { [country]: count } } }, re-read on each
+     * access. Entries not renewed for PENDING_STALE_MS are dropped.
+     */
+    function loadSharedPending() {
+        let data = {};
+        try {
+            data = JSON.parse(localStorage.getItem(PENDING_KEY)) ?? {};
+        } catch (e) { /* unreadable: start from scratch */ }
+        const since = Date.now() - PENDING_STALE_MS;
+        const clean = {};
+        for (const [tab, entry] of Object.entries(data)) {
+            if (entry && typeof entry === 'object' && entry.ts > since && entry.edits && typeof entry.edits === 'object') {
+                clean[tab] = entry;
+            }
+        }
+        return clean;
+    }
+
+    /** Writes this tab's pending reservations (count per country) into the shared entry, or removes it if empty. */
+    function publishPending() {
+        const data = loadSharedPending();
+        const edits = {};
+        for (const [key, keys] of pendingEdits) if (keys.size) edits[key] = keys.size;
+        if (Object.keys(edits).length) data[TAB_ID] = { ts: Date.now(), edits };
+        else delete data[TAB_ID];
+        try {
+            localStorage.setItem(PENDING_KEY, JSON.stringify(data));
+        } catch (e) {
+            // storage unavailable: the other tabs will not see these reservations
+        }
+    }
+
+    /** Reservations awaiting save in the other open tabs, for this country. */
+    function otherTabsPendingCount(key) {
+        let total = 0;
+        for (const [tab, { edits }] of Object.entries(loadSharedPending())) {
+            if (tab !== TAB_ID) total += Number(edits[key]) || 0;
+        }
+        return total;
+    }
+
+    /** Edits awaiting save for this country, in this tab and in the other open tabs. */
     function pendingCount(key) {
-        return pendingEdits.get(key)?.size ?? 0;
+        return (pendingEdits.get(key)?.size ?? 0) + otherTabsPendingCount(key);
     }
 
     /** True if the country follows the permissive rules (PERMISSIVE_COUNTRIES list); otherwise: French charter rules. */
@@ -572,7 +629,8 @@
         const pending = pendingEdits.get(currentCountry.key) ?? new Set();
         const fresh = keys.filter((k) => !pending.has(k));
         const limit = limitFor(currentCountry);
-        if (Number.isFinite(limit) && committedCount(currentCountry.key) + pending.size + fresh.length > limit) {
+        const used = committedCount(currentCountry.key) + otherTabsPendingCount(currentCountry.key) + pending.size;
+        if (Number.isFinite(limit) && used + fresh.length > limit) {
             quotaBlocked = true;
             showToast(t('quotaReached', currentCountry.name, limit), 6000);
             updateQuotaLabel();
@@ -580,6 +638,7 @@
         }
         for (const k of fresh) pending.add(k);
         pendingEdits.set(currentCountry.key, pending);
+        publishPending();
         updateQuotaLabel();
         return true;
     }
@@ -588,6 +647,7 @@
     function discardPendingEdits() {
         if (pendingEdits.size === 0) return;
         pendingEdits.clear();
+        publishPending();
         updateQuotaLabel();
     }
 
@@ -602,6 +662,7 @@
         }
         pendingEdits.clear();
         saveQuota(data);
+        publishPending();
         updateQuotaLabel();
     }
 
