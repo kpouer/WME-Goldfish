@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.15.5
+// @version      0.15.6
 // @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, micro-doglegs near nodes kept). Only the simplification and, outside France, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never creates any object and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de 1 m de la ligne, micro-doglegs près des nœuds conservés). Seules la simplification et, hors de France, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, ne crée aucun objet et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).
 // @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, micro-doglegs near nodes kept). Only the simplification and, outside France, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never creates any object and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
@@ -27,7 +27,10 @@
     const UNCONNECTED_LAYER_NAME = 'goldfish-unconnected-segments';
     const HALO_LAYER_NAME = 'goldfish-planned-segments';
     const DEFAULT_HALO_COLOR = '#00c853'; // green halo of the segments the summary plans to modify
-    const NEAR_DISTANCE_M = 20;    // an unconnected node is only reported if a segment is closer than this
+    const NEAR_DISTANCE_M = 10;    // an unconnected node is only reported if a segment is closer than this
+    // Road types (WME ids) whose unconnected nodes are reported at any distance: Primary Street, Freeway,
+    // Ramp, Major Highway, Minor Highway.
+    const UNLIMITED_NEAR_ROAD_TYPES = new Set([2, 3, 4, 6, 7]);
     const MAX_LENGTH_M = 1;        // segments strictly shorter than 1 m
     const REFRESH_DELAY_MS = 250;  // refresh debounce
     const STREET_ROAD_TYPE = 1;    // WME id of the "Street" road type
@@ -388,8 +391,8 @@
         return result;
     }
 
-    /** True if a segment other than `ownIds` passes within NEAR_DISTANCE_M of `point` ([lon, lat]). */
-    function hasSegmentNearby(point, allSegments, ownIds) {
+    /** True if a segment other than `ownIds` passes within `maxDist` meters of `point` ([lon, lat]). */
+    function hasSegmentNearby(point, allSegments, ownIds, maxDist) {
         const rad = Math.PI / 180;
         const cos = Math.cos(point[1] * rad);
         const proj = ([lon, lat]) => ({
@@ -399,15 +402,19 @@
         const origin = { x: 0, y: 0 };
         for (const seg of allSegments) {
             if (ownIds.has(seg.id)) continue;
+            if (maxDist === Infinity) return true;
             const c = seg.geometry.coordinates;
             for (let i = 1; i < c.length; i++) {
-                if (pointToSegmentDist(origin, proj(c[i - 1]), proj(c[i])) < NEAR_DISTANCE_M) return true;
+                if (pointToSegmentDist(origin, proj(c[i - 1]), proj(c[i])) < maxDist) return true;
             }
         }
         return false;
     }
 
-    /** Nodes of segments (new or existing) not connected to another segment, with a segment within 20 m. */
+    /**
+     * Nodes of segments (new or existing) not connected to another segment, with a segment within
+     * NEAR_DISTANCE_M (any distance when the segment's road type is in UNLIMITED_NEAR_ROAD_TYPES).
+     */
     async function findUnconnectedNodes() {
         const nodes = new Map();
         const allSegments = await sdk.DataModel.Segments.getAll();
@@ -417,7 +424,8 @@
                 const node = await sdk.DataModel.Nodes.getById({ nodeId });
                 if (!node) continue;
                 const others = (node.connectedSegmentIds ?? []).filter((id) => id !== segment.id);
-                if (others.length === 0 && hasSegmentNearby(node.geometry.coordinates, allSegments, new Set([segment.id]))) {
+                const maxDist = UNLIMITED_NEAR_ROAD_TYPES.has(segment.roadType) ? Infinity : NEAR_DISTANCE_M;
+                if (others.length === 0 && hasSegmentNearby(node.geometry.coordinates, allSegments, new Set([segment.id]), maxDist)) {
                     nodes.set(nodeId, node);
                 }
             }

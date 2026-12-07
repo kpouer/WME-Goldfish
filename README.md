@@ -13,7 +13,7 @@ Two layers are added to the map to spot problems. Detection updates automaticall
 | Detection | Criterion | Display |
 |---|---|---|
 | Segments that are too short | Unsaved segments shorter than 1 m (haversine length). Existing segments are never reported. | Red circle at the segment's midpoint (a segment under 1 m is invisible). A badge on the button shows their count. |
-| Unconnected nodes | Dangling node (on a new or existing segment) with another segment closer than 20 m. | A marker on the node. |
+| Unconnected nodes | Dangling node (on a new or existing segment) with another segment closer than 10 m (at any distance for Primary Street, Minor/Major Highway, Freeway and Ramp). | A marker on the node. |
 
 ### 2. Cleanup actions
 
