@@ -1,0 +1,147 @@
+# WME Goldfish 🐟
+
+**Goldfish, a fish to help you manage Koifish.**
+
+Goldfish is a userscript for the **Waze Map Editor**, mainly meant to handle **Koifish**, the code name of Waze's project to integrate Google Maps data into WME. It helps clean up the segments imported this way (or drawn in the editor): tiny segments, dangling nodes, leftover names, overly detailed geometry. Every change is shown in a summary first and only applied after you confirm it.
+
+The interface follows the WME language (English and French).
+
+## Features
+
+### Detection on the map
+
+Goldfish draws markers on the map and updates them automatically while you edit:
+
+- **Segments that are too short**: unsaved segments shorter than 1 m are circled in red, and a badge on the button shows how many there are. Saved segments are never reported.
+- **Unconnected nodes**: a dangling node is marked when another segment is closer than 10 m (at any distance for Primary Street, Minor/Major Highway, Freeway and Ramp).
+
+### Cleanup actions
+
+A button in the edit toolbar (it can also be dragged anywhere on the map) gives you:
+
+| Button | Action | Segments concerned |
+|---|---|---|
+| 🐟 | **Clean**: runs every checked action | Those of the checked actions |
+| 🗑 | Delete segments shorter than 1 m | Unsaved segments only |
+| ⌫ | Set street and city to "None" | Unsaved segments only |
+| St | Set the *Street* road type | Unsaved segments only |
+| ⛰ | Remove the *unpaved* attribute | Unsaved segments only |
+| ⇄ | Make two-way | Unsaved segments only |
+| 〰 | Simplify geometry | Selection, otherwise the segments visible on the map |
+| ▾ | Options: choose which actions **Clean** runs | |
+
+**Simplify geometry** does two things:
+
+1. It merges segments joined by a useless node (exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits). By default, and always in France, only unsaved segments are merged.
+2. It removes useless shape points (Douglas-Peucker, 1 m tolerance). End points are kept, and so are the first and last shape points when they lie within 10 m of their node: these micro-doglegs set the junction angle, and therefore the turn instruction.
+
+Saved segments are only touched by this action, only when they are visible on screen, and only when your rank (lock level) and editing area allow it.
+
+### Summary before applying
+
+No button writes anything directly. You first get a **summary**: a table listing each segment that will change, with its name, id, length and every change as "before → after", plus an estimate of the scripted edits against the hourly cap. The planned segments are highlighted with a halo on the map (its color can be set in the WME *Scripts* tab), and clicking a row selects the segment.
+
+Nothing changes until you click **Apply**. While the summary is open, the map, the Save button and WME keyboard shortcuts are blocked, so the map cannot change under your feet. If it did change anyway, the summary is recomputed.
+
+After the run, a message gives the number of changes applied. Everything can be reverted with WME's own **undo**.
+
+## Safety
+
+- Goldfish **never saves**: you review the result and save in WME as usual.
+- It **never adds** any road (a merge only replaces segments with one) and never erases the name of a saved road.
+- It follows the French community's [charter on scripts and mass editing](https://www.waze.com/discuss/t/scripts-et-edition-de-masse-la-doctrine-de-la-communaute-france/414279), applied by default in every country:
+  - **500 scripted edits per sliding hour**, counted per country and shared between WME tabs. Each object counts once until it is saved. When the cap is reached, the run stops and you are told so.
+  - Merging is limited to unsaved segments.
+  - An action your rank or editing area does not allow is never offered.
+- The country is read from the map and shown in the toolbar, with the edit counter.
+
+## Usage
+
+1. Draw or import segments, or select the ones to process.
+2. Open **▾** to choose the actions run by **Clean**, or click a single action button.
+3. Check the summary, then click **Apply**.
+4. Check the result, then save in WME.
+
+## Limitations
+
+- Connecting two overlapping nodes is not possible: the WME SDK has no method that really merges two nodes.
+
+## Links
+
+- Source code and issues: <https://github.com/kpouer/WME-Goldfish>
+- License: MIT
+
+---
+
+# WME Goldfish 🐟 (français)
+
+**Goldfish, un poisson pour vous aider à gérer Koifish.**
+
+Goldfish est un script pour le **Waze Map Editor**, principalement destiné à gérer **Koifish**, le nom de code du projet Waze d'intégration des données Google Maps dans WME. Il aide à nettoyer les segments importés de cette façon (ou dessinés dans l'éditeur) : segments minuscules, nœuds non connectés, noms résiduels, géométrie trop détaillée. Chaque modification est d'abord présentée dans un résumé et n'est appliquée qu'après validation.
+
+L'interface suit la langue de WME (français et anglais).
+
+## Fonctions
+
+### Détection sur la carte
+
+Goldfish place des repères sur la carte et les met à jour automatiquement pendant l'édition :
+
+- **Segments trop courts** : les segments non enregistrés de moins de 1 m sont entourés en rouge, et un badge sur le bouton en indique le nombre. Les segments enregistrés ne sont jamais signalés.
+- **Nœuds non connectés** : un nœud en bout de segment est signalé quand un autre segment est à moins de 10 m (à toute distance pour Primary Street, Minor/Major Highway, Freeway et Ramp).
+
+### Actions de nettoyage
+
+Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où sur la carte) propose :
+
+| Bouton | Action | Segments concernés |
+|---|---|---|
+| 🐟 | **Nettoyer** : lance toutes les actions cochées | Ceux des actions cochées |
+| 🗑 | Supprimer les segments de moins de 1 m | Non enregistrés uniquement |
+| ⌫ | Rue et ville à « Aucune » | Non enregistrés uniquement |
+| St | Type *Street* | Non enregistrés uniquement |
+| ⛰ | Retirer l'option *non bitumé* | Non enregistrés uniquement |
+| ⇄ | Passer en double sens | Non enregistrés uniquement |
+| 〰 | Simplifier la géométrie | Sélection, sinon les segments visibles |
+| ▾ | Options : actions lancées par **Nettoyer** | |
+
+**Simplifier la géométrie** fait deux choses :
+
+1. Elle fusionne les segments reliés par un nœud inutile (exactement deux segments de même type de route, même rue, même sens, même option *non bitumé*, mêmes restrictions et mêmes limitations de vitesse). Par défaut, et toujours en France, seuls les segments non enregistrés sont fusionnés.
+2. Elle retire les points de forme inutiles (Douglas-Peucker, tolérance 1 m). Les extrémités sont conservées, ainsi que le premier et le dernier point de forme lorsqu'ils sont à moins de 10 m de leur nœud : ces micro-doglegs fixent l'angle de l'intersection, et donc l'instruction de navigation.
+
+Les segments enregistrés ne sont touchés que par cette action, uniquement s'ils sont visibles à l'écran et si votre rang (niveau de verrouillage) et votre zone d'édition le permettent.
+
+### Résumé avant application
+
+Aucun bouton n'écrit directement. Vous obtenez d'abord un **résumé** : un tableau listant chaque segment qui va changer, avec son nom, son id, sa longueur et chaque changement « avant → après », ainsi qu'une estimation des éditions scriptées par rapport au plafond horaire. Les segments prévus sont entourés d'un halo sur la carte (couleur réglable dans l'onglet *Scripts* de WME), et un clic sur une ligne sélectionne le segment.
+
+Rien n'est modifié avant de cliquer sur **Appliquer**. Tant que le résumé est ouvert, la carte, le bouton Enregistrer et les raccourcis clavier de WME sont bloqués, pour que la carte ne change pas sous vos pieds. Si elle a changé malgré tout, le résumé est recalculé.
+
+À la fin, un message indique le nombre de modifications appliquées. Tout se défait avec l'**annulation** de WME.
+
+## Sécurité
+
+- Goldfish **n'enregistre jamais** : vous vérifiez le résultat et enregistrez dans WME comme d'habitude.
+- Il **n'ajoute aucune route** (une fusion ne fait que remplacer des segments par un seul) et n'efface jamais le nom d'une route enregistrée.
+- Il respecte la [doctrine de la communauté France sur les scripts et l'édition de masse](https://www.waze.com/discuss/t/scripts-et-edition-de-masse-la-doctrine-de-la-communaute-france/414279), appliquée par défaut dans tous les pays :
+  - **500 éditions scriptées par heure glissante**, comptées par pays et partagées entre les onglets WME. Chaque objet compte une seule fois jusqu'à son enregistrement. Quand le plafond est atteint, l'exécution s'arrête et vous en êtes averti.
+  - La fusion est limitée aux segments non enregistrés.
+  - Une action que votre rang ou votre zone d'édition n'autorise pas n'est jamais proposée.
+- Le pays est lu sur la carte et affiché dans la barre d'outils, avec le compteur d'éditions.
+
+## Utilisation
+
+1. Dessinez ou importez des segments, ou sélectionnez ceux à traiter.
+2. Ouvrez **▾** pour choisir les actions lancées par **Nettoyer**, ou cliquez sur le bouton d'une seule action.
+3. Vérifiez le résumé, puis cliquez sur **Appliquer**.
+4. Vérifiez le résultat, puis enregistrez dans WME.
+
+## Limitations
+
+- Il est impossible de connecter deux nœuds superposés : le SDK WME n'a aucune méthode qui fusionne réellement deux nœuds.
+
+## Liens
+
+- Code source et signalements : <https://github.com/kpouer/WME-Goldfish>
+- Licence : MIT

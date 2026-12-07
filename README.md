@@ -32,11 +32,11 @@ A node is useless when it joins exactly two segments with the same road type, st
 
 ### 3. Summary before applying
 
-No action writes anything directly. Clicking a button first shows a **summary** of the planned changes, by category, with an estimate of the scripted edits against the hourly cap. Clicking a line selects the segments concerned, and the planned segments are surrounded by a halo (its color is set in the WME *Scripts* tab, green by default). When saved segments would be modified, a table lists each of them with its name, id, length and the actions applied to it (a click on a row selects the segment). Nothing is changed until you click **Apply**. If the map changed in the meantime, the summary is recomputed. The summary window is modal: while it is open, the map, the Save button and every WME keyboard shortcut (Save included) are blocked; Escape closes it.
+No action writes anything directly. Clicking a button first shows a **summary**: a table listing each segment that will change, saved or unsaved, with its name, id (or "new"), length and every change on its own line as "before → after" (previous name, road type, merge partner and removed node, number of shape points), plus an estimate of the scripted edits against the hourly cap. Clicking a row selects the segment, and the planned segments are surrounded by a halo (its color is set in the WME *Scripts* tab, green by default). Nothing is changed until you click **Apply**. If the map changed in the meantime, the summary is recomputed. The summary window is modal: while it is open, the map, the Save button and every WME keyboard shortcut (Save included) are blocked; Escape closes it.
 
 ### 4. Applying
 
-During the run, the same window stays open (buttons disabled), then closes; a message gives the number of changes applied. The changes can be reverted with WME's own undo. Goldfish never saves anything by itself and never creates any object.
+During the run, the same window stays open (buttons disabled), then closes; a message gives the number of changes applied. The changes can be reverted with WME's own undo. Goldfish never saves anything by itself and never adds any road (a merge only replaces segments with one).
 
 ## Country rules
 
