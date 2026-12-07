@@ -27,7 +27,7 @@
     const UNCONNECTED_LAYER_NAME = 'goldfish-unconnected-segments';
     const HALO_LAYER_NAME = 'goldfish-planned-segments';
     const DEFAULT_HALO_COLOR = '#00c853'; // green halo of the segments the summary plans to modify
-    const NEAR_DISTANCE_M = 10;    // an unconnected node is only reported if a segment is closer than this
+    const NEAR_DISTANCE_M = 5;    // an unconnected node is only reported if a segment is closer than this
     // Road types (WME ids) whose unconnected nodes are reported at any distance: Primary Street, Freeway,
     // Ramp, Major Highway, Minor Highway.
     const UNLIMITED_NEAR_ROAD_TYPES = new Set([2, 3, 4, 6, 7]);
