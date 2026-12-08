@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.20.0
+// @version      0.20.1
 // @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, doglegs under 5 m near nodes removed, larger micro-doglegs kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de 1 m de la ligne, doglegs de moins de 5 m près des nœuds supprimés, micro-doglegs plus grands conservés). Seules la simplification et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).
 // @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, doglegs under 5 m near nodes removed, larger micro-doglegs kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
@@ -2279,7 +2279,7 @@
      * Merges the planned segments (`allowedIds`) joined by useless nodes, plus the segments those merges create
      * (`isCreated`). Unsaved segments only where mergeUnsavedOnly(). Returns the number of merges.
      */
-    async function mergeUselessNodes(allowedIds, isCreated) {
+    async function mergeUselessNodes(allowedIds, isCreated, mergedAway) {
         let total = 0;
         const unsavedOnly = mergeUnsavedOnly();
         // mergeSegments refuses groups of more than 2 segments: merge two at a time,
@@ -2291,7 +2291,7 @@
                 if (!(await canModify(seg, MERGE_PERMISSIONS))) continue;
                 if (allowedIds.has(seg.id) || isCreated(seg.id)) current.set(seg.id, seg);
             }
-            const n = await mergePass(current);
+            const n = await mergePass(current, mergedAway);
             if (n === 0 || quotaBlocked) break;
             total += n;
         }
@@ -2299,7 +2299,7 @@
     }
 
     /** One pass: merges disjoint pairs of segments. Returns the number of successful merges. */
-    async function mergePass(segments) {
+    async function mergePass(segments, mergedAway) {
         const pairs = [];
         const used = new Set();
         for (const { ids } of await findMergeableNodes(new Set(segments.keys()), segments)) {
@@ -2315,6 +2315,7 @@
             try {
                 await sdk.DataModel.Segments.mergeSegments({ segmentIds: ids });
                 logChange('merge', ids);
+                for (const id of ids) mergedAway.add(id);
                 merged++;
             } catch (e) {
                 console.warn(`[${SCRIPT_ID}] fusion impossible des segments ${ids.join(', ')}`, e);
@@ -2335,11 +2336,14 @@
             // A merge creates a new unsaved segment (negative id, absent before): it comes from planned segments.
             const initial = new Set((await sdk.DataModel.Segments.getAll()).map((s) => s.id));
             const isCreated = (id) => id < 0 && !initial.has(id);
-            const merged = mergeStep ? await mergeUselessNodes(new Set(mergeStep.ids), isCreated) : 0;
+            // Ids consumed by a merge no longer exist (the merge recreates the segment): never write to them.
+            const mergedAway = new Set();
+            const merged = mergeStep ? await mergeUselessNodes(new Set(mergeStep.ids), isCreated, mergedAway) : 0;
             const planned = new Set([...(geometryStep?.ids ?? []), ...(mergeStep?.ids ?? [])]);
             let removed = 0;
             for (const segment of await sdk.DataModel.Segments.getAll()) {
                 const id = segment.id;
+                if (mergedAway.has(id)) continue;
                 if (!planned.has(id) && !isCreated(id)) continue;
                 if (!(await canModify(segment, GEOMETRY_PERMISSIONS))) continue;
                 if (quotaBlocked) break;
