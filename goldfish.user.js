@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.18.0
-// @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, micro-doglegs near nodes kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
-// @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de 1 m de la ligne, micro-doglegs près des nœuds conservés). Seules la simplification et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).
-// @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, micro-doglegs near nodes kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
+// @version      0.19.0
+// @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, doglegs under 5 m near nodes removed, larger micro-doglegs kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
+// @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de 1 m de la ligne, doglegs de moins de 5 m près des nœuds supprimés, micro-doglegs plus grands conservés). Seules la simplification et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).
+// @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, doglegs under 5 m near nodes removed, larger micro-doglegs kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
 // @author       kpouer
 // @license      MIT
 // @match        https://www.waze.com/editor*
@@ -37,6 +37,7 @@
     const EARTH_RADIUS_M = 6371008.8;
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
+    const DOGLEG_REMOVE_M = 5;     // shape point closer than this to an end node: tiny dogleg, removed (before the protection below)
     const DOGLEG_MIN_DEVIATION_DEG = 5; // ...and only if the line turns at it by at least this much (else almost aligned: no dogleg)
     const MIN_MERGE_ANGLE_DEG = 90; // a node is not merged when its two segments meet at a sharper angle (180 = straight)
     const PREFS_KEY = `${SCRIPT_ID}-prefs`;
@@ -118,7 +119,7 @@
     // ------------------------------------------------------------- i18n
     const MESSAGES = {
         fr: {
-            tabDesc: () => `Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de ${MAX_LENGTH_M} m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de ${DP_EPSILON_M} m de la ligne, micro-doglegs près des nœuds conservés). Seules la simplification et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).`,
+            tabDesc: () => `Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de ${MAX_LENGTH_M} m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de ${DP_EPSILON_M} m de la ligne, doglegs de moins de ${DOGLEG_REMOVE_M} m près des nœuds supprimés, micro-doglegs plus grands conservés). Seules la simplification et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).`,
             grip: 'Déplacer (double-clic : réinitialiser)',
             optHide: 'Masquer les options',
             optShow: 'Options',
@@ -163,7 +164,7 @@
             roadTypeDesc: 'Passe les segments non enregistrés en type Street.',
             unpavedDesc: 'Décoche l\'option « non bitumé » des segments non enregistrés.',
             twoWayDesc: 'Passe les segments non enregistrés en double sens.',
-            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse et qu'ils forment au nœud un angle d'au moins ${MIN_MERGE_ANGLE_DEG}° (jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées, ainsi que le premier et le dernier point de forme s'ils sont à moins de ${DOGLEG_PROTECT_M} m de leur nœud et que la ligne y tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}° : micro-doglegs).`,
+            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse et qu'ils forment au nœud un angle d'au moins ${MIN_MERGE_ANGLE_DEG}° (jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les points de forme à moins de ${DOGLEG_REMOVE_M} m d'un nœud d'extrémité sont supprimés ; les extrémités sont gardées, ainsi que le premier et le dernier point de forme s'ils sont à moins de ${DOGLEG_PROTECT_M} m de leur nœud et que la ligne y tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}° : micro-doglegs).`,
             descNote: 'Un résumé des changements est affiché avant toute modification.',
             mergeFailed: (msg) => `Goldfish : fusion impossible (${msg})`,
             appliedDone: (n) => `Goldfish : ${n} changement(s) appliqué(s) (annulables avec l'annulation de WME)`,
@@ -174,7 +175,7 @@
             quotaReached: (name, limit) => `Goldfish : plafond de ${limit} éditions scriptées par heure atteint (${name}), actions interrompues`,
         },
         en: {
-            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, micro-doglegs near nodes kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
+            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, doglegs under ${DOGLEG_REMOVE_M} m near nodes removed, larger micro-doglegs kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
             grip: 'Move (double-click: reset)',
             optHide: 'Hide options',
             optShow: 'Options',
@@ -219,7 +220,7 @@
             roadTypeDesc: 'Sets unsaved segments to the Street road type.',
             unpavedDesc: 'Unchecks the "unpaved" option of unsaved segments.',
             twoWayDesc: 'Sets unsaved segments to two-way.',
-            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits and meet at the node at an angle of at least ${MIN_MERGE_ANGLE_DEG}° (never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept, as are the first and last shape points when they lie within ${DOGLEG_PROTECT_M} m of their node and the line turns there by at least ${DOGLEG_MIN_DEVIATION_DEG}°: micro-doglegs).`,
+            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits and meet at the node at an angle of at least ${MIN_MERGE_ANGLE_DEG}° (never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (shape points within ${DOGLEG_REMOVE_M} m of an end node are removed; end points are kept, as are the first and last shape points when they lie within ${DOGLEG_PROTECT_M} m of their node and the line turns there by at least ${DOGLEG_MIN_DEVIATION_DEG}°: micro-doglegs).`,
             descNote: 'A summary of the changes is shown before anything is modified.',
             mergeFailed: (msg) => `Goldfish: merge failed (${msg})`,
             appliedDone: (n) => `Goldfish: ${n} change(s) applied (can be undone with WME undo)`,
@@ -251,6 +252,7 @@
 
     async function init() {
         detectLang();
+        await refreshUserInfo();
         // Added first so that the red circles are drawn above the halo.
         await addHaloLayer();
         await sdk.Map.addLayer({
@@ -568,9 +570,37 @@
         return !isPermissive(currentCountry);
     }
 
+    /** Editor info, read once (getUserInfo may be asynchronous) and kept for the synchronous rank checks. */
+    let userInfo = null;
+
+    async function refreshUserInfo() {
+        try {
+            userInfo = await sdk.State.getUserInfo();
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] getUserInfo en erreur`, e);
+        }
+        console.log(`[${SCRIPT_ID}] user info`, userInfo, 'rank used:', editorRank());
+    }
+
+    /** Readable dump of userInfo for diagnostics (own and inherited keys, since Object.keys may see nothing). */
+    function describeUserInfo() {
+        if (userInfo == null) return String(userInfo);
+        const keys = new Set();
+        for (let o = userInfo; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) Object.getOwnPropertyNames(o).forEach((k) => keys.add(k));
+        let json;
+        try { json = JSON.stringify(userInfo); } catch { json = '?'; }
+        return `${typeof userInfo} keys=[${[...keys].join(',')}] json=${json}`;
+    }
+
+    /** Editor rank, 0-based like segment.lockRank (a Country Manager is 5), or null if unknown. */
+    function editorRank() {
+        const rank = userInfo?.rank;
+        return Number.isFinite(rank) ? rank : null;
+    }
+
     /** True if the editor's rank allows editing the segment (its lock level is at most the editor's level). */
     function canEditRank(segment) {
-        const userRank = sdk.State.getUserInfo()?.rank;
+        const userRank = editorRank();
         if (userRank == null) return false;
         return Math.max(segment.lockRank ?? 0, segment.rank ?? 0) <= userRank;
     }
@@ -580,30 +610,36 @@
     /** SDK permissions required to merge a segment (its geometry changes and the original segment disappears). */
     const MERGE_PERMISSIONS = ['EDIT_GEOMETRY', 'DELETE'];
 
+    /** Reason of the last refusal by canModify (for logs). */
+    let lastRefusal = '';
+
     /**
      * True if the editor may make this change to the segment: always for an unsaved segment (negative id);
      * for a saved one, the lock level (canEditRank) and the SDK permissions (editing zone included) must allow it.
      * Any doubt (error, unknown answer) refuses the change.
      */
     async function canModify(segment, permissions) {
+        lastRefusal = '';
+        const refuse = (why) => {
+            lastRefusal = why;
+            console.debug(`[${SCRIPT_ID}] segment ${segment.id} refusé : ${why}`);
+            return false;
+        };
         if (!segment) return false;
         if (segment.id < 0) return true;
         if (!canEditRank(segment)) {
-            console.debug(`[${SCRIPT_ID}] segment ${segment.id} refusé : niveau (lockRank ${segment.lockRank}, rank ${segment.rank}, éditeur ${sdk.State.getUserInfo()?.rank})`);
-            return false;
+            return refuse(`niveau (lockRank ${segment.lockRank}, rank ${segment.rank}, éditeur ${editorRank()}, userInfo ${describeUserInfo()})`);
         }
         try {
             for (const permission of permissions) {
                 const answer = await sdk.DataModel.Segments.hasPermissions({ segmentId: segment.id, permission });
                 if (answer !== true) {
-                    console.debug(`[${SCRIPT_ID}] segment ${segment.id} refusé : permission ${permission} = ${String(answer)}`);
-                    return false;
+                    return refuse(`permission ${permission} = ${String(answer)}`);
                 }
             }
             return true;
         } catch (e) {
-            console.debug(`[${SCRIPT_ID}] segment ${segment.id} refusé : hasPermissions en erreur`, e);
-            return false;
+            return refuse(`hasPermissions en erreur (${e?.message ?? e})`);
         }
     }
 
@@ -1614,8 +1650,11 @@
             const targets = [];
             const mergeable = new Set();
             for (const id of (await getTargetSegments(deleted)).keys()) {
-                if (!sim.has(id) || deleted.has(id) || (id >= 0 && !visible.has(id))) continue;
-                if (!(await canModify(sim.get(id), GEOMETRY_PERMISSIONS))) continue;
+                const skip = (why) => console.log(`[${SCRIPT_ID}] geometry: segment ${id} ignored (${why})`);
+                if (!sim.has(id)) { skip('unknown to the simulation'); continue; }
+                if (deleted.has(id)) { skip('deleted by the delete step'); continue; }
+                if (id >= 0 && !visible.has(id)) { skip('saved segment not fully visible in the map extent'); continue; }
+                if (!(await canModify(sim.get(id), GEOMETRY_PERMISSIONS))) { skip(`refused: ${lastRefusal}`); continue; }
                 targets.push(id);
                 if (id < 0 || (!unsavedOnly && await canModify(sim.get(id), MERGE_PERMISSIONS))) mergeable.add(id);
             }
@@ -1629,7 +1668,11 @@
                 const coords = sim.get(id).geometry.coordinates;
                 const after = douglasPeucker(coords, DP_EPSILON_M).length;
                 const removed = coords.length - after;
-                if (removed === 0) continue;
+                if (removed === 0) {
+                    console.log(`[${SCRIPT_ID}] geometry: segment ${id} targeted but nothing to remove (${coords.length} points)`,
+                        coords.map((c, i) => `#${i}: ${haversine(coords[0], c).toFixed(1)} m from start, ${haversine(coords[coords.length - 1], c).toFixed(1)} m from end`));
+                    continue;
+                }
                 ids.push(id);
                 perId.set(id, { before: coords.length, after });
                 points += removed;
@@ -1831,11 +1874,12 @@
     function douglasPeucker(coords, epsilonM) {
         // A single pass is not idempotent (chords change once points are removed):
         // repeat until a fixed point so that applying it again changes nothing.
-        let current = dropCoincidentPoints(coords);
+        let current = dropShortDoglegs(dropCoincidentPoints(coords));
         for (;;) {
             const next = douglasPeuckerPass(current, epsilonM);
-            if (next.length === current.length) return current;
-            current = next;
+            const trimmed = dropShortDoglegs(next);
+            if (trimmed.length === current.length) return current;
+            current = trimmed;
         }
     }
 
@@ -1850,6 +1894,18 @@
         coords.forEach((c, i) => {
             if (i === 0 || i === last || (!same(c, out[out.length - 1]) && !same(c, coords[last]))) out.push(c);
         });
+        return out.length === coords.length ? coords : out;
+    }
+
+    /**
+     * Removes the shape points lying less than DOGLEG_REMOVE_M from an end node: such a dogleg is too
+     * small to matter, whatever its angle. The end points are always kept.
+     */
+    function dropShortDoglegs(coords) {
+        const last = coords.length - 1;
+        if (last < 2) return coords;
+        const out = coords.filter((c, i) => i === 0 || i === last
+            || (haversine(coords[0], c) >= DOGLEG_REMOVE_M && haversine(coords[last], c) >= DOGLEG_REMOVE_M));
         return out.length === coords.length ? coords : out;
     }
 
@@ -1945,24 +2001,31 @@
      * of at least MIN_MERGE_ANGLE_DEG between the two segments at the node.
      */
     function canMergeAt(nodeId, a, b) {
-        if (!a || !b || a.id === b.id) return false;
-        if (!(angleAtNode(nodeId, a, b) >= MIN_MERGE_ANGLE_DEG)) return false; // sharp turn (or unknown angle)
+        return mergeRefusal(nodeId, a, b) === null;
+    }
+
+    /** Reason why the node `nodeId` joining `a` and `b` cannot be merged (see canMergeAt), or null if it can. */
+    function mergeRefusal(nodeId, a, b) {
+        if (!a || !b || a.id === b.id) return 'segments missing or identical';
+        if (!(angleAtNode(nodeId, a, b) >= MIN_MERGE_ANGLE_DEG)) return 'sharp turn (or unknown angle)';
         // Direction of the segment seen from the node: 'both', 'in' (arrives at the node) or 'out' (leaves the node).
         const dirAt = (seg) => {
             if (seg.isTwoWay) return 'both';
             return seg.isAtoB === (nodeId === seg.toNodeId) ? 'in' : 'out';
         };
-        if (a.roadType !== b.roadType || a.primaryStreetId !== b.primaryStreetId) return false;
-        if (Boolean(a.isTwoWay) !== Boolean(b.isTwoWay)) return false;
-        if (!a.isTwoWay && dirAt(a) === dirAt(b)) return false; // incompatible one-way directions
-        if (Boolean(a.flagAttributes?.unpaved) !== Boolean(b.flagAttributes?.unpaved)) return false;
-        if (JSON.stringify(a.restrictions ?? []) !== JSON.stringify(b.restrictions ?? [])) return false;
+        if (a.roadType !== b.roadType) return 'different road types';
+        if (a.primaryStreetId !== b.primaryStreetId) return 'different streets';
+        if (Boolean(a.isTwoWay) !== Boolean(b.isTwoWay)) return 'different directions (one-way/two-way)';
+        if (!a.isTwoWay && dirAt(a) === dirAt(b)) return 'incompatible one-way directions';
+        if (Boolean(a.flagAttributes?.unpaved) !== Boolean(b.flagAttributes?.unpaved)) return 'different unpaved option';
+        if (JSON.stringify(a.restrictions ?? []) !== JSON.stringify(b.restrictions ?? [])) return 'different restrictions';
         // Speed limits: compared in each travel direction through the node.
         const speedIn = (s) => (nodeId === s.toNodeId ? s.fwdSpeedLimit : s.revSpeedLimit);
         const speedOut = (s) => (nodeId === s.fromNodeId ? s.fwdSpeedLimit : s.revSpeedLimit);
-        if ((speedIn(a) ?? null) !== (speedOut(b) ?? null)) return false;
-        if ((speedOut(a) ?? null) !== (speedIn(b) ?? null)) return false;
-        return otherEnd(a, nodeId) !== otherEnd(b, nodeId); // the merged segment would be a loop
+        if ((speedIn(a) ?? null) !== (speedOut(b) ?? null)) return 'different speed limits';
+        if ((speedOut(a) ?? null) !== (speedIn(b) ?? null)) return 'different speed limits';
+        if (otherEnd(a, nodeId) === otherEnd(b, nodeId)) return 'the merged segment would be a loop';
+        return null;
     }
 
     /** Node at the end of `segment` opposite to `nodeId`. */
@@ -2029,9 +2092,14 @@
                 seen.add(nodeId);
                 const node = await sdk.DataModel.Nodes.getById({ nodeId });
                 const connected = node?.connectedSegmentIds ?? [];
-                if (connected.length !== 2 || !connected.every((c) => ids.has(c))) continue;
+                if (connected.length !== 2 || !connected.every((c) => ids.has(c))) {
+                    if (connected.length === 2) console.log(`[${SCRIPT_ID}] merge: node ${nodeId} (segments ${connected.join(', ')}) not merged: a segment is not eligible (saved segment in a country where only unsaved ones may be merged, rights, lock, or not targeted)`);
+                    continue;
+                }
                 const [a, b] = connected.map((c) => segments.get(c));
-                if (!canMergeAt(nodeId, a, b) || await mergeWouldDuplicate(nodeId, a, b, segments)) continue;
+                const refusal = mergeRefusal(nodeId, a, b);
+                if (refusal) { console.log(`[${SCRIPT_ID}] merge: node ${nodeId} (segments ${connected.join(', ')}) not merged: ${refusal}`); continue; }
+                if (await mergeWouldDuplicate(nodeId, a, b, segments)) { console.log(`[${SCRIPT_ID}] merge: node ${nodeId} (segments ${connected.join(', ')}) not merged: would duplicate an existing segment`); continue; }
                 result.push({ nodeId, ids: connected });
             }
         }
