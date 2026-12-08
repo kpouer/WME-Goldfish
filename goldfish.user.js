@@ -674,7 +674,7 @@
         const limit = limitFor(currentCountry);
         if (!Number.isFinite(limit)) {
             quotaLabel.textContent = `${currentCountry.label} ∞`;
-            quotaLabel.style.color = '#888';
+            quotaLabel.style.color = 'var(--gf-muted)';
             quotaLabel.title = t('quotaCountry', currentCountry.name);
             return;
         }
@@ -684,7 +684,7 @@
         const used = committedCount(currentCountry.key);
         quotaLabel.textContent = `${currentCountry.label} ${used}/${limit}`;
         const total = used + pending;
-        quotaLabel.style.color = total >= limit ? '#c62828' : total >= limit * 0.8 ? '#e65100' : '#555';
+        quotaLabel.style.color = total >= limit ? 'var(--gf-danger)' : total >= limit * 0.8 ? 'var(--gf-warn)' : 'var(--gf-note)';
         quotaLabel.title = t('quotaTitle', currentCountry.name, used, limit, pending);
     }
 
@@ -738,7 +738,7 @@
             c.setAttribute('cx', cx);
             c.setAttribute('cy', cy);
             c.setAttribute('r', r);
-            c.setAttribute('fill', name === 'options' || name === 'geometry' ? '#fff' : 'currentColor');
+            c.setAttribute('fill', name === 'options' || name === 'geometry' ? 'var(--gf-bg)' : 'currentColor');
             if (name === 'options' || name === 'geometry') {
                 c.setAttribute('stroke', 'currentColor');
                 c.setAttribute('stroke-width', '1.6');
@@ -750,11 +750,29 @@
 
     /** Toolbar stylesheet (hover, press, disabled states live in CSS rather than inline styles). */
     const TOOLBAR_CSS = `
+:root {
+    --gf-bg: #fff; --gf-fg: #3c4043; --gf-border: #d5d9de; --gf-border-strong: #c0c0c0;
+    --gf-hover-bg: #eef3fb; --gf-hover-fg: #1a73e8; --gf-active-bg: #d6e4f7; --gf-accent: #1a73e8;
+    --gf-del-bg: #fdecea; --gf-danger: #c62828; --gf-warn: #e65100; --gf-on-bg: #e8f0fe;
+    --gf-chip-bg: #f1f3f4; --gf-sep: #e0e3e7; --gf-muted: #888; --gf-note: #555;
+    --gf-grip: #9aa0a6; --gf-grip-hover: #5f6368; --gf-th-bg: #f5f5f5; --gf-row-border: #eee;
+    --gf-table-border: #e0e0e0; --gf-row-hover: #eef4fd; --gf-shadow: rgba(60,64,67,0.25);
+    --gf-backdrop: rgba(0,0,0,0.15);
+}
+:root.gf-dark {
+    --gf-bg: #2b2f33; --gf-fg: #e8eaed; --gf-border: #4a4f55; --gf-border-strong: #5f6368;
+    --gf-hover-bg: #394150; --gf-hover-fg: #8ab4f8; --gf-active-bg: #475569; --gf-accent: #8ab4f8;
+    --gf-del-bg: #4a2a2a; --gf-danger: #ff8a80; --gf-warn: #ffab40; --gf-on-bg: #31405a;
+    --gf-chip-bg: #3c4043; --gf-sep: #4a4f55; --gf-muted: #9aa0a6; --gf-note: #bdc1c6;
+    --gf-grip: #9aa0a6; --gf-grip-hover: #bdc1c6; --gf-th-bg: #3a3f44; --gf-row-border: #3c4043;
+    --gf-table-border: #4a4f55; --gf-row-hover: #38445a; --gf-shadow: rgba(0,0,0,0.6);
+    --gf-backdrop: rgba(0,0,0,0.4);
+}
 #${SCRIPT_ID}-toolbar {
     display: inline-flex; align-items: center; height: 32px; margin: 0 4px; padding: 0 2px;
-    border: 1px solid #d5d9de; border-radius: 8px; background: #fff; color: #3c4043;
+    border: 1px solid var(--gf-border); border-radius: 8px; background: var(--gf-bg); color: var(--gf-fg);
     font: 13px sans-serif; user-select: none; vertical-align: middle;
-    box-shadow: 0 1px 2px rgba(60,64,67,0.12);
+    box-shadow: 0 1px 2px var(--gf-shadow);
 }
 #${SCRIPT_ID}-toolbar .gf-btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 5px;
@@ -762,12 +780,12 @@
     border: none; border-radius: 6px; background: transparent; color: inherit;
     font: 13px sans-serif; cursor: pointer; transition: background 0.12s, color 0.12s, transform 0.08s;
 }
-#${SCRIPT_ID}-toolbar .gf-btn:hover:not(:disabled) { background: #eef3fb; color: #1a73e8; }
-#${SCRIPT_ID}-toolbar .gf-btn:active:not(:disabled) { background: #d6e4f7; transform: scale(0.92); }
-#${SCRIPT_ID}-toolbar .gf-btn[data-action="delete"]:hover:not(:disabled) { background: #fdecea; color: #c62828; }
+#${SCRIPT_ID}-toolbar .gf-btn:hover:not(:disabled) { background: var(--gf-hover-bg); color: var(--gf-hover-fg); }
+#${SCRIPT_ID}-toolbar .gf-btn:active:not(:disabled) { background: var(--gf-active-bg); transform: scale(0.92); }
+#${SCRIPT_ID}-toolbar .gf-btn[data-action="delete"]:hover:not(:disabled) { background: var(--gf-del-bg); color: var(--gf-danger); }
 #${SCRIPT_ID}-toolbar .gf-btn:disabled { opacity: 0.45; cursor: default; }
-#${SCRIPT_ID}-toolbar .gf-btn:focus-visible { outline: 2px solid #1a73e8; outline-offset: -2px; }
-#${SCRIPT_ID}-toolbar .gf-btn.gf-on { background: #e8f0fe; color: #1a73e8; }
+#${SCRIPT_ID}-toolbar .gf-btn:focus-visible { outline: 2px solid var(--gf-accent); outline-offset: -2px; }
+#${SCRIPT_ID}-toolbar .gf-btn.gf-on { background: var(--gf-on-bg); color: var(--gf-accent); }
 #${SCRIPT_ID}-toolbar .gf-clean { padding: 0 6px 0 4px; }
 #${SCRIPT_ID}-toolbar .gf-clean img { width: 22px; height: 22px; transition: transform 0.15s; }
 #${SCRIPT_ID}-toolbar .gf-clean:hover:not(:disabled) img { transform: rotate(-8deg) scale(1.08); }
@@ -777,17 +795,42 @@
 }
 #${SCRIPT_ID}-toolbar .gf-count:empty { display: none; }
 #${SCRIPT_ID}-toolbar .gf-quota {
-    padding: 1px 6px; border-radius: 9px; background: #f1f3f4; font: 11px sans-serif; white-space: nowrap;
+    padding: 1px 6px; border-radius: 9px; background: var(--gf-chip-bg); font: 11px sans-serif; white-space: nowrap;
 }
-#${SCRIPT_ID}-toolbar .gf-sep { width: 1px; height: 18px; margin: 0 3px; background: #e0e3e7; }
+#${SCRIPT_ID}-toolbar .gf-sep { width: 1px; height: 18px; margin: 0 3px; background: var(--gf-sep); }
 #${SCRIPT_ID}-toolbar .gf-actions { display: inline-flex; align-items: center; }
 #${SCRIPT_ID}-toolbar.gf-collapsed .gf-actions { display: none; }
 #${SCRIPT_ID}-toolbar .gf-grip {
     display: inline-flex; align-items: center; height: 26px; padding: 0 1px; border-radius: 6px;
-    color: #9aa0a6; cursor: move; touch-action: none;
+    color: var(--gf-grip); cursor: move; touch-action: none;
 }
-#${SCRIPT_ID}-toolbar .gf-grip:hover { color: #5f6368; background: #f1f3f4; }
+#${SCRIPT_ID}-toolbar .gf-grip:hover { color: var(--gf-grip-hover); background: var(--gf-chip-bg); }
 `;
+
+    /** True when WME (or the OS, if WME's background cannot be read) uses a dark theme. */
+    function isDarkTheme() {
+        const parse = (c) => c?.match(/[\d.]+/g)?.map(Number);
+        for (let el = document.querySelector('#edit-buttons') ?? document.body; el; el = el.parentElement) {
+            const rgb = parse(getComputedStyle(el).backgroundColor);
+            if (rgb && rgb.length >= 3 && (rgb.length < 4 || rgb[3] > 0.5)) {
+                return (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) < 128;
+            }
+        }
+        return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+    }
+
+    function applyTheme() {
+        document.documentElement.classList.toggle('gf-dark', isDarkTheme());
+    }
+
+    function watchTheme() {
+        applyTheme();
+        window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
+        const observer = new MutationObserver(applyTheme);
+        for (const el of [document.documentElement, document.body]) {
+            observer.observe(el, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+        }
+    }
 
     function injectStyles() {
         if (document.getElementById(`${SCRIPT_ID}-style`)) return;
@@ -830,10 +873,10 @@
             button.style.transform = transform;
         };
         button.style.transition = 'background 0.1s, transform 0.1s';
-        button.addEventListener('mouseenter', () => set('#eef3f8', 'none'));
+        button.addEventListener('mouseenter', () => set('var(--gf-hover-bg)', 'none'));
         button.addEventListener('mouseleave', () => set('transparent', 'none'));
-        button.addEventListener('pointerdown', () => set('#cfdcea', 'scale(0.9) translateY(1px)'));
-        button.addEventListener('pointerup', () => set('#eef3f8', 'none'));
+        button.addEventListener('pointerdown', () => set('var(--gf-active-bg)', 'scale(0.9) translateY(1px)'));
+        button.addEventListener('pointerup', () => set('var(--gf-hover-bg)', 'none'));
         button.addEventListener('pointercancel', () => set('transparent', 'none'));
     }
 
@@ -843,6 +886,7 @@
     /** Split button in the WME toolbar: fish (runs Clean), one button per action, options, collapse. */
     function createToolbar() {
         injectStyles();
+        watchTheme();
         toolbar = document.createElement('div');
         toolbar.id = `${SCRIPT_ID}-toolbar`;
 
@@ -902,12 +946,12 @@
             position: 'fixed',
             zIndex: 10000,
             padding: '6px 10px',
-            background: '#fff',
-            border: '1px solid #c0c0c0',
+            background: 'var(--gf-bg)',
+            border: '1px solid var(--gf-border-strong)',
             borderRadius: '6px',
-            boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
+            boxShadow: '0 2px 8px var(--gf-shadow)',
             font: '13px sans-serif',
-            color: '#222',
+            color: 'var(--gf-fg)',
         });
         body.addEventListener('click', (e) => e.stopPropagation());
 
@@ -942,7 +986,7 @@
             position: 'fixed',
             inset: '0',
             zIndex: 10001,
-            background: 'rgba(0,0,0,0.15)',
+            background: 'var(--gf-backdrop)',
         });
         for (const type of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel']) {
             reportBackdrop.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
@@ -959,12 +1003,12 @@
             minWidth: '220px',
             maxWidth: '420px',
             padding: '6px 10px',
-            background: '#fff',
-            border: '1px solid #c0c0c0',
+            background: 'var(--gf-bg)',
+            border: '1px solid var(--gf-border-strong)',
             borderRadius: '6px',
-            boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
+            boxShadow: '0 2px 8px var(--gf-shadow)',
             font: '13px sans-serif',
-            color: '#222',
+            color: 'var(--gf-fg)',
         });
         reportPanel.addEventListener('click', (e) => e.stopPropagation());
         // Keys allowed inside the panel (button activation) must not reach WME's shortcuts.
@@ -1027,7 +1071,7 @@
     function floatAt(left, top, persist = true) {
         if (!floating) {
             floating = true;
-            Object.assign(toolbar.style, { position: 'fixed', zIndex: 10000, margin: '0', boxShadow: '0 2px 8px rgba(60,64,67,0.25)' });
+            Object.assign(toolbar.style, { position: 'fixed', zIndex: 10000, margin: '0', boxShadow: '0 2px 8px var(--gf-shadow)' });
             document.body.appendChild(toolbar);
         }
         const x = Math.min(Math.max(0, left), Math.max(0, window.innerWidth - toolbar.offsetWidth));
@@ -1238,14 +1282,14 @@
         } else {
             const none = document.createElement('div');
             none.textContent = emptyText;
-            none.style.color = '#888';
+            none.style.color = 'var(--gf-muted)';
             reportPanel.appendChild(none);
         }
         reportPanel.style.maxWidth = rows.length ? 'min(720px, calc(100vw - 8px))' : '420px';
         for (const { text, color } of notes) {
             const note = document.createElement('div');
             note.textContent = text;
-            Object.assign(note.style, { color: color ?? '#555', marginTop: '4px' });
+            Object.assign(note.style, { color: color ?? 'var(--gf-note)', marginTop: '4px' });
             reportPanel.appendChild(note);
         }
 
@@ -1254,8 +1298,8 @@
         for (const { label, onClick, primary } of buttons) {
             const b = document.createElement('button');
             b.textContent = label;
-            Object.assign(b.style, BTN_STYLE, { height: '26px', padding: '0 10px', border: '1px solid #c0c0c0', borderRadius: '4px' });
-            if (primary) Object.assign(b.style, { fontWeight: 'bold', borderColor: '#1a73e8', color: '#1a73e8' });
+            Object.assign(b.style, BTN_STYLE, { height: '26px', padding: '0 10px', border: '1px solid var(--gf-border-strong)', borderRadius: '4px' });
+            if (primary) Object.assign(b.style, { fontWeight: 'bold', borderColor: 'var(--gf-accent)', color: 'var(--gf-accent)' });
             addPressFeedback(b);
             b.addEventListener('click', onClick);
             row.appendChild(b);
@@ -1280,15 +1324,15 @@
         const heading = document.createElement('div');
         heading.textContent = t('tableTitle', rows.length, rows.filter((r) => r.id >= 0).length);
         const scroller = document.createElement('div');
-        Object.assign(scroller.style, { maxHeight: '50vh', overflowY: 'auto', marginTop: '2px', border: '1px solid #e0e0e0' });
+        Object.assign(scroller.style, { maxHeight: '50vh', overflowY: 'auto', marginTop: '2px', border: '1px solid var(--gf-table-border)' });
         const table = document.createElement('table');
         Object.assign(table.style, { width: '100%', borderCollapse: 'collapse', font: '12px sans-serif' });
-        const cellStyle = { padding: '2px 6px', borderBottom: '1px solid #eee', textAlign: 'left', verticalAlign: 'top' };
+        const cellStyle = { padding: '2px 6px', borderBottom: '1px solid var(--gf-row-border)', textAlign: 'left', verticalAlign: 'top' };
         const head = table.createTHead().insertRow();
         for (const text of t('tableHeaders')) {
             const th = document.createElement('th');
             th.textContent = text;
-            Object.assign(th.style, cellStyle, { position: 'sticky', top: '0', background: '#f5f5f5' });
+            Object.assign(th.style, cellStyle, { position: 'sticky', top: '0', background: 'var(--gf-th-bg)' });
             head.appendChild(th);
         }
         const tbody = table.createTBody();
@@ -1297,7 +1341,7 @@
             row.title = `${t('savedSelect')} (${id})`;
             row.style.cursor = 'pointer';
             row.addEventListener('click', () => selectSegments([id]));
-            row.addEventListener('mouseenter', () => { row.style.background = '#eef4fd'; });
+            row.addEventListener('mouseenter', () => { row.style.background = 'var(--gf-row-hover)'; });
             row.addEventListener('mouseleave', () => { row.style.background = ''; });
             const values = [name, id >= 0 ? String(id) : t('tableNew'), formatLength(length)];
             values.forEach((text, i) => {
@@ -1305,7 +1349,7 @@
                 cell.textContent = text;
                 Object.assign(cell.style, cellStyle);
                 if (i > 0) Object.assign(cell.style, { whiteSpace: 'nowrap', textAlign: 'right' });
-                if (i === 1 && id < 0) cell.style.color = '#888';
+                if (i === 1 && id < 0) cell.style.color = 'var(--gf-muted)';
             });
             const cell = row.insertCell();
             Object.assign(cell.style, cellStyle);
@@ -1342,7 +1386,7 @@
             } else {
                 const left = Math.max(0, limit - committedCount(plan.countryKey) - pendingCount(plan.countryKey));
                 notes.push(plan.estimate > left
-                    ? { text: t('planQuotaOver', plan.estimate, left), color: '#c62828' }
+                    ? { text: t('planQuotaOver', plan.estimate, left), color: 'var(--gf-danger)' }
                     : { text: t('planQuota', plan.estimate, left) });
             }
         }
