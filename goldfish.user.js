@@ -39,7 +39,7 @@
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
     const DOGLEG_REMOVE_M = 5;     // shape point closer than this to an end node: tiny dogleg, removed (before the protection below)
     const DOGLEG_MIN_DEVIATION_DEG = 5; // ...and only if the line turns at it by at least this much (else almost aligned: no dogleg)
-    const MIN_MERGE_ANGLE_DEG = 90; // a node is not merged when its two segments meet at a sharper angle (180 = straight)
+    const MIN_MERGE_ANGLE_DEG = 120; // a node is not merged when its two segments meet at a sharper angle (180 = straight)
     const PREFS_KEY = `${SCRIPT_ID}-prefs`;
     const QUOTA_KEY = `${SCRIPT_ID}-quota`;
     const QUOTA_WINDOW_MS = 60 * 60 * 1000;  // one-hour sliding window
@@ -152,6 +152,7 @@
             planStale: 'Goldfish : la carte a changé, résumé mis à jour',
             settingsHalo: 'Couleur du halo des segments à modifier',
             settingsHaloReset: 'Couleur par défaut',
+            settingsDebug: 'Mode debug : expliquer dans la console pourquoi les segments sélectionnés sont modifiés, fusionnés ou non',
             delete: `Supprimer les segments non enregistrés < ${MAX_LENGTH_M} m`,
             clean: 'Nettoyer les segments non enregistrés (sans nom, sans ville)',
             roadType: 'Type Street (segments non enregistrés)',
@@ -208,6 +209,7 @@
             planStale: 'Goldfish: the map changed, summary updated',
             settingsHalo: 'Halo color of the segments to be modified',
             settingsHaloReset: 'Default color',
+            settingsDebug: 'Debug mode: explain in the console why the selected segments are changed, merged or not',
             delete: `Delete unsaved segments < ${MAX_LENGTH_M} m`,
             clean: 'Clean unsaved segments (no name, no city)',
             roadType: 'Street type (unsaved segments)',
@@ -348,6 +350,23 @@
         return row;
     }
 
+    /** True when the debug mode is on (pref `debug`): the summary explains its decisions for the selected segments. */
+    function debugEnabled() {
+        return loadPrefs().debug === true;
+    }
+
+    /** Settings of the "Scripts" tab: debug mode checkbox. */
+    function createDebugSetting() {
+        const row = document.createElement('label');
+        Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: '6px', margin: '6px 0' });
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = debugEnabled();
+        input.addEventListener('change', () => savePrefs({ ...loadPrefs(), debug: input.checked }));
+        row.append(input, document.createTextNode(t('settingsDebug')));
+        return row;
+    }
+
     /** WME "Scripts" tab: script name, version and settings. */
     async function registerScriptTab() {
         try {
@@ -362,7 +381,7 @@
             title.textContent = `${SCRIPT_NAME} v${SCRIPT_VERSION}`;
             const desc = document.createElement('p');
             desc.textContent = t('tabDesc', MAX_LENGTH_M);
-            tabPane.append(title, desc, createHaloSetting());
+            tabPane.append(title, desc, createHaloSetting(), createDebugSetting());
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] impossible d'enregistrer l'onglet Scripts`, e);
         }
@@ -1681,6 +1700,13 @@
             if (plan.steps.has('geometry')) plan.steps.get('geometry').perId = perId;
         }
         plan.rows = await describeSegments(plan, new Map(all.map((s) => [s.id, s])));
+        if (debugEnabled()) {
+            try {
+                await explainSelection(actions, sim, deleted);
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] debug: explanation failed`, e);
+            }
+        }
 
         // Estimated scripted edits: one per object (as reserveEdits counts them); a merge also touches the
         // segments it creates (intermediate ones and a dummy key), hence two more per merged node.
@@ -1691,6 +1717,121 @@
         }
         plan.estimate = [...keys].filter((k) => !pending.has(k)).length + 2 * (plan.steps.get('merge')?.extra ?? 0);
         return plan;
+    }
+
+    /**
+     * Debug mode: logs in the console, for each selected segment and each requested action, why it is (or is not)
+     * part of the plan; with several selected segments, also why each adjacent pair is (or is not) merged.
+     * Reads the simulated copies `sim` (earlier planned steps applied), like the plan itself. Writes nothing.
+     */
+    async function explainSelection(actions, sim, deleted) {
+        const tag = `[${SCRIPT_ID}] debug:`;
+        const selection = await sdk.Editing.getSelection();
+        if (!selection || String(selection.objectType).toLowerCase() !== 'segment' || !selection.ids?.length) {
+            console.log(`${tag} no segment selected, nothing to explain (select segments, then click an action)`);
+            return;
+        }
+        const ids = selection.ids.slice(0, 20);
+        const unsavedOnly = mergeUnsavedOnly();
+        const mergeIneligibility = async (seg) => {
+            if (seg.id >= 0 && unsavedOnly) return `saved segment, and merging is limited to unsaved segments in ${currentCountry.label}`;
+            if (!(await canModify(seg, MERGE_PERMISSIONS))) return `refused: ${lastRefusal}`;
+            return null;
+        };
+        const visible = actions.has('geometry') ? await getVisibleSegments() : null;
+        console.log(`${tag} actions [${[...actions].join(', ')}], selected segments [${ids.join(', ')}], country ${currentCountry.label}`);
+
+        for (const id of ids) {
+            const seg = sim.get(id);
+            const log = (action, text) => console.log(`${tag} segment ${id} / ${action}: ${text}`);
+            if (!seg) { log('*', 'unknown to the simulation (not loaded?)'); continue; }
+            const saved = id >= 0;
+            const wasDeleted = deleted.has(id);
+            for (const action of actions) {
+                if (action === 'delete') {
+                    const length = lineLength(seg.geometry);
+                    if (saved) log(action, 'not deleted: saved segment (only unsaved ones are ever deleted)');
+                    else if (length < MAX_LENGTH_M) log(action, `deleted: ${length.toFixed(2)} m < ${MAX_LENGTH_M} m`);
+                    else log(action, `kept: ${length.toFixed(2)} m >= ${MAX_LENGTH_M} m`);
+                    continue;
+                }
+                if (wasDeleted) { log(action, 'ignored: the segment is deleted by the delete step'); continue; }
+                if (action === 'clean' || action === 'roadType' || action === 'unpaved' || action === 'twoWay') {
+                    if (saved) { log(action, 'untouched: saved segment (this action only edits unsaved ones)'); continue; }
+                    if (action === 'clean') {
+                        const address = await readAddress(id);
+                        if (!address) log(action, 'untouched: address cannot be read');
+                        else if (isEmptyAddress(address)) log(action, 'untouched: already "None" street and "None" city');
+                        else log(action, `set to "None": current street "${address.street?.name ?? ''}", city "${address.city?.name ?? ''}"`);
+                    } else if (action === 'roadType') {
+                        log(action, seg.roadType === STREET_ROAD_TYPE ? 'untouched: already Street' : `changed: road type ${seg.roadType} -> Street (${STREET_ROAD_TYPE})`);
+                    } else if (action === 'unpaved') {
+                        log(action, seg.flagAttributes?.unpaved ? 'changed: "unpaved" flag removed' : 'untouched: not flagged unpaved');
+                    } else {
+                        log(action, seg.isTwoWay ? 'untouched: already two-way' : 'changed: set to two-way');
+                    }
+                    continue;
+                }
+                if (action !== 'geometry') continue;
+                // Geometry: shape points, then the merges at each end node.
+                if (saved && !visible.has(id)) log('geometry', 'ignored: saved segment not fully visible in the map extent');
+                else if (!(await canModify(seg, GEOMETRY_PERMISSIONS))) log('geometry', `ignored: refused (${lastRefusal})`);
+                else {
+                    const coords = seg.geometry.coordinates;
+                    const after = douglasPeucker(coords, DP_EPSILON_M).length;
+                    if (after < coords.length) log('geometry', `simplified: ${coords.length} -> ${after} point(s)`);
+                    else log('geometry', `no shape point removed (${coords.length} point(s), all further than ${DP_EPSILON_M} m from their chord, or protected near a node)`);
+                }
+                for (const nodeId of new Set([seg.fromNodeId, seg.toNodeId])) {
+                    if (nodeId == null) continue;
+                    const node = await sdk.DataModel.Nodes.getById({ nodeId });
+                    const connected = node?.connectedSegmentIds ?? [];
+                    if (connected.length !== 2) { log('merge', `node ${nodeId}: ${connected.length} segment(s) connected, a merge needs exactly 2`); continue; }
+                    const otherId = connected.find((c) => c !== id);
+                    if (!ids.includes(otherId)) { log('merge', `node ${nodeId}: not merged, the other segment ${otherId} is not selected (a merge only touches the selection)`); continue; }
+                    // Both ends selected: reported once, in the pair section below.
+                }
+            }
+        }
+
+        if (!actions.has('geometry') || ids.length < 2) return;
+        for (let i = 0; i < ids.length; i++) {
+            for (let j = i + 1; j < ids.length; j++) {
+                const a = sim.get(ids[i]);
+                const b = sim.get(ids[j]);
+                const pair = `${ids[i]} + ${ids[j]}`;
+                if (!a || !b) continue;
+                const shared = [a.fromNodeId, a.toNodeId].filter((n, k, arr) => n != null && arr.indexOf(n) === k && (n === b.fromNodeId || n === b.toNodeId));
+                if (!shared.length) {
+                    const ends = (s) => [s.geometry.coordinates[0], s.geometry.coordinates[s.geometry.coordinates.length - 1]];
+                    const gap = Math.min(...ends(a).flatMap((p) => ends(b).map((q) => haversine(p, q))));
+                    console.log(`${tag} merge ${pair}: no, not adjacent (no shared node; closest end points ${gap.toFixed(2)} m apart${gap < 0.5 ? ': overlapping but distinct nodes, which cannot be connected by script' : ''})`);
+                    continue;
+                }
+                for (const nodeId of shared) {
+                    const node = await sdk.DataModel.Nodes.getById({ nodeId });
+                    const connected = node?.connectedSegmentIds ?? [];
+                    const say = (text) => console.log(`${tag} merge ${pair} at node ${nodeId}: ${text}`);
+                    if (connected.length !== 2) { say(`no, ${connected.length} segment(s) connected to the node [${connected.join(', ')}], a merge needs exactly 2`); continue; }
+                    const blocked = (await Promise.all([a, b].map(async (s) => {
+                        const why = await mergeIneligibility(s);
+                        return why && `segment ${s.id}: ${why}`;
+                    }))).filter(Boolean);
+                    if (blocked.length) { say(`no, ${blocked.join('; ')}`); continue; }
+                    const refusal = mergeRefusal(nodeId, a, b);
+                    if (refusal) {
+                        const detail = refusal.startsWith('sharp') ? ` (angle ${angleAtNode(nodeId, a, b).toFixed(1)}° < ${MIN_MERGE_ANGLE_DEG}°)`
+                            : refusal.startsWith('different road') ? ` (${a.roadType} vs ${b.roadType})`
+                            : refusal.startsWith('different streets') ? ` (street ids ${a.primaryStreetId} vs ${b.primaryStreetId})`
+                            : '';
+                        say(`no, ${refusal}${detail}`);
+                        continue;
+                    }
+                    if (await mergeWouldDuplicate(nodeId, a, b, sim)) { say('no, would duplicate an existing segment joining the same two nodes'); continue; }
+                    say(`yes, planned (angle ${angleAtNode(nodeId, a, b).toFixed(1)}°)`);
+                }
+            }
+        }
     }
 
     /** Name of a segment for the summary: "street, city", or the no-name label. */
