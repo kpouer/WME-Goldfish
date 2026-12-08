@@ -27,7 +27,7 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 | St | Set the *Street* road type | Unsaved segments only |
 | ⛰ | Remove the *unpaved* attribute | Unsaved segments only |
 | ⇄ | Make two-way | Unsaved segments only |
-| 〰 | Simplify geometry | Selection, otherwise the segments visible on the map |
+| 〰 | Simplify geometry | Selection, otherwise the unsaved segments, otherwise the segments visible on the map |
 | ⚙ | Options: choose which actions **Clean** runs | |
 | « | Collapse the bar to the fish and its counters (» expands it) | |
 
@@ -103,7 +103,7 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 | St | Type *Street* | Non enregistrés uniquement |
 | ⛰ | Retirer l'option *non bitumé* | Non enregistrés uniquement |
 | ⇄ | Passer en double sens | Non enregistrés uniquement |
-| 〰 | Simplifier la géométrie | Sélection, sinon les segments visibles |
+| 〰 | Simplifier la géométrie | Sélection, sinon les segments non enregistrés, sinon les segments visibles |
 | ⚙ | Options : actions lancées par **Nettoyer** | |
 | « | Réduire la barre au poisson et à ses compteurs (» la déplie) | |
 

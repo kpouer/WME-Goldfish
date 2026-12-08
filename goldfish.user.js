@@ -37,6 +37,7 @@
     const EARTH_RADIUS_M = 6371008.8;
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
+    const DOGLEG_MIN_DEVIATION_DEG = 5; // ...and only if the line turns at it by at least this much (else almost aligned: no dogleg)
     const MIN_MERGE_ANGLE_DEG = 90; // a node is not merged when its two segments meet at a sharper angle (180 = straight)
     const PREFS_KEY = `${SCRIPT_ID}-prefs`;
     const QUOTA_KEY = `${SCRIPT_ID}-quota`;
@@ -162,7 +163,7 @@
             roadTypeDesc: 'Passe les segments non enregistrés en type Street.',
             unpavedDesc: 'Décoche l\'option « non bitumé » des segments non enregistrés.',
             twoWayDesc: 'Passe les segments non enregistrés en double sens.',
-            geometryDesc: `Sur la sélection, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse et qu'ils forment au nœud un angle d'au moins ${MIN_MERGE_ANGLE_DEG}° (jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées, ainsi que le premier et le dernier point de forme s'ils sont à moins de ${DOGLEG_PROTECT_M} m de leur nœud : micro-doglegs).`,
+            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse et qu'ils forment au nœud un angle d'au moins ${MIN_MERGE_ANGLE_DEG}° (jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées, ainsi que le premier et le dernier point de forme s'ils sont à moins de ${DOGLEG_PROTECT_M} m de leur nœud et que la ligne y tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}° : micro-doglegs).`,
             descNote: 'Un résumé des changements est affiché avant toute modification.',
             mergeFailed: (msg) => `Goldfish : fusion impossible (${msg})`,
             appliedDone: (n) => `Goldfish : ${n} changement(s) appliqué(s) (annulables avec l'annulation de WME)`,
@@ -218,7 +219,7 @@
             roadTypeDesc: 'Sets unsaved segments to the Street road type.',
             unpavedDesc: 'Unchecks the "unpaved" option of unsaved segments.',
             twoWayDesc: 'Sets unsaved segments to two-way.',
-            geometryDesc: `On the selection, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits and meet at the node at an angle of at least ${MIN_MERGE_ANGLE_DEG}° (never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept, as are the first and last shape points when they lie within ${DOGLEG_PROTECT_M} m of their node: micro-doglegs).`,
+            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits and meet at the node at an angle of at least ${MIN_MERGE_ANGLE_DEG}° (never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept, as are the first and last shape points when they lie within ${DOGLEG_PROTECT_M} m of their node and the line turns there by at least ${DOGLEG_MIN_DEVIATION_DEG}°: micro-doglegs).`,
             descNote: 'A summary of the changes is shown before anything is modified.',
             mergeFailed: (msg) => `Goldfish: merge failed (${msg})`,
             appliedDone: (n) => `Goldfish: ${n} change(s) applied (can be undone with WME undo)`,
@@ -1568,7 +1569,7 @@
             const unsavedOnly = mergeUnsavedOnly();
             const targets = [];
             const mergeable = new Set();
-            for (const id of (await getTargetSegments()).keys()) {
+            for (const id of (await getTargetSegments(deleted)).keys()) {
                 if (!sim.has(id) || deleted.has(id) || (id >= 0 && !visible.has(id))) continue;
                 if (!(await canModify(sim.get(id), GEOMETRY_PERMISSIONS))) continue;
                 targets.push(id);
@@ -1728,10 +1729,11 @@
     // ------------------------------------------------------- target
 
     /**
-     * Target segments: the selection if there is one, otherwise all visible segments
-     * (loaded in the current map extent). Returns a Map id -> segment.
+     * Target segments: the selection if there is one, otherwise the unsaved segments (negative id, wherever
+     * they are; `exclude` holds those an earlier step deletes), otherwise all visible segments (loaded in the
+     * current map extent). Returns a Map id -> segment.
      */
-    async function getTargetSegments() {
+    async function getTargetSegments(exclude = new Set()) {
         const targets = new Map();
         const selection = await sdk.Editing.getSelection();
         if (selection && String(selection.objectType).toLowerCase() === 'segment' && selection.ids?.length) {
@@ -1741,6 +1743,10 @@
             }
             return targets;
         }
+        for (const segment of await sdk.DataModel.Segments.getAll()) {
+            if (segment.id < 0 && !exclude.has(segment.id)) targets.set(segment.id, segment);
+        }
+        if (targets.size) return targets;
         return getVisibleSegments();
     }
 
@@ -1774,8 +1780,8 @@
     /**
      * Douglas-Peucker on a list of GeoJSON positions [lon, lat].
      * Distances are computed in meters (local equirectangular projection);
-     * the end points are always kept, and so are the first and last shape points when they lie within
-     * DOGLEG_PROTECT_M of their node (micro-doglegs set the junction angle, hence the turn instruction).
+     * the end points are always kept, and so are the first and last shape points distinct from their node when they lie within
+     * DOGLEG_PROTECT_M of their node and the line turns there by at least DOGLEG_MIN_DEVIATION_DEG (micro-doglegs set the junction angle, hence the turn instruction).
      */
     function douglasPeucker(coords, epsilonM) {
         // A single pass is not idempotent (chords change once points are removed):
@@ -1799,9 +1805,32 @@
         const last = coords.length - 1;
         const keep = new Array(coords.length).fill(false);
         keep[0] = keep[last] = true;
-        // Micro-doglegs: shape point next to a node, kept whatever its offset from the chord.
-        if (haversine(coords[0], coords[1]) <= DOGLEG_PROTECT_M) keep[1] = true;
-        if (haversine(coords[last], coords[last - 1]) <= DOGLEG_PROTECT_M) keep[last - 1] = true;
+        // Micro-doglegs: shape point next to a node, kept whatever its offset from the chord. Points lying
+        // exactly on the node are skipped (they set no angle): the protected point is the first distinct one,
+        // as in angleAtNode; the coincident points in between are then removed by Douglas-Peucker.
+        // A point almost aligned with the node and the next distinct point (deviation under
+        // DOGLEG_MIN_DEVIATION_DEG) is no dogleg: it is left to Douglas-Peucker.
+        const same = (i, j) => coords[i][0] === coords[j][0] && coords[i][1] === coords[j][1];
+        // First index from `start` in direction `step` whose point differs from coords[ref], or -1.
+        const nextDistinct = (start, step, ref) => {
+            for (let i = start; i >= 0 && i <= last; i += step) if (!same(i, ref)) return i;
+            return -1;
+        };
+        const isDogleg = (node, shape, step) => {
+            if (shape <= 0 || shape >= last) return false;
+            if (haversine(coords[node], coords[shape]) > DOGLEG_PROTECT_M) return false;
+            const after = nextDistinct(shape + step, step, shape);
+            if (after === -1) return false;
+            const ax = pts[shape].x - pts[node].x, ay = pts[shape].y - pts[node].y;
+            const bx = pts[after].x - pts[shape].x, by = pts[after].y - pts[shape].y;
+            const cos = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by));
+            const deviation = Math.acos(Math.max(-1, Math.min(1, cos))) / rad;
+            return deviation >= DOGLEG_MIN_DEVIATION_DEG;
+        };
+        const first = nextDistinct(1, 1, 0);
+        if (isDogleg(0, first, 1)) keep[first] = true;
+        const lastShape = nextDistinct(last - 1, -1, last);
+        if (isDogleg(last, lastShape, -1)) keep[lastShape] = true;
         // Douglas-Peucker on each stretch between two kept points.
         const anchors = keep.flatMap((k, i) => (k ? [i] : []));
         const stack = anchors.slice(1).map((end, i) => [anchors[i], end]);
