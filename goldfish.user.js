@@ -1826,16 +1826,31 @@
      * Distances are computed in meters (local equirectangular projection);
      * the end points are always kept, and so are the first and last shape points distinct from their node when they lie within
      * DOGLEG_PROTECT_M of their node and the line turns there by at least DOGLEG_MIN_DEVIATION_DEG (micro-doglegs set the junction angle, hence the turn instruction).
+     * Points superimposed on a neighbour are always removed (dropCoincidentPoints), dogleg or not.
      */
     function douglasPeucker(coords, epsilonM) {
         // A single pass is not idempotent (chords change once points are removed):
         // repeat until a fixed point so that applying it again changes nothing.
-        let current = coords;
+        let current = dropCoincidentPoints(coords);
         for (;;) {
             const next = douglasPeuckerPass(current, epsilonM);
             if (next.length === current.length) return current;
             current = next;
         }
+    }
+
+    /**
+     * Removes the interior points lying exactly on the previous kept point (or on the last point): two superimposed
+     * points are redundant whatever their situation (dogleg protection included). The end points are always kept.
+     */
+    function dropCoincidentPoints(coords) {
+        const last = coords.length - 1;
+        const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+        const out = [];
+        coords.forEach((c, i) => {
+            if (i === 0 || i === last || (!same(c, out[out.length - 1]) && !same(c, coords[last]))) out.push(c);
+        });
+        return out.length === coords.length ? coords : out;
     }
 
     function douglasPeuckerPass(coords, epsilonM) {
