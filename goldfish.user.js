@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.20.1
+// @version      0.21.0
 // @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, doglegs under 5 m near nodes removed, larger micro-doglegs kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de 1 m de la ligne, doglegs de moins de 5 m près des nœuds supprimés, micro-doglegs plus grands conservés). Seules la simplification et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).
 // @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, doglegs under 5 m near nodes removed, larger micro-doglegs kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
@@ -119,7 +119,7 @@
     // ------------------------------------------------------------- i18n
     const MESSAGES = {
         fr: {
-            tabDesc: () => `Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de ${MAX_LENGTH_M} m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de ${DP_EPSILON_M} m de la ligne, doglegs de moins de ${DOGLEG_REMOVE_M} m près des nœuds supprimés, micro-doglegs plus grands conservés). Seules la simplification et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).`,
+            tabDesc: () => `Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de ${MAX_LENGTH_M} m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de ${DP_EPSILON_M} m de la ligne, doglegs de moins de ${DOGLEG_REMOVE_M} m près des nœuds supprimés, micro-doglegs plus grands conservés). Un bouton à part rend rectilignes les segments sélectionnés. Seules la simplification, le redressement et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).`,
             grip: 'Déplacer (double-clic : réinitialiser)',
             optHide: 'Masquer les options',
             optShow: 'Options',
@@ -145,6 +145,7 @@
                 twoWay: () => 'Sens : sens unique → double sens',
                 merge: (other, nodeId) => `Fusionné avec le segment ${other} (nœud ${nodeId} supprimé)`,
                 geometry: (before, after) => `Points de géométrie : ${before} → ${after}`,
+                straighten: (before, after) => `Rendu rectiligne : ${before} → ${after} points`,
             },
             planQuota: (n, left) => `Environ ${n} édition(s) scriptée(s) ; il en reste ${left} dans l'heure`,
             planQuotaOver: (n, left) => `Environ ${n} édition(s) scriptée(s) pour ${left} restante(s) dans l'heure : l'exécution s'arrêtera au plafond`,
@@ -166,6 +167,10 @@
             unpavedDesc: 'Décoche l\'option « non bitumé » des segments non enregistrés.',
             twoWayDesc: 'Passe les segments non enregistrés en double sens.',
             geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse et qu'ils forment au nœud un angle d'au moins ${MIN_MERGE_ANGLE_DEG}° (jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les points de forme à moins de ${DOGLEG_REMOVE_M} m d'un nœud d'extrémité sont supprimés ; les extrémités sont gardées, ainsi que le premier et le dernier point de forme s'ils sont à moins de ${DOGLEG_PROTECT_M} m de leur nœud et que la ligne y tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}° : micro-doglegs).`,
+            straighten: 'Rendre rectilignes les segments sélectionnés',
+            straightenDesc: 'Retire tous les points de forme des segments sélectionnés : chacun devient une ligne droite entre ses deux nœuds, qui ne bougent pas. Action indépendante, appliquée directement sans résumé : le poisson ne l\'exécute jamais. Un segment enregistré doit être visible à l\'écran et modifiable avec votre rang et votre zone d\'édition.',
+            straightenNoSelection: 'Goldfish : sélectionnez les segments à rendre rectilignes',
+            straightenNothing: 'Goldfish : aucun segment sélectionné à rendre rectiligne (déjà droits, non visibles ou non modifiables)',
             descNote: 'Un résumé des changements est affiché avant toute modification.',
             mergeFailed: (msg) => `Goldfish : fusion impossible (${msg})`,
             appliedDone: (n) => `Goldfish : ${n} changement(s) appliqué(s) (annulables avec l'annulation de WME)`,
@@ -176,7 +181,7 @@
             quotaReached: (name, limit) => `Goldfish : plafond de ${limit} éditions scriptées par heure atteint (${name}), actions interrompues`,
         },
         en: {
-            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, doglegs under ${DOGLEG_REMOVE_M} m near nodes removed, larger micro-doglegs kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
+            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, doglegs under ${DOGLEG_REMOVE_M} m near nodes removed, larger micro-doglegs kept). A separate button straightens the selected segments. Only the simplification, the straightening and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
             grip: 'Move (double-click: reset)',
             optHide: 'Hide options',
             optShow: 'Options',
@@ -202,6 +207,7 @@
                 twoWay: () => 'Direction: one-way → two-way',
                 merge: (other, nodeId) => `Merged with segment ${other} (node ${nodeId} removed)`,
                 geometry: (before, after) => `Geometry points: ${before} → ${after}`,
+                straighten: (before, after) => `Straightened: ${before} → ${after} points`,
             },
             planQuota: (n, left) => `About ${n} scripted edit(s); ${left} left this hour`,
             planQuotaOver: (n, left) => `About ${n} scripted edit(s) for ${left} left this hour: the run will stop at the cap`,
@@ -223,6 +229,10 @@
             unpavedDesc: 'Unchecks the "unpaved" option of unsaved segments.',
             twoWayDesc: 'Sets unsaved segments to two-way.',
             geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits and meet at the node at an angle of at least ${MIN_MERGE_ANGLE_DEG}° (never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (shape points within ${DOGLEG_REMOVE_M} m of an end node are removed; end points are kept, as are the first and last shape points when they lie within ${DOGLEG_PROTECT_M} m of their node and the line turns there by at least ${DOGLEG_MIN_DEVIATION_DEG}°: micro-doglegs).`,
+            straighten: 'Straighten the selected segments',
+            straightenDesc: 'Removes every shape point of the selected segments: each one becomes a straight line between its two nodes, which do not move. Standalone action, applied directly without a summary: the fish never runs it. A saved segment must be visible on screen and editable with your rank and editing area.',
+            straightenNoSelection: 'Goldfish: select the segments to straighten',
+            straightenNothing: 'Goldfish: no selected segment to straighten (already straight, not visible or not editable)',
             descNote: 'A summary of the changes is shown before anything is modified.',
             mergeFailed: (msg) => `Goldfish: merge failed (${msg})`,
             appliedDone: (n) => `Goldfish: ${n} change(s) applied (can be undone with WME undo)`,
@@ -756,6 +766,8 @@
 
     /** Actions, in the order they are applied (checkboxes and toolbar buttons). */
     const ACTIONS = ['delete', 'clean', 'roadType', 'unpaved', 'twoWay', 'geometry'];
+    /** Standalone actions: a toolbar button each, no checkbox, never run by the fish (Clean). */
+    const STANDALONE_ACTIONS = ['straighten'];
     /**
      * Toolbar icons: 24x24 line drawings (stroke = currentColor), built with createElementNS (no innerHTML).
      * `d` is stroked, `dots` are filled circles [cx, cy, r].
@@ -767,6 +779,7 @@
         unpaved: { d: 'M2.5 19h19L15 8.5l-3.2 5-2.3-3L2.5 19', dots: [[6, 21.5, 0.9], [12, 21.5, 0.9], [18, 21.5, 0.9]] },
         twoWay: { d: 'M4 8h15M15.5 4.5L19 8l-3.5 3.5M20 16H5M8.5 12.5L5 16l3.5 3.5' },
         geometry: { d: 'M3.5 17.5L9 10l5 5 6.5-9', dots: [[3.5, 17.5, 1.8], [9, 10, 1.8], [14, 15, 1.8], [20.5, 6, 1.8]] },
+        straighten: { d: 'M4 18L20 6', dots: [[4, 18, 1.8], [20, 6, 1.8]] },
         options: { d: 'M4 6h8M16 6h4M4 12h2M10 12h10M4 18h11M19 18h1', dots: [[14, 6, 2], [8, 12, 2], [17, 18, 2]] },
         collapse: { d: 'M11 7l-5 5 5 5M18 7l-5 5 5 5' },
         expand: { d: 'M13 7l5 5-5 5M6 7l5 5-5 5' },
@@ -793,8 +806,9 @@
             c.setAttribute('cx', cx);
             c.setAttribute('cy', cy);
             c.setAttribute('r', r);
-            c.setAttribute('fill', name === 'options' || name === 'geometry' ? 'var(--gf-bg)' : 'currentColor');
-            if (name === 'options' || name === 'geometry') {
+            const hollow = name === 'options' || name === 'geometry' || name === 'straighten';
+            c.setAttribute('fill', hollow ? 'var(--gf-bg)' : 'currentColor');
+            if (hollow) {
                 c.setAttribute('stroke', 'currentColor');
                 c.setAttribute('stroke-width', '1.6');
             }
@@ -917,7 +931,8 @@
 
     /** Tooltip of an action: label, description, then the summary reminder. */
     function actionTooltip(key) {
-        return `${actionLabel(key)}\n\n${t(`${key}Desc`)}\n\n${t('descNote')}`;
+        const note = STANDALONE_ACTIONS.includes(key) ? '' : `\n\n${t('descNote')}`;
+        return `${actionLabel(key)}\n\n${t(`${key}Desc`)}${note}`;
     }
 
     /** Visual feedback on a button: hover and press (the button "moves" on click). */
@@ -958,11 +973,11 @@
         cleanButton.append(fishIcon, countLabel, quotaLabel);
 
         // One button per action: summary of that action alone, then apply.
-        for (const key of ACTIONS) {
+        for (const key of [...ACTIONS, ...STANDALONE_ACTIONS]) {
             const button = toolbarButton(key);
             button.dataset.action = key;
             button.title = actionTooltip(key);
-            button.addEventListener('click', () => runClean(new Set([key])));
+            button.addEventListener('click', () => (key === 'straighten' ? runStraighten() : runClean(new Set([key]))));
             actionButtons[key] = button;
         }
 
@@ -989,7 +1004,8 @@
 
         const actionsGroup = document.createElement('span');
         actionsGroup.className = 'gf-actions';
-        actionsGroup.append(separator(), ...ACTIONS.map((key) => actionButtons[key]), separator(), toggleButton);
+        actionsGroup.append(separator(), ...ACTIONS.map((key) => actionButtons[key]),
+            separator(), ...STANDALONE_ACTIONS.map((key) => actionButtons[key]), separator(), toggleButton);
 
         toolbar.append(grip, cleanButton, actionsGroup, collapseButton);
 
@@ -1576,6 +1592,33 @@
         });
     }
 
+    /**
+     * Straightens the planned segments: keeps only their two end points (the nodes do not move).
+     * Re-checks each segment (still present, not straight yet, editable) before writing.
+     */
+    async function straightenSegments({ ids }) {
+        let done = 0;
+        for (const id of ids) {
+            if (quotaBlocked) break;
+            const segment = await sdk.DataModel.Segments.getById({ segmentId: id });
+            const coords = segment?.geometry?.coordinates;
+            if (!coords || coords.length <= 2) continue;
+            if (!(await canModify(segment, GEOMETRY_PERMISSIONS))) continue;
+            if (!reserveEdits([`s${id}`])) break;
+            try {
+                await sdk.DataModel.Segments.updateSegment({
+                    segmentId: id,
+                    geometry: { type: 'LineString', coordinates: [coords[0], coords[coords.length - 1]] },
+                });
+                logChange('straighten', [id], coords.length - 2);
+                done++;
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] redressement impossible du segment ${id}`, e);
+            }
+        }
+        console.log(`[${SCRIPT_ID}] ${done}/${ids.length} segment(s) rendu(s) rectiligne(s)`);
+    }
+
     /** Greys out the Clean and action buttons while the summary is computed or the plan is applied. */
     function setBusy(busy) {
         busyNow = busy;
@@ -1601,6 +1644,29 @@
         } finally {
             setBusy(false);
         }
+    }
+
+    /**
+     * Straighten button: plans the straightening of the selection and applies it at once (no summary).
+     * The plan still filters what may be written (visibility, rank, zone) and the run counts against the cap.
+     */
+    async function runStraighten() {
+        setBusy(true);
+        hideReport();
+        let plan = null;
+        try {
+            plan = await buildPlan(new Set(['straighten']));
+        } catch (e) {
+            console.error(`[${SCRIPT_ID}] erreur du redressement`, e);
+        } finally {
+            setBusy(false);
+        }
+        if (!plan) return;
+        if (!plan.steps.has('straighten')) {
+            showToast(t((await selectedSegmentIds()).length ? 'straightenNothing' : 'straightenNoSelection'), 4000);
+            return;
+        }
+        await applyPlan(plan);
     }
 
     /**
@@ -1699,6 +1765,29 @@
             add('geometry', ids, points);
             if (plan.steps.has('geometry')) plan.steps.get('geometry').perId = perId;
         }
+        if (checked('straighten')) {
+            // Selected segments only (never the unsaved or visible fallback); saved ones visible and editable.
+            const selected = await selectedSegmentIds();
+            const visible = selected.some((id) => id >= 0) ? await getVisibleSegments() : new Map();
+            const ids = [];
+            const perId = new Map();
+            let points = 0;
+            for (const id of selected) {
+                const skip = (why) => console.log(`[${SCRIPT_ID}] straighten: segment ${id} ignored (${why})`);
+                const seg = sim.get(id);
+                if (!seg) { skip('unknown to the simulation'); continue; }
+                if (deleted.has(id)) { skip('deleted by the delete step'); continue; }
+                const n = seg.geometry.coordinates.length;
+                if (n <= 2) { skip('already straight'); continue; }
+                if (id >= 0 && !visible.has(id)) { skip('saved segment not visible in the map extent'); continue; }
+                if (!(await canModify(seg, GEOMETRY_PERMISSIONS))) { skip(`refused: ${lastRefusal}`); continue; }
+                ids.push(id);
+                perId.set(id, { before: n, after: 2 });
+                points += n - 2;
+            }
+            add('straighten', ids, points);
+            if (plan.steps.has('straighten')) plan.steps.get('straighten').perId = perId;
+        }
         plan.rows = await describeSegments(plan, new Map(all.map((s) => [s.id, s])));
         if (debugEnabled()) {
             try {
@@ -1770,6 +1859,14 @@
                     } else {
                         log(action, seg.isTwoWay ? 'untouched: already two-way' : 'changed: set to two-way');
                     }
+                    continue;
+                }
+                if (action === 'straighten') {
+                    const n = seg.geometry.coordinates.length;
+                    if (n <= 2) log(action, 'untouched: already straight (2 points)');
+                    else if (saved && !(await getVisibleSegments()).has(id)) log(action, 'ignored: saved segment not visible in the map extent');
+                    else if (!(await canModify(seg, GEOMETRY_PERMISSIONS))) log(action, `ignored: refused (${lastRefusal})`);
+                    else log(action, `straightened: ${n} -> 2 points`);
                     continue;
                 }
                 if (action !== 'geometry') continue;
@@ -1889,9 +1986,9 @@
                 const seg = original.get(id);
                 if (kind === 'clean') push(id, describe.clean(await nameOf(id)));
                 else if (kind === 'roadType') push(id, describe.roadType(typeName(seg?.roadType), typeName(STREET_ROAD_TYPE)));
-                else if (kind === 'geometry') {
+                else if (kind === 'geometry' || kind === 'straighten') {
                     const { before, after } = step.perId?.get(id) ?? {};
-                    push(id, describe.geometry(before ?? '?', after ?? '?'));
+                    push(id, describe[kind](before ?? '?', after ?? '?'));
                 } else push(id, describe[kind]?.() ?? kind);
             }
         }
@@ -1918,7 +2015,7 @@
         if (currentCountry.key !== plan.countryKey || await sdk.Editing.getUnsavedChangesCount() !== plan.unsavedCount) {
             showToast(t('planStale'), 4000);
             setBusy(false);
-            return runClean(plan.keys, true);
+            return plan.keys.has('straighten') ? runStraighten() : runClean(plan.keys, true);
         }
         quotaBlocked = false;
         cleanRunning = true;
@@ -1933,6 +2030,7 @@
             ['roadType', setRoadTypeStreet],
             ['unpaved', removeUnpaved],
             ['twoWay', setTwoWay],
+            ['straighten', straightenSegments],
         ];
         try {
             for (const [key, fn] of steps) {
