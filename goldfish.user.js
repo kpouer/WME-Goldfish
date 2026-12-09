@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.24.0
+// @version      0.25.0
 // @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
@@ -49,6 +49,9 @@
     // Road types (WME ids) above Street: Primary Street, Freeway, Ramp, Major Highway, Minor Highway.
     const ABOVE_STREET_ROAD_TYPES = new Set([2, 3, 4, 6, 7]);
     const EARTH_RADIUS_M = 6371008.8;
+    const SHIFT_DEFAULT_M = 1;     // shift: default distance (the last one used is kept in the prefs)
+    const SHIFT_MAX_M = 100;       // shift: largest distance accepted
+    const SHIFT_HIDE_DELAY_MS = 300; // shift panel: delay before hiding it once the mouse left the fish and the panel
     const ALIGN_TOLERANCE_M = 0.1; // align: an intermediate node closer than this to the line is not moved
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
@@ -99,6 +102,14 @@
     const optionRows = {};
     let toggleButton;
     let expanded = false;
+    /** Shift panel shown below the fish on hover (only with selected segments): 4 arrows and the distance. */
+    let shiftPanel;
+    let shiftInput;
+    /** Shift arrows: direction -> button. */
+    const shiftButtons = {};
+    let shiftHideTimer = null;
+    /** Incremented on each opening request: an older one still reading the selection gives up. */
+    let shiftOpenToken = 0;
     /** Collapse button: hides the actions and the options, keeps the fish and the counters. */
     let collapseButton;
     let collapsed = false;
@@ -136,7 +147,7 @@
     // ------------------------------------------------------------- i18n
     const MESSAGES = {
         fr: {
-            tabDesc: () => `Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de ${MAX_LENGTH_M} m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de ${DP_EPSILON_M} m de la ligne, doglegs de moins de ${DOGLEG_REMOVE_M} m près des nœuds supprimés, micro-doglegs plus grands conservés). Un bouton à part rend rectilignes les segments sélectionnés. Seules la simplification, le redressement et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).`,
+            tabDesc: () => `Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de ${MAX_LENGTH_M} m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de ${DP_EPSILON_M} m de la ligne, doglegs de moins de ${DOGLEG_REMOVE_M} m près des nœuds supprimés, micro-doglegs plus grands conservés). Des boutons à part rendent rectilignes ou alignent les segments sélectionnés ; au survol du poisson, quatre flèches décalent la sélection d'une distance réglable. Seules la simplification, le redressement et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).`,
             grip: 'Déplacer (double-clic : réinitialiser)',
             optHide: 'Masquer les options',
             optShow: 'Options',
@@ -165,6 +176,8 @@
                 straighten: (before, after) => `Rendu rectiligne : ${before} → ${after} points`,
                 align: (before, after) => `Rendu rectiligne et aligné : ${before} → ${after} points`,
                 alignNode: (nodeId, m) => `Nœud ${nodeId} déplacé de ${m} m sur la ligne`,
+                shift: (m, dir) => `Déplacé de ${m} m vers ${dir}`,
+                shiftEnd: (nodeId, m, dir) => `Extrémité suivant le nœud ${nodeId} (${m} m vers ${dir})`,
             },
             planQuota: (n, left) => `Environ ${n} édition(s) scriptée(s) ; il en reste ${left} dans l'heure`,
             planQuotaOver: (n, left) => `Environ ${n} édition(s) scriptée(s) pour ${left} restante(s) dans l'heure : l'exécution s'arrêtera au plafond`,
@@ -207,6 +220,19 @@
             align: 'Rendre rectilignes et aligner les segments sélectionnés',
             alignDesc: `Les segments sélectionnés doivent former une seule chaîne. Ses deux nœuds d'extrémité ne bougent pas ; les nœuds intermédiaires sont déplacés perpendiculairement sur la droite qui les relie (les segments non sélectionnés qui y sont reliés suivent), puis chaque segment perd ses points de forme. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais. Rien n'est fait si un nœud déplacé ou un segment touché n'est pas visible à l'écran ou modifiable avec votre rang et votre zone d'édition.`,
             alignNoSelection: 'Goldfish : sélectionnez les segments à aligner',
+            shiftTitle: 'Décaler les segments sélectionnés',
+            shiftDistance: 'Distance du décalage (m)',
+            shiftArrow: { up: 'le nord (haut)', down: 'le sud (bas)', left: "l'ouest (gauche)", right: "l'est (droite)" },
+            shiftButton: (m, dir) => `Décaler les segments sélectionnés de ${m} m vers ${dir}. Leurs nœuds bougent avec eux : un rond-point touché est décalé en entier, les autres segments non sélectionnés qui y sont reliés suivent. Appliqué directement, sans résumé.`,
+            shiftNoSelection: 'Goldfish : sélectionnez les segments à décaler',
+            shiftNothing: 'Goldfish : aucun segment sélectionné à décaler',
+            shiftRefused: (why) => `Goldfish : décalage impossible (${why})`,
+            shiftWhy: {
+                distance: `la distance doit être comprise entre 0 et ${SHIFT_MAX_M} m`,
+                shortSegment: (id) => `le segment ${id} ferait moins de ${MAX_LENGTH_M} m une fois décalé`,
+                roundabout: (id) => `le rond-point ${id} n'est pas entièrement chargé`,
+                locked: (kind, id) => `${kind === 'node' ? 'le nœud' : 'le segment'} ${id} n'est pas visible à l'écran ou pas modifiable`,
+            },
             alignNothing: 'Goldfish : segments sélectionnés déjà droits et alignés',
             alignRefused: (why) => `Goldfish : alignement impossible (${why})`,
             alignWhy: {
@@ -226,7 +252,7 @@
             quotaReached: (name, limit) => `Goldfish : plafond de ${limit} éditions scriptées par heure atteint (${name}), actions interrompues`,
         },
         en: {
-            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, doglegs under ${DOGLEG_REMOVE_M} m near nodes removed, larger micro-doglegs kept). Separate buttons straighten the selected segments, or straighten them and align them on a single straight line. Only the simplification, the straightening and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
+            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, doglegs under ${DOGLEG_REMOVE_M} m near nodes removed, larger micro-doglegs kept). Separate buttons straighten the selected segments, or straighten them and align them on a single straight line; hovering the fish shows four arrows that shift the selection by an adjustable distance. Only the simplification, the straightening and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
             grip: 'Move (double-click: reset)',
             optHide: 'Hide options',
             optShow: 'Options',
@@ -255,6 +281,8 @@
                 straighten: (before, after) => `Straightened: ${before} → ${after} points`,
                 align: (before, after) => `Straightened and aligned: ${before} → ${after} points`,
                 alignNode: (nodeId, m) => `Node ${nodeId} moved ${m} m onto the line`,
+                shift: (m, dir) => `Shifted ${m} m ${dir}`,
+                shiftEnd: (nodeId, m, dir) => `End following node ${nodeId} (${m} m ${dir})`,
             },
             planQuota: (n, left) => `About ${n} scripted edit(s); ${left} left this hour`,
             planQuotaOver: (n, left) => `About ${n} scripted edit(s) for ${left} left this hour: the run will stop at the cap`,
@@ -297,6 +325,19 @@
             align: 'Straighten and align the selected segments',
             alignDesc: 'The selected segments must form a single chain. Its two end nodes do not move; the intermediate nodes are moved perpendicularly onto the straight line joining them (unselected segments connected to them follow), then every segment loses its shape points. Standalone action, applied directly without a summary: the fish never runs it. Nothing is done if a moved node or a touched segment is not visible on screen or not editable with your rank and editing area.',
             alignNoSelection: 'Goldfish: select the segments to align',
+            shiftTitle: 'Shift the selected segments',
+            shiftDistance: 'Shift distance (m)',
+            shiftArrow: { up: 'north (up)', down: 'south (down)', left: 'west (left)', right: 'east (right)' },
+            shiftButton: (m, dir) => `Shift the selected segments ${m} m ${dir}. Their nodes move with them: a roundabout they touch is shifted as a whole, the other unselected segments connected to them follow. Applied directly, without a summary.`,
+            shiftNoSelection: 'Goldfish: select the segments to shift',
+            shiftNothing: 'Goldfish: no selected segment to shift',
+            shiftRefused: (why) => `Goldfish: cannot shift (${why})`,
+            shiftWhy: {
+                distance: `the distance must be between 0 and ${SHIFT_MAX_M} m`,
+                shortSegment: (id) => `segment ${id} would be shorter than ${MAX_LENGTH_M} m once shifted`,
+                roundabout: (id) => `roundabout ${id} is not fully loaded`,
+                locked: (kind, id) => `${kind} ${id} is not visible on screen or not editable`,
+            },
             alignNothing: 'Goldfish: the selected segments are already straight and aligned',
             alignRefused: (why) => `Goldfish: cannot align (${why})`,
             alignWhy: {
@@ -1065,6 +1106,10 @@
     const ACTIONS = ['delete', 'clean', 'roadType', 'unpaved', 'twoWay', 'geometry'];
     /** Standalone actions: a toolbar button each, no checkbox, never run by the fish (Clean). */
     const STANDALONE_ACTIONS = ['straighten', 'align'];
+    /** Actions applied by runDirect (no summary): the standalone buttons and the shift panel below the fish. */
+    const DIRECT_ACTIONS = [...STANDALONE_ACTIONS, 'shift'];
+    /** Shift arrows: direction -> [east, north] unit vector (the WME map is always north up). */
+    const SHIFT_DIRECTIONS = { up: [0, 1], left: [-1, 0], right: [1, 0], down: [0, -1] };
     /**
      * Toolbar icons: 24x24 line drawings (stroke = currentColor), built with createElementNS (no innerHTML).
      * `d` is stroked, `dots` are filled circles [cx, cy, r].
@@ -1082,6 +1127,10 @@
         collapse: { d: 'M11 7l-5 5 5 5M18 7l-5 5 5 5' },
         expand: { d: 'M13 7l5 5-5 5M6 7l5 5-5 5' },
         update: { d: 'M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14' },
+        up: { d: 'M12 19V5M6 11l6-6 6 6' },
+        down: { d: 'M12 5v14M6 13l6 6 6-6' },
+        left: { d: 'M19 12H5M11 6l-6 6 6 6' },
+        right: { d: 'M5 12h14M13 6l6 6-6 6' },
         grip: { dots: [[9, 6, 1.6], [15, 6, 1.6], [9, 12, 1.6], [15, 12, 1.6], [9, 18, 1.6], [15, 18, 1.6]] },
     };
 
@@ -1179,6 +1228,30 @@
 #${SCRIPT_ID}-toolbar .gf-update { display: none; color: var(--gf-version-outdated); }
 #${SCRIPT_ID}-toolbar.gf-version-outdated .gf-update { display: inline-flex; }
 #${SCRIPT_ID}-toolbar .gf-grip:hover { color: var(--gf-grip-hover); background: var(--gf-chip-bg); }
+#${SCRIPT_ID}-shift {
+    display: none; position: fixed; z-index: 10002; padding: 4px;
+    grid-template-columns: repeat(3, auto); grid-template-rows: repeat(3, auto); gap: 2px; align-items: center; justify-items: center;
+    background: var(--gf-bg); color: var(--gf-fg); border: 1px solid var(--gf-border-strong); border-radius: 8px;
+    box-shadow: 0 2px 8px var(--gf-shadow); font: 13px sans-serif; user-select: none;
+}
+#${SCRIPT_ID}-shift.gf-open { display: grid; }
+#${SCRIPT_ID}-shift .gf-btn {
+    display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+    border: none; border-radius: 6px; background: transparent; color: inherit; cursor: pointer;
+    transition: background 0.12s, color 0.12s, transform 0.08s;
+}
+#${SCRIPT_ID}-shift .gf-btn:hover:not(:disabled) { background: var(--gf-hover-bg); color: var(--gf-hover-fg); }
+#${SCRIPT_ID}-shift .gf-btn:active:not(:disabled) { background: var(--gf-active-bg); transform: scale(0.92); }
+#${SCRIPT_ID}-shift .gf-btn:disabled { opacity: 0.45; cursor: default; }
+#${SCRIPT_ID}-shift .gf-btn[data-dir="up"] { grid-area: 1 / 2; }
+#${SCRIPT_ID}-shift .gf-btn[data-dir="left"] { grid-area: 2 / 1; }
+#${SCRIPT_ID}-shift .gf-btn[data-dir="right"] { grid-area: 2 / 3; }
+#${SCRIPT_ID}-shift .gf-btn[data-dir="down"] { grid-area: 3 / 2; }
+#${SCRIPT_ID}-shift .gf-shift-distance { grid-area: 2 / 2; display: inline-flex; align-items: center; gap: 2px; font-size: 12px; }
+#${SCRIPT_ID}-shift input {
+    width: 44px; padding: 2px 3px; box-sizing: border-box; text-align: right;
+    border: 1px solid var(--gf-border); border-radius: 4px; background: var(--gf-bg); color: var(--gf-fg); font: 12px sans-serif;
+}
 `;
 
     /** True when WME (or the OS, if WME's background cannot be read) uses a dark theme. */
@@ -1426,6 +1499,11 @@
         }
         document.body.appendChild(body);
 
+        // Shift panel: opened when the mouse is over the fish and segments are selected.
+        createShiftPanel();
+        cleanButton.addEventListener('mouseenter', openShiftPanel);
+        cleanButton.addEventListener('mouseleave', scheduleHideShift);
+
         // Click elsewhere: close the options.
         document.addEventListener('click', () => setExpanded(false));
         window.addEventListener('resize', positionOptions);
@@ -1490,6 +1568,135 @@
         setExpanded(false);
         setCollapsed(!!loadPrefs().collapsed, false);
         window.addEventListener('resize', () => floating && floatAt(toolbar.offsetLeft, toolbar.offsetTop, false));
+    }
+
+    /** Shift distance from the prefs (meters), SHIFT_DEFAULT_M if unset or invalid. */
+    function shiftDistance() {
+        const m = Number(loadPrefs().shiftDistance);
+        return m > 0 && m <= SHIFT_MAX_M ? m : SHIFT_DEFAULT_M;
+    }
+
+    /** Distance typed in the shift panel if valid (then remembered), otherwise the saved one (field reset). */
+    function readShiftInput() {
+        const m = Number(shiftInput.value);
+        if (m > 0 && m <= SHIFT_MAX_M) {
+            if (m !== shiftDistance()) savePrefs({ ...loadPrefs(), shiftDistance: m });
+        } else {
+            shiftInput.value = String(shiftDistance());
+        }
+        updateShiftTitles();
+        return shiftDistance();
+    }
+
+    function updateShiftTitles() {
+        const m = shiftDistance();
+        for (const [dir, button] of Object.entries(shiftButtons)) button.title = t('shiftButton', m, t('shiftArrow')[dir]);
+    }
+
+    /** Shift panel: 4 arrows in a cross around the distance field (looks in TOOLBAR_CSS). */
+    function createShiftPanel() {
+        shiftPanel = document.createElement('div');
+        shiftPanel.id = `${SCRIPT_ID}-shift`;
+        shiftPanel.setAttribute('aria-label', t('shiftTitle'));
+        for (const dir of Object.keys(SHIFT_DIRECTIONS)) {
+            const button = toolbarButton(dir);
+            button.dataset.dir = dir;
+            button.addEventListener('click', () => runShift(dir));
+            shiftButtons[dir] = button;
+            shiftPanel.appendChild(button);
+        }
+        const field = document.createElement('label');
+        field.className = 'gf-shift-distance';
+        field.title = t('shiftDistance');
+        shiftInput = document.createElement('input');
+        shiftInput.type = 'number';
+        shiftInput.min = '0.1';
+        shiftInput.max = String(SHIFT_MAX_M);
+        shiftInput.step = '0.1';
+        shiftInput.value = String(shiftDistance());
+        shiftInput.addEventListener('change', readShiftInput);
+        shiftInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === 'Escape') shiftInput.blur();
+        });
+        field.append(shiftInput, document.createTextNode('m'));
+        shiftPanel.appendChild(field);
+        // Typing a distance must not trigger WME shortcuts; clicks must not close the options or reach the map.
+        for (const type of ['keydown', 'keypress', 'keyup', 'click']) {
+            shiftPanel.addEventListener(type, (e) => e.stopPropagation());
+        }
+        shiftPanel.addEventListener('mouseenter', () => clearTimeout(shiftHideTimer));
+        shiftPanel.addEventListener('mouseleave', scheduleHideShift);
+        shiftPanel.addEventListener('focusout', scheduleHideShift);
+        document.body.appendChild(shiftPanel);
+        updateShiftTitles();
+    }
+
+    function shiftPanelOpen() {
+        return shiftPanel?.classList.contains('gf-open') ?? false;
+    }
+
+    /** Opens the shift panel below the fish, only when segments are selected and no summary or run is in progress. */
+    async function openShiftPanel() {
+        clearTimeout(shiftHideTimer);
+        if (isModal()) return;
+        const token = ++shiftOpenToken;
+        let ids = [];
+        try {
+            ids = await selectedSegmentIds();
+        } catch (e) { /* no selection readable: no panel */ }
+        if (token !== shiftOpenToken || isModal()) return;
+        if (!ids.length) {
+            hideShiftPanel();
+            return;
+        }
+        if (!cleanButton.matches(':hover') && !shiftPanel.matches(':hover')) return;
+        if (expanded) setExpanded(false);
+        shiftInput.value = String(shiftDistance());
+        shiftPanel.classList.add('gf-open');
+        positionShiftPanel();
+    }
+
+    /** Centers the shift panel below the fish, inside the window. */
+    function positionShiftPanel() {
+        if (!shiftPanelOpen()) return;
+        const bar = toolbar.getBoundingClientRect();
+        const fish = cleanButton.getBoundingClientRect();
+        const left = fish.left + fish.width / 2 - shiftPanel.offsetWidth / 2;
+        shiftPanel.style.top = `${Math.round(bar.bottom + 4)}px`;
+        shiftPanel.style.left = `${Math.round(Math.max(4, Math.min(left, window.innerWidth - shiftPanel.offsetWidth - 4)))}px`;
+    }
+
+    /** Hides the shift panel a little later, unless the mouse came back, the field has the focus or a shift runs. */
+    function scheduleHideShift() {
+        clearTimeout(shiftHideTimer);
+        shiftHideTimer = setTimeout(() => {
+            if (busyNow || cleanButton.matches(':hover') || shiftPanel.matches(':hover')) return;
+            if (document.activeElement === shiftInput) return;
+            hideShiftPanel();
+        }, SHIFT_HIDE_DELAY_MS);
+    }
+
+    function hideShiftPanel() {
+        clearTimeout(shiftHideTimer);
+        shiftOpenToken++;
+        shiftPanel?.classList.remove('gf-open');
+    }
+
+    /** Selection changed: the panel only makes sense with selected segments. */
+    async function onSelectionChanged() {
+        if (!shiftPanelOpen() || busyNow) return;
+        try {
+            if ((await selectedSegmentIds()).length) return;
+        } catch (e) { /* unreadable selection: hide */ }
+        hideShiftPanel();
+    }
+
+    /** Shift arrow: moves the selection by the panel's distance in that direction (applied at once, no summary). */
+    async function runShift(dir) {
+        const distance = readShiftInput();
+        const [east, north] = SHIFT_DIRECTIONS[dir];
+        await runDirect('shift', { shift: { dir, distance, east: east * distance, north: north * distance } });
+        if (!cleanButton.matches(':hover') && !shiftPanel.matches(':hover')) scheduleHideShift();
     }
 
     function loadPrefs() {
@@ -1577,6 +1784,7 @@
     }
 
     function positionOptions() {
+        positionShiftPanel();
         positionBelowToolbar(body);
         if (reportPanel?.style.display === 'block') positionBelowToolbar(reportPanel);
     }
@@ -2194,12 +2402,187 @@
         console.log(`[${SCRIPT_ID}] alignement : ${moves.length} nœud(s) déplacé(s), ${done} segment(s) réécrit(s)`);
     }
 
+    /**
+     * Ids of every segment of the roundabout `junctionId`: from `Junctions.getById` when the SDK has it (null if one
+     * of them is not loaded, so that a roundabout is never moved in part), otherwise the loaded segments carrying
+     * that junction id.
+     */
+    async function roundaboutSegmentIds(junctionId, sim) {
+        let ids = null;
+        try {
+            ids = (await sdk.DataModel.Junctions?.getById({ junctionId }))?.segmentIds ?? null;
+        } catch (e) { /* no junction model: loaded segments below */ }
+        if (ids?.length) return ids.every((id) => sim.has(id)) ? [...ids] : null;
+        const loaded = [...sim.values()].filter((s) => s.junctionId === junctionId).map((s) => s.id);
+        return loaded.length ? loaded : null;
+    }
+
+    /**
+     * Plans the shift of the selection (read-only): every selected segment, its shape points and its end nodes move
+     * by `shift.east`/`shift.north` meters (local equirectangular projection, the map is north up). When one of their
+     * nodes belongs to a roundabout, the whole roundabout is added to the moved segments (`roundaboutSegmentIds`). Unselected
+     * segments connected to a moved node follow: only their end on that node moves, or the whole segment when both
+     * its nodes move. All-or-nothing, like the alignment: every moved node and every touched segment must be editable
+     * (saved segments visible in the map extent), and no segment may become shorter than MAX_LENGTH_M.
+     * Returns { ids, selected, moves: [{ nodeId, from, to, distance, segmentIds }], geoms: id -> { from, to, whole },
+     * log }, or { refusal (translated), why (English, for the console) }.
+     */
+    async function planShift(sim, deleted, shift) {
+        const refuse = (key, ...args) => {
+            const text = (messages) => {
+                const v = messages.shiftWhy[key];
+                return typeof v === 'function' ? v(...args) : v;
+            };
+            return { refusal: text(MESSAGES[lang] ?? MESSAGES.en), why: text(MESSAGES.en) };
+        };
+        const result = { ids: [], selected: [], moves: [], geoms: new Map(), log: [] };
+        if (!shift || !(shift.distance > 0 && shift.distance <= SHIFT_MAX_M)) return refuse('distance');
+        const picked = (await selectedSegmentIds()).filter((id) => !deleted.has(id) && sim.has(id));
+        if (!picked.length) return result;
+
+        // Roundabouts: when a node of a moved segment belongs to a roundabout, every segment of that roundabout
+        // moves too, as if selected (repeated, since the added segments bring new nodes).
+        const selected = [...picked];
+        const inSelection = new Set(picked);
+        const seenJunctions = new Set();
+        const nodes = new Map();
+        const readNode = async (nodeId) => {
+            if (!nodes.has(nodeId)) nodes.set(nodeId, await nodeById(nodeId));
+            return nodes.get(nodeId);
+        };
+        for (let i = 0; i < selected.length; i++) {
+            const seg = sim.get(selected[i]);
+            for (const nodeId of [seg.fromNodeId, seg.toNodeId]) {
+                if (nodeId == null) continue;
+                for (const id of (await readNode(nodeId))?.connectedSegmentIds ?? []) {
+                    const junctionId = (sim.get(id) ?? await segmentById(id))?.junctionId;
+                    if (junctionId == null || seenJunctions.has(junctionId)) continue;
+                    seenJunctions.add(junctionId);
+                    const ids = await roundaboutSegmentIds(junctionId, sim);
+                    if (!ids || ids.some((rid) => deleted.has(rid))) return refuse('roundabout', junctionId);
+                    const added = ids.filter((rid) => !inSelection.has(rid));
+                    for (const rid of added) {
+                        inSelection.add(rid);
+                        selected.push(rid);
+                    }
+                    result.log.push(`node ${nodeId}: roundabout ${junctionId} [${ids.join(', ')}] moved as a whole${added.length ? ` (added [${added.join(', ')}])` : ''}`);
+                }
+            }
+        }
+        const segs = selected.map((id) => sim.get(id));
+
+        // Constant offset in degrees, computed at the mean latitude of the selection.
+        const lat0 = segs.reduce((sum, s) => sum + s.geometry.coordinates[0][1], 0) / segs.length;
+        const rad = Math.PI / 180;
+        const dLon = shift.east / (rad * Math.cos(lat0 * rad) * EARTH_RADIUS_M);
+        const dLat = shift.north / (rad * EARTH_RADIUS_M);
+        const move = ([lon, lat, ...rest]) => [lon + dLon, lat + dLat, ...rest];
+
+        const nodeIds = new Set();
+        for (const s of segs) for (const n of [s.fromNodeId, s.toNodeId]) if (n != null) nodeIds.add(n);
+        const touched = new Set(selected);
+        for (const nodeId of nodeIds) {
+            const node = await readNode(nodeId);
+            if (!node?.geometry) return refuse('locked', 'node', nodeId);
+            const segmentIds = [...(node.connectedSegmentIds ?? [])];
+            const from = node.geometry.coordinates;
+            result.moves.push({ nodeId, from, to: move(from), distance: shift.distance, segmentIds });
+            for (const id of segmentIds) touched.add(id);
+        }
+
+        const selectedSet = new Set(selected);
+        for (const id of touched) {
+            const seg = sim.get(id) ?? await segmentById(id);
+            if (!seg) return refuse('locked', 'segment', id);
+            const c = seg.geometry.coordinates;
+            const atFrom = nodeIds.has(seg.fromNodeId);
+            const atTo = nodeIds.has(seg.toNodeId);
+            const whole = selectedSet.has(id) || (atFrom && atTo);
+            const coords = whole ? c.map(move) : c.map((p, i) => ((i === 0 && atFrom) || (i === c.length - 1 && atTo) ? move(p) : p));
+            const before = lineLength(seg.geometry);
+            const after = lineLength({ coordinates: coords });
+            if (after < MAX_LENGTH_M && before >= MAX_LENGTH_M) return refuse('shortSegment', id);
+            result.geoms.set(id, { from: c, to: coords, whole });
+            result.log.push(whole
+                ? `segment ${id}: ${!selectedSet.has(id) ? 'both nodes moved' : picked.includes(id) ? 'selected' : 'part of a roundabout'}, shifted as a whole`
+                : `segment ${id}: not selected, its end on node ${atFrom ? seg.fromNodeId : seg.toNodeId} follows (${before.toFixed(1)} → ${after.toFixed(1)} m)`);
+        }
+
+        // Rights: every moved node and every touched segment, saved segments visible in the map extent.
+        const visible = [...touched].some((id) => id >= 0) ? await getVisibleSegments() : new Map();
+        for (const { nodeId } of result.moves) {
+            if (!(await canMoveNode(nodeId))) return refuse('locked', 'node', nodeId);
+        }
+        for (const id of touched) {
+            const seg = sim.get(id) ?? await segmentById(id);
+            if ((id >= 0 && !visible.has(id)) || !(await canModify(seg, GEOMETRY_PERMISSIONS))) {
+                return refuse('locked', 'segment', id);
+            }
+        }
+        Object.assign(result, { ids: [...touched], selected });
+        return result;
+    }
+
+    /**
+     * Shifts the planned segments: moves the planned nodes, then rewrites every touched segment (the planned
+     * geometry, its end points on their nodes as re-read). Everything is re-checked (segments and nodes unchanged
+     * since the plan, still editable) and reserved before the first write; each move is verified by re-reading the node.
+     */
+    async function shiftSegments({ ids, moves, geoms }) {
+        const stop = (why) => console.warn(`[${SCRIPT_ID}] décalage abandonné : ${why}`);
+        for (const id of ids) {
+            const seg = await segmentById(id);
+            if (!seg || !(await canModify(seg, GEOMETRY_PERMISSIONS))) return stop(`segment ${id} absent ou non modifiable`);
+            const c = seg.geometry.coordinates;
+            const planned = geoms.get(id).from;
+            if (c.length !== planned.length || c.some((p, i) => haversine(p, planned[i]) > 0.01)) return stop(`segment ${id} modifié depuis le plan`);
+        }
+        for (const { nodeId, from } of moves) {
+            const node = await nodeById(nodeId);
+            if (!node || haversine(node.geometry.coordinates, from) > 0.01) return stop(`nœud ${nodeId} absent ou déplacé depuis le plan`);
+            if (!(await canMoveNode(nodeId))) return stop(`nœud ${nodeId} non modifiable`);
+        }
+        if (!reserveEdits([...ids.map((id) => `s${id}`), ...moves.map(({ nodeId }) => `n${nodeId}`)])) return;
+
+        for (const { nodeId, to } of moves) {
+            try {
+                await sdk.DataModel.Nodes.moveNode({ id: nodeId, geometry: { type: 'Point', coordinates: to } });
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] déplacement impossible du nœud ${nodeId}`, e);
+                return;
+            }
+            const node = await nodeById(nodeId);
+            if (!node || haversine(node.geometry.coordinates, to) > 0.05) return stop(`nœud ${nodeId} non déplacé`);
+            logChange('shiftNode', [nodeId]);
+        }
+
+        let done = 0;
+        for (const id of ids) {
+            const seg = await segmentById(id);
+            if (!seg) continue;
+            const c = seg.geometry.coordinates;
+            const planned = geoms.get(id).to;
+            const from = (await nodeById(seg.fromNodeId))?.geometry?.coordinates ?? planned[0];
+            const to = (await nodeById(seg.toNodeId))?.geometry?.coordinates ?? planned[planned.length - 1];
+            const coords = [from, ...planned.slice(1, -1), to];
+            if (coords.length === c.length && coords.every((p, i) => haversine(p, c[i]) < 0.01)) continue;
+            try {
+                await sdk.DataModel.Segments.updateSegment({ segmentId: id, geometry: { type: 'LineString', coordinates: coords } });
+                logChange('shift', [id]);
+                done++;
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] décalage impossible du segment ${id}`, e);
+            }
+        }
+        console.log(`[${SCRIPT_ID}] décalage : ${moves.length} nœud(s) déplacé(s), ${done} segment(s) réécrit(s)`);
+    }
+
     /** Greys out the Clean and action buttons while the summary is computed or the plan is applied. */
     function setBusy(busy) {
         busyNow = busy;
         updateModal();
         // Hover, press and disabled looks come from the toolbar stylesheet.
-        for (const button of [cleanButton, ...Object.values(actionButtons)]) {
+        for (const button of [cleanButton, ...Object.values(actionButtons), ...Object.values(shiftButtons)]) {
             button.disabled = busy;
             if (!busy) button.blur();
         }
@@ -2210,6 +2593,7 @@
      * without writing anything, then shows the summary.
      */
     async function runClean(keys = new Set(ACTIONS.filter((k) => checkboxes[k].checked)), keepPanel = false) {
+        hideShiftPanel();
         setBusy(true);
         if (!keepPanel) hideReport();
         try {
@@ -2225,13 +2609,14 @@
      * Standalone action button (straighten, align): plans the action on the selection and applies it at once
      * (no summary). The plan still filters what may be written (visibility, rank, zone) and the run counts
      * against the cap. A refused plan (`plan.refusal`) or an empty one only shows a toast.
+     * `options` carries the action's parameters (shift: direction and distance), kept in the plan.
      */
-    async function runDirect(key) {
+    async function runDirect(key, options = {}) {
         setBusy(true);
         hideReport();
         let plan = null;
         try {
-            plan = await buildPlan(new Set([key]));
+            plan = await buildPlan(new Set([key]), options);
         } catch (e) {
             console.error(`[${SCRIPT_ID}] erreur (${key})`, e);
         } finally {
@@ -2254,12 +2639,13 @@
      * a category to { ids, extra }. Later steps see the attribute changes of the earlier ones (simulated copies),
      * so that the merges planned after a clean are the ones that will really happen.
      */
-    async function buildPlan(actions) {
+    async function buildPlan(actions, options = {}) {
         await refreshCountry();
         updateQuotaLabel();
         const checked = (key) => actions.has(key);
         const plan = {
             keys: actions,
+            options,
             countryKey: currentCountry.key,
             unsavedCount: await sdk.Editing.getUnsavedChangesCount(),
             steps: new Map(),
@@ -2376,10 +2762,18 @@
                 Object.assign(plan.steps.get('align'), { moves: result.moves, perId: result.perId, chain: result.chain });
             }
         }
+        if (checked('shift')) {
+            const result = await planShift(sim, deleted, options.shift);
+            if (result.refusal) plan.refusal = result.refusal;
+            else if (result.ids.length) {
+                add('shift', result.ids, result.moves.length);
+                Object.assign(plan.steps.get('shift'), { moves: result.moves, geoms: result.geoms, selected: result.selected, shift: options.shift });
+            }
+        }
         plan.rows = await describeSegments(plan, new Map(all.map((s) => [s.id, s])));
         if (debugEnabled()) {
             try {
-                await explainSelection(actions, sim, deleted);
+                await explainSelection(actions, sim, deleted, options);
             } catch (e) {
                 console.warn(`[${SCRIPT_ID}] debug: explanation failed`, e);
             }
@@ -2402,7 +2796,7 @@
      * part of the plan; with several selected segments, also why each adjacent pair is (or is not) merged.
      * Reads the simulated copies `sim` (earlier planned steps applied), like the plan itself. Writes nothing.
      */
-    async function explainSelection(actions, sim, deleted) {
+    async function explainSelection(actions, sim, deleted, options = {}) {
         const tag = `[${SCRIPT_ID}] debug:`;
         const selection = await sdk.Editing.getSelection();
         if (!selection || String(selection.objectType).toLowerCase() !== 'segment' || !selection.ids?.length) {
@@ -2426,6 +2820,12 @@
                 for (const line of result.log) console.log(`${tag} align: ${line}`);
                 if (!result.ids.length) console.log(`${tag} align: nothing to do, already straight and aligned`);
             }
+        }
+        if (actions.has('shift')) {
+            const result = await planShift(sim, deleted, options.shift);
+            const { dir, distance } = options.shift ?? {};
+            if (result.refusal) console.log(`${tag} shift ${distance} m ${dir}: refused (${result.why})`);
+            else for (const line of result.log) console.log(`${tag} shift ${distance} m ${dir}: ${line}`);
         }
 
         for (const id of ids) {
@@ -2591,6 +2991,20 @@
                 }
                 continue;
             }
+            if (kind === 'shift') {
+                const m = step.shift.distance;
+                const dir = t('shiftArrow')[step.shift.dir];
+                for (const id of step.ids) {
+                    if (step.geoms.get(id)?.whole) {
+                        push(id, describe.shift(m, dir));
+                        continue;
+                    }
+                    for (const { nodeId, segmentIds } of step.moves) {
+                        if (segmentIds.includes(id)) push(id, describe.shiftEnd(nodeId, m, dir));
+                    }
+                }
+                continue;
+            }
             for (const id of new Set(step.ids)) {
                 const seg = original.get(id);
                 if (kind === 'clean') push(id, describe.clean(await nameOf(id)));
@@ -2624,8 +3038,8 @@
         if (currentCountry.key !== plan.countryKey || await sdk.Editing.getUnsavedChangesCount() !== plan.unsavedCount) {
             showToast(t('planStale'), 4000);
             setBusy(false);
-            const direct = STANDALONE_ACTIONS.find((k) => plan.keys.has(k));
-            return direct ? runDirect(direct) : runClean(plan.keys, true);
+            const direct = DIRECT_ACTIONS.find((k) => plan.keys.has(k));
+            return direct ? runDirect(direct, plan.options) : runClean(plan.keys, true);
         }
         quotaBlocked = false;
         cleanRunning = true;
@@ -2642,6 +3056,7 @@
             ['twoWay', setTwoWay],
             ['straighten', straightenSegments],
             ['align', alignSegments],
+            ['shift', shiftSegments],
         ];
         try {
             for (const [key, fn] of steps) {
@@ -3143,6 +3558,12 @@
                 scheduleRefresh();
             },
         });
+
+        try {
+            sdk.Events.on({ eventName: 'wme-selection-changed', eventHandler: onSelectionChanged });
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] selection events unavailable`, e);
+        }
 
         for (const eventName of ['wme-after-edit', 'wme-after-undo', 'wme-after-redo-clear', 'wme-map-data-loaded']) {
             sdk.Events.on({ eventName, eventHandler: scheduleRefresh });
