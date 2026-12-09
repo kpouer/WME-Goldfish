@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.26.0
+// @version      0.27.0
 // @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
@@ -55,6 +55,7 @@
     const ROTATE_MAX_DEG = 180;    // roundabout rotation: largest angle accepted
     const ROUNDABOUT_MIN_DIAMETER_M = 5; // roundabout resize: never below this diameter
     const SHIFT_HIDE_DELAY_MS = 300; // shift panel: delay before hiding it once the mouse left the fish and the panel
+    const ROLLBACK_MAX_UNDOS = 10000; // rollback: upper bound on WME undo calls (never loops forever)
     const ALIGN_TOLERANCE_M = 0.1; // align: an intermediate node closer than this to the line is not moved
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
@@ -186,6 +187,7 @@
                 followNode: (nodeId) => `Extrémité suivant le nœud ${nodeId} déplacé`,
                 rotate: (deg, dir) => `Rond-point tourné de ${deg}° vers ${dir}`,
                 resize: (before, after) => `Diamètre du rond-point : ${before} → ${after} m`,
+                nodeMove: (node, nodeId, out) => `Nœud ${node} (${nodeId}) ${out ? 'écarté' : 'rapproché'} d'un point de géométrie le long du rond-point`,
             },
             planQuota: (n, left) => `Environ ${n} édition(s) scriptée(s) ; il en reste ${left} dans l'heure`,
             planQuotaOver: (n, left) => `Environ ${n} édition(s) scriptée(s) pour ${left} restante(s) dans l'heure : l'exécution s'arrêtera au plafond`,
@@ -241,6 +243,11 @@
             rotateNothing: 'Goldfish : rien à tourner',
             rotateRefused: (why) => `Goldfish : rotation impossible (${why})`,
             resizeTitle: 'Diamètre',
+            nodeMoveTitle: 'Nœuds',
+            nodeMoveButton: (node, out) => `${out ? 'Écarter' : 'Rapprocher'} le nœud ${node} du segment sélectionné : il se place sur le point de géométrie suivant ${out ? 'du segment voisin sur le rond-point' : 'du segment sélectionné'}, la géométrie du rond-point ne change pas (le segment ${out ? "s'allonge" : 'raccourcit'}, son voisin ${out ? 'raccourcit' : "s'allonge"}). Les autres segments reliés au nœud suivent. Appliqué directement, sans résumé.`,
+            nodeMoveNoSelection: 'Goldfish : sélectionnez un segment du rond-point',
+            nodeMoveNothing: 'Goldfish : aucun nœud à déplacer',
+            nodeMoveRefused: (why) => `Goldfish : déplacement du nœud impossible (${why})`,
             resizeButton: (grow, m) => `${grow ? 'Agrandir' : 'Réduire'} le diamètre du rond-point sélectionné de ${m} m (distance du champ de décalage), autour de son centre. Les segments qui y sont reliés suivent par leur extrémité. Appliqué directement, sans résumé.`,
             resizeNoSelection: 'Goldfish : sélectionnez un segment du rond-point à redimensionner',
             resizeNothing: 'Goldfish : rien à redimensionner',
@@ -252,10 +259,20 @@
                 shortSegment: (id) => `le segment ${id} ferait moins de ${MAX_LENGTH_M} m une fois décalé`,
                 roundabout: (id) => `le rond-point ${id} n'est pas entièrement chargé`,
                 notRoundabout: 'les segments sélectionnés doivent appartenir à un même rond-point',
+                singleRoundabout: 'un seul segment de rond-point doit être sélectionné',
+                roundaboutNode: (id) => `le nœud ${id} doit relier exactement deux segments du rond-point`,
+                noShapePoint: (id) => `le segment ${id} n'a plus de point de géométrie entre ses nœuds`,
                 angle: `l'angle doit être compris entre 0 et ${ROTATE_MAX_DEG}°`,
                 tooSmall: `le diamètre ne peut pas descendre sous ${ROUNDABOUT_MIN_DIAMETER_M} m`,
                 locked: (kind, id) => `${kind === 'node' ? 'le nœud' : 'le segment'} ${id} n'est pas visible à l'écran ou pas modifiable`,
             },
+            rollbackTitle: "Annuler toutes les modifications non enregistrées d'un coup (l'annulation de WME répétée jusqu'au début ; rétablissables avec le rétablissement de WME)",
+            rollbackConfirm: (n) => `Annuler toutes les modifications non enregistrées (${n}) ?`,
+            rollbackNothing: 'Goldfish : aucune modification à annuler',
+            rollbackUnavailable: "Goldfish : annulation de WME introuvable",
+            rollbackDone: (n) => `Goldfish : ${n} action(s) annulée(s)`,
+            rollbackPartial: (n, left) => `Goldfish : ${n} action(s) annulée(s), il reste ${left} modification(s) non enregistrée(s)`,
+            rollbackFailed: (msg) => `Goldfish : annulation interrompue (${msg})`,
             alignNothing: 'Goldfish : segments sélectionnés déjà droits et alignés',
             alignRefused: (why) => `Goldfish : alignement impossible (${why})`,
             alignWhy: {
@@ -308,6 +325,7 @@
                 followNode: (nodeId) => `End following moved node ${nodeId}`,
                 rotate: (deg, dir) => `Roundabout rotated ${deg}° ${dir}`,
                 resize: (before, after) => `Roundabout diameter: ${before} → ${after} m`,
+                nodeMove: (node, nodeId, out) => `Node ${node} (${nodeId}) moved one geometry point ${out ? 'away' : 'closer'} along the roundabout`,
             },
             planQuota: (n, left) => `About ${n} scripted edit(s); ${left} left this hour`,
             planQuotaOver: (n, left) => `About ${n} scripted edit(s) for ${left} left this hour: the run will stop at the cap`,
@@ -363,6 +381,11 @@
             rotateNothing: 'Goldfish: nothing to rotate',
             rotateRefused: (why) => `Goldfish: cannot rotate (${why})`,
             resizeTitle: 'Diameter',
+            nodeMoveTitle: 'Nodes',
+            nodeMoveButton: (node, out) => `Move node ${node} of the selected segment ${out ? 'away' : 'closer'}: it goes to the next geometry point of ${out ? 'the neighbouring roundabout segment' : 'the selected segment'}, the roundabout geometry does not change (the segment gets ${out ? 'longer' : 'shorter'}, its neighbour ${out ? 'shorter' : 'longer'}). The other segments connected to the node follow. Applied directly, without a summary.`,
+            nodeMoveNoSelection: 'Goldfish: select a segment of the roundabout',
+            nodeMoveNothing: 'Goldfish: no node to move',
+            nodeMoveRefused: (why) => `Goldfish: cannot move the node (${why})`,
             resizeButton: (grow, m) => `${grow ? 'Enlarge' : 'Reduce'} the diameter of the selected roundabout by ${m} m (shift distance field), around its center. The segments connected to it follow by their end. Applied directly, without a summary.`,
             resizeNoSelection: 'Goldfish: select a segment of the roundabout to resize',
             resizeNothing: 'Goldfish: nothing to resize',
@@ -374,10 +397,20 @@
                 shortSegment: (id) => `segment ${id} would be shorter than ${MAX_LENGTH_M} m once shifted`,
                 roundabout: (id) => `roundabout ${id} is not fully loaded`,
                 notRoundabout: 'the selected segments must belong to a single roundabout',
+                singleRoundabout: 'a single roundabout segment must be selected',
+                roundaboutNode: (id) => `node ${id} must join exactly two roundabout segments`,
+                noShapePoint: (id) => `segment ${id} has no geometry point left between its nodes`,
                 angle: `the angle must be between 0 and ${ROTATE_MAX_DEG}°`,
                 tooSmall: `the diameter cannot go below ${ROUNDABOUT_MIN_DIAMETER_M} m`,
                 locked: (kind, id) => `${kind} ${id} is not visible on screen or not editable`,
             },
+            rollbackTitle: 'Undo every unsaved change at once (WME undo repeated back to the start; can be redone with WME redo)',
+            rollbackConfirm: (n) => `Undo every unsaved change (${n})?`,
+            rollbackNothing: 'Goldfish: no change to undo',
+            rollbackUnavailable: 'Goldfish: WME undo not found',
+            rollbackDone: (n) => `Goldfish: ${n} action(s) undone`,
+            rollbackPartial: (n, left) => `Goldfish: ${n} action(s) undone, ${left} unsaved change(s) left`,
+            rollbackFailed: (msg) => `Goldfish: undo interrupted (${msg})`,
             alignNothing: 'Goldfish: the selected segments are already straight and aligned',
             alignRefused: (why) => `Goldfish: cannot align (${why})`,
             alignWhy: {
@@ -1147,9 +1180,9 @@
     /** Standalone actions: a toolbar button each, no checkbox, never run by the fish (Clean). */
     const STANDALONE_ACTIONS = ['straighten', 'align'];
     /** Actions applied by runDirect (no summary): the standalone buttons and the shift panel below the fish. */
-    const DIRECT_ACTIONS = [...STANDALONE_ACTIONS, 'shift', 'rotate', 'resize'];
+    const DIRECT_ACTIONS = [...STANDALONE_ACTIONS, 'shift', 'rotate', 'resize', 'nodeMove'];
     /** Direct actions that move nodes and rewrite segments (planned by planMove, written by moveSegments). */
-    const MOVE_ACTIONS = ['shift', 'rotate', 'resize'];
+    const MOVE_ACTIONS = ['shift', 'rotate', 'resize', 'nodeMove'];
     /** Shift arrows: direction -> [east, north] unit vector (the WME map is always north up). */
     const SHIFT_DIRECTIONS = { up: [0, 1], left: [-1, 0], right: [1, 0], down: [0, -1] };
     /**
@@ -1165,6 +1198,7 @@
         geometry: { d: 'M3.5 17.5L9 10l5 5 6.5-9', dots: [[3.5, 17.5, 1.8], [9, 10, 1.8], [14, 15, 1.8], [20.5, 6, 1.8]] },
         straighten: { d: 'M4 18L20 6', dots: [[4, 18, 1.8], [20, 6, 1.8]] },
         align: { d: 'M3.5 18.5L20.5 5.5M5.5 5.5l3.5 3.5M9 6v3H6', dots: [[3.5, 18.5, 1.8], [12, 12, 1.8], [20.5, 5.5, 1.8]] },
+        rollback: { d: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
         options: { d: 'M4 6h8M16 6h4M4 12h2M10 12h10M4 18h11M19 18h1', dots: [[14, 6, 2], [8, 12, 2], [17, 18, 2]] },
         collapse: { d: 'M11 7l-5 5 5 5M18 7l-5 5 5 5' },
         expand: { d: 'M13 7l5 5-5 5M6 7l5 5-5 5' },
@@ -1173,6 +1207,8 @@
         down: { d: 'M12 5v14M6 13l6 6 6-6' },
         left: { d: 'M19 12H5M11 6l-6 6 6 6' },
         right: { d: 'M5 12h14M13 6l6 6-6 6' },
+        nodeIn: { d: 'M3 12h7M7 8.5l3.5 3.5L7 15.5M21 12h-7M17 8.5L13.5 12l3.5 3.5' },
+        nodeOut: { d: 'M10 12H3M6.5 8.5L3 12l3.5 3.5M14 12h7M17.5 8.5L21 12l-3.5 3.5' },
         rotateLeft: { d: 'M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5' },
         rotateRight: { d: 'M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5' },
         shrink: { d: 'M15 15l6 6M15 15v4.8M15 15h4.8M9 19.8V15M9 15H4.2M9 15l-6 6M15 4.2V9M15 9h4.8M15 9l6-6M9 4.2V9M9 9H4.2M9 9L3 3' },
@@ -1284,13 +1320,14 @@
     display: grid; grid-template-columns: repeat(3, auto); grid-template-rows: repeat(3, auto); gap: 2px;
     align-items: center; justify-items: center;
 }
-#${SCRIPT_ID}-shift .gf-ra { display: none; }
-#${SCRIPT_ID}-shift.gf-roundabout .gf-ra {
+#${SCRIPT_ID}-shift .gf-ra, #${SCRIPT_ID}-shift .gf-ra-node { display: none; }
+#${SCRIPT_ID}-shift.gf-roundabout .gf-ra, #${SCRIPT_ID}-shift.gf-roundabout.gf-ra-single .gf-ra-node {
     display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 4px;
     padding: 2px 4px 0 8px; border-left: 1px solid var(--gf-sep);
 }
 #${SCRIPT_ID}-shift .gf-ra-title { font: bold 12px sans-serif; white-space: nowrap; }
-#${SCRIPT_ID}-shift .gf-ra-row { display: flex; gap: 4px; }
+#${SCRIPT_ID}-shift .gf-ra-row { display: flex; align-items: center; gap: 4px; }
+#${SCRIPT_ID}-shift .gf-ra-label { min-width: 12px; font: bold 12px sans-serif; text-align: center; }
 #${SCRIPT_ID}-shift .gf-btn {
     display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
     border: none; border-radius: 6px; background: transparent; color: inherit; cursor: pointer;
@@ -1389,6 +1426,8 @@
     const FISH_ICON_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><g fill="#F37934"><path d="M240.835,288.625c-19.528,25.107-64.51,122.453-145.4,116.873c-80.901-5.579-89.27-58.583-89.27-58.583c13.948,0,69.015,22.068,75.603-22.828c8.684-59.159,90.377-62.252,90.377-62.252c-71.131-2.79-59.039-53.905-84.949-72.347C58.974,169.408,0,199.074,0,199.074c61.503-209.497,234.181,16.781,234.181,16.781c-13.21,10.377-21.59,21.862-21.59,33.954C212.591,263.822,223.847,277.022,240.835,288.625z"/><path d="M428.437,179.378c-14.969-6.111-31.88-9.997-50.67-9.997c-23.305,0-66.008,9.52-102.632,24.89c-41.444-46.708,4.982-63.815,13.981-63.945c17.596-0.25,43.321,0,97.02-20.928C439.834,88.48,428.437,179.378,428.437,179.378z"/><path d="M429.368,367.453c-24.999,18.138-117.351,11.875-116.58-2.725c1.042-19.81,9.965-31.783,19.549-40.586c17.161,3.929,32.673,6.09,43.777,6.09c23.023,0,43.224-5.84,60.483-14.437C442.437,324.305,453.422,346.091,429.368,367.453z"/></g><path fill="#FBA026" d="M512,249.803c0,0-25.313,45.308-73.4,69.243c-17.27,8.608-37.471,14.448-60.494,14.448c-46.22,0-168.77-37.471-168.77-83.69c0-22.914,30.133-43.68,66.138-58.789c36.624-15.37,79.327-24.89,102.632-24.89c18.79,0,35.701,3.886,50.67,9.997C483.235,198.319,512,249.803,512,249.803z"/><g fill="#F37934"><path d="M512,249.803c0,0-25.313,45.308-73.4,69.243h-0.011c-12.841-7.077-36.602-28.515-36.602-69.243s16.89-63.023,26.79-73.682C483.235,198.319,512,249.803,512,249.803z"/><path d="M363.809,226.055c-11.89,0-21.528-9.639-21.528-21.528c0-11.89,9.639-21.528,21.528-21.528V226.055z"/><path d="M363.809,269.113c-11.89,0-21.528-9.639-21.528-21.528c0-11.89,9.639-21.528,21.528-21.528V269.113z"/><path d="M363.809,312.169c-11.89,0-21.528-9.639-21.528-21.528c0-11.89,9.639-21.528,21.528-21.528V312.169z"/><path d="M304.107,233.808c-7.608,0-13.777-6.168-13.777-13.777c0-7.609,6.168-13.777,13.777-13.777V233.808z"/><path d="M304.107,261.361c-7.608,0-13.777-6.168-13.777-13.777c0-7.608,6.168-13.777,13.777-13.777V261.361z"/><path d="M304.107,288.913c-7.608,0-13.777-6.168-13.777-13.777c0-7.608,6.168-13.777,13.777-13.777V288.913z"/></g><circle fill="#CA463D" cx="446.229" cy="238.903" r="8.684"/></svg>')}`;
 
     let updateButton = null;
+    /** Rollback button: undoes every unsaved change (WME undo manager). */
+    let rollbackButton = null;
     /** Install URL of the published version (the manager offers the update when it is opened). */
     let updateUrl = GREASYFORK_PAGE_URL;
 
@@ -1491,6 +1530,13 @@
             actionButtons[key] = button;
         }
 
+        rollbackButton = toolbarButton('rollback');
+        rollbackButton.title = t('rollbackTitle');
+        rollbackButton.addEventListener('click', (e) => {
+            e.stopPropagation();
+            runRollback();
+        });
+
         toggleButton = toolbarButton('options');
         toggleButton.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -1516,7 +1562,7 @@
         actionsGroup.className = 'gf-actions';
         // The standalone actions come right after the fish, then the fish's own actions.
         actionsGroup.append(separator(), ...STANDALONE_ACTIONS.map((key) => actionButtons[key]),
-            separator(), ...ACTIONS.map((key) => actionButtons[key]), separator(), toggleButton);
+            separator(), ...ACTIONS.map((key) => actionButtons[key]), separator(), rollbackButton, separator(), toggleButton);
 
         toolbar.append(grip, cleanButton, updateButton, actionsGroup, collapseButton);
 
@@ -1672,6 +1718,9 @@
         roundaboutButtons.rotateRight.title = t('rotateButton', deg, t('rotateDir').right);
         roundaboutButtons.shrink.title = t('resizeButton', false, m);
         roundaboutButtons.grow.title = t('resizeButton', true, m);
+        for (const node of ['A', 'B']) {
+            for (const dir of ['in', 'out']) roundaboutButtons[`node${node}${dir}`].title = t('nodeMoveButton', node, dir === 'out');
+        }
     }
 
     /** Number field of the panel (Enter or Escape gives the focus back, the value is read on change). */
@@ -1717,7 +1766,7 @@
 
         const section = (titleKey, ...content) => {
             const div = document.createElement('div');
-            div.className = 'gf-ra';
+            div.className = titleKey === 'nodeMoveTitle' ? 'gf-ra-node' : 'gf-ra';
             const title = document.createElement('span');
             title.className = 'gf-ra-title';
             title.textContent = t(titleKey);
@@ -1727,12 +1776,21 @@
         const row = (...keys) => {
             const div = document.createElement('div');
             div.className = 'gf-ra-row';
-            for (const [icon, run] of keys) {
+            for (const [icon, run, name = icon] of keys) {
                 const button = toolbarButton(icon);
                 button.addEventListener('click', run);
-                roundaboutButtons[icon] = button;
+                roundaboutButtons[name] = button;
                 div.appendChild(button);
             }
+            return div;
+        };
+        const nodeRow = (node) => {
+            const div = row(['nodeIn', () => runNodeMove(node, 'in'), `node${node}in`],
+                ['nodeOut', () => runNodeMove(node, 'out'), `node${node}out`]);
+            const label = document.createElement('span');
+            label.className = 'gf-ra-label';
+            label.textContent = node;
+            div.prepend(label);
             return div;
         };
         const degrees = document.createElement('label');
@@ -1745,7 +1803,9 @@
         const diameter = section('resizeTitle',
             row(['shrink', () => runRoundabout('resize', 'shrink')], ['grow', () => runRoundabout('resize', 'grow')]));
 
-        shiftPanel.append(cross, rotation, diameter);
+        const nodeMoves = section('nodeMoveTitle', nodeRow('A'), nodeRow('B'));
+
+        shiftPanel.append(cross, rotation, diameter, nodeMoves);
         // Typing a value must not trigger WME shortcuts; clicks must not close the options or reach the map.
         for (const type of ['keydown', 'keypress', 'keyup', 'click']) {
             shiftPanel.addEventListener(type, (e) => e.stopPropagation());
@@ -1772,6 +1832,7 @@
             junctionId = await selectedRoundabout(ids);
         } catch (e) { /* unreadable: no roundabout controls */ }
         shiftPanel.classList.toggle('gf-roundabout', junctionId != null);
+        shiftPanel.classList.toggle('gf-ra-single', ids.length === 1);
         positionShiftPanel();
     }
 
@@ -1850,6 +1911,11 @@
      * Roundabout button: rotation by the angle field (left = counterclockwise) or diameter change by the distance
      * field, around the roundabout's center (applied at once, no summary).
      */
+    async function runNodeMove(node, dir) {
+        await runDirect('nodeMove', { nodeMove: { node, dir } });
+        if (!cleanButton.matches(':hover') && !shiftPanel.matches(':hover')) scheduleHideShift();
+    }
+
     async function runRoundabout(key, dir) {
         const options = key === 'rotate'
             ? { rotate: { dir, degrees: readRotateInput() } }
@@ -2674,19 +2740,121 @@
                 : `segment ${id}: not selected, its end on node ${atFrom ? seg.fromNodeId : seg.toNodeId} follows (${before.toFixed(1)} → ${after.toFixed(1)} m)`);
         }
 
-        // Rights: every moved node and every touched segment, saved segments visible in the map extent.
+        const refusal = await moveRightsRefusal(sim, touched, result.moves);
+        if (refusal) return refusal;
+        Object.assign(result, { ids: [...touched], selected: wholeIds });
+        return result;
+    }
+
+    /**
+     * Rights of a move plan: every moved node and every touched segment must be editable, saved segments visible in
+     * the map extent. Returns the refusal, or null when everything is allowed.
+     */
+    async function moveRightsRefusal(sim, touched, moves) {
         const visible = [...touched].some((id) => id >= 0) ? await getVisibleSegments() : new Map();
-        for (const { nodeId } of result.moves) {
-            if (!(await canMoveNode(nodeId))) return refuse('locked', 'node', nodeId);
+        for (const { nodeId } of moves) {
+            if (!(await canMoveNode(nodeId))) return moveRefusal('locked', 'node', nodeId);
         }
         for (const id of touched) {
             const seg = sim.get(id) ?? await segmentById(id);
-            if ((id >= 0 && !visible.has(id)) || !(await canModify(seg, GEOMETRY_PERMISSIONS))) {
-                return refuse('locked', 'segment', id);
+            if (!seg || (id >= 0 && !visible.has(id)) || !(await canModify(seg, GEOMETRY_PERMISSIONS))) {
+                return moveRefusal('locked', 'segment', id);
             }
         }
-        Object.assign(result, { ids: [...touched], selected: wholeIds });
+        return null;
+    }
+
+    /**
+     * Local frame of a roundabout: center = mean of its points (each segment's last point is the next one's first:
+     * skipped), radius = their mean distance to it (local equirectangular projection, meters).
+     */
+    function roundaboutFrame(ids, sim) {
+        const points = ids.flatMap((id) => sim.get(id).geometry.coordinates.slice(0, -1));
+        const ref = points[0];
+        const rad = Math.PI / 180;
+        const kx = rad * Math.cos(ref[1] * rad) * EARTH_RADIUS_M;
+        const ky = rad * EARTH_RADIUS_M;
+        const toXY = ([lon, lat]) => [(lon - ref[0]) * kx, (lat - ref[1]) * ky];
+        const toLonLat = ([x, y]) => [ref[0] + x / kx, ref[1] + y / ky];
+        const xy = points.map(toXY);
+        const cx = xy.reduce((sum, [x]) => sum + x, 0) / xy.length;
+        const cy = xy.reduce((sum, [, y]) => sum + y, 0) / xy.length;
+        const radius = xy.reduce((sum, [x, y]) => sum + Math.hypot(x - cx, y - cy), 0) / xy.length;
+        return { toXY, toLonLat, cx, cy, radius };
+    }
+
+    /**
+     * Plans the move of node A (from) or B (to) of the single selected roundabout segment (read-only),
+     * op { node: A|B, dir: in|out }. The roundabout geometry does not change: the node goes to the next geometry point,
+     * that of the selected segment for "in" (the segment gets shorter, its ring neighbour gains the node's old
+     * position as a geometry point) or that of the neighbouring ring segment for "out" (the reverse). The node must
+     * join exactly two ring segments, the segment giving the point must have one between its nodes, and both must stay
+     * at least MAX_LENGTH_M long; the other segments connected to the node follow by their end. Same rights as planMove.
+     */
+    async function planRoundaboutNode(sim, deleted, op) {
+        const result = { ids: [], selected: [], moves: [], geoms: new Map(), log: [] };
+        const picked = (await selectedSegmentIds()).filter((id) => !deleted.has(id) && sim.has(id));
+        if (!picked.length) return result;
+        const seg = sim.get(picked[0]);
+        if (picked.length !== 1 || seg.junctionId == null) return moveRefusal('singleRoundabout');
+        const ids = await roundaboutSegmentIds(seg.junctionId, sim);
+        if (!ids || ids.some((id) => deleted.has(id))) return moveRefusal('roundabout', seg.junctionId);
+        const nodeId = op?.node === 'A' ? seg.fromNodeId : seg.toNodeId;
+        const node = nodeId == null ? null : await nodeById(nodeId);
+        if (!node?.geometry) return moveRefusal('roundaboutNode', nodeId);
+        const connected = [...(node.connectedSegmentIds ?? [])];
+        const ringIds = connected.filter((id) => ids.includes(id));
+        const neighbourId = ringIds.find((id) => id !== seg.id);
+        if (ringIds.length !== 2 || !ringIds.includes(seg.id) || neighbourId == null) return moveRefusal('roundaboutNode', nodeId);
+        const neighbour = sim.get(neighbourId);
+
+        // Each ring segment's points ordered from the node outwards (and back to its own direction afterwards).
+        const from = node.geometry.coordinates;
+        const outwards = (s) => {
+            const c = s.geometry.coordinates;
+            const ordered = s.fromNodeId === nodeId ? [...c] : [...c].reverse();
+            ordered[0] = from;
+            return ordered;
+        };
+        const back = (s, ordered) => (s.fromNodeId === nodeId ? ordered : [...ordered].reverse());
+        const own = outwards(seg);
+        const other = outwards(neighbour);
+        const [giver, giverPts, taker, takerPts] = op.dir === 'out' ? [neighbour, other, seg, own] : [seg, own, neighbour, other];
+        if (giverPts.length < 3) return moveRefusal('noShapePoint', giver.id);
+        const target = giverPts[1];
+        const newGiver = giverPts.slice(1);
+        const newTaker = [target, ...takerPts];
+        for (const [s, pts] of [[giver, newGiver], [taker, newTaker]]) {
+            const len = lineLength({ coordinates: pts });
+            if (len < MAX_LENGTH_M && lineLength(s.geometry) >= MAX_LENGTH_M) return moveRefusal('shortSegment', s.id);
+            result.geoms.set(s.id, { from: s.geometry.coordinates, to: back(s, pts), whole: true });
+        }
+        result.moves.push({ nodeId, from, to: target, distance: haversine(from, target), segmentIds: connected });
+        result.log.push(`node ${op.node} (${nodeId}) of segment ${seg.id}: moved ${haversine(from, target).toFixed(2)} m ${op.dir === 'out' ? 'away' : 'closer'}, onto the next geometry point of segment ${giver.id} (${giverPts.length} → ${newGiver.length} points; segment ${taker.id} ${takerPts.length} → ${newTaker.length})`);
+
+        // The other segments of the node follow by their end.
+        for (const id of connected.filter((cid) => !ringIds.includes(cid))) {
+            const s = sim.get(id) ?? await segmentById(id);
+            if (!s) return moveRefusal('locked', 'segment', id);
+            const c = s.geometry.coordinates;
+            const coords = c.map((p, i) => ((i === 0 && s.fromNodeId === nodeId) || (i === c.length - 1 && s.toNodeId === nodeId) ? target : p));
+            if (lineLength({ coordinates: coords }) < MAX_LENGTH_M && lineLength(s.geometry) >= MAX_LENGTH_M) return moveRefusal('shortSegment', id);
+            result.geoms.set(id, { from: c, to: coords, whole: false });
+            result.log.push(`segment ${id}: not on the roundabout, its end on node ${nodeId} follows`);
+        }
+
+        const touched = new Set(result.geoms.keys());
+        const refusal = await moveRightsRefusal(sim, touched, result.moves);
+        if (refusal) return refusal;
+        Object.assign(result, { ids: [...touched], selected: [seg.id], nodeId });
         return result;
+    }
+
+    /** Plan of a move action (MOVE_ACTIONS) with its options. */
+    function planMoveAction(sim, deleted, key, options) {
+        if (key === 'shift') return planShift(sim, deleted, options.shift);
+        if (key === 'nodeMove') return planRoundaboutNode(sim, deleted, options.nodeMove);
+        return planRoundabout(sim, deleted, key, options[key]);
     }
 
     /** Refusal builder of the move plans: { refusal (translated), why (English, for the console) } from `shiftWhy`. */
@@ -2718,17 +2886,8 @@
         const ids = await roundaboutSegmentIds(junctionId, sim);
         if (!ids || ids.some((id) => deleted.has(id))) return moveRefusal('roundabout', junctionId);
 
-        // Center and radius in a local frame (each segment's last point is the next one's first: skipped).
-        const points = ids.flatMap((id) => sim.get(id).geometry.coordinates.slice(0, -1));
-        const ref = points[0];
+        const { toXY, toLonLat, cx, cy, radius } = roundaboutFrame(ids, sim);
         const rad = Math.PI / 180;
-        const kx = rad * Math.cos(ref[1] * rad) * EARTH_RADIUS_M;
-        const ky = rad * EARTH_RADIUS_M;
-        const toXY = ([lon, lat]) => [(lon - ref[0]) * kx, (lat - ref[1]) * ky];
-        const xy = points.map(toXY);
-        const cx = xy.reduce((sum, [x]) => sum + x, 0) / xy.length;
-        const cy = xy.reduce((sum, [, y]) => sum + y, 0) / xy.length;
-        const radius = xy.reduce((sum, [x, y]) => sum + Math.hypot(x - cx, y - cy), 0) / xy.length;
         let transform;
         if (key === 'rotate') {
             const a = (op.dir === 'left' ? 1 : -1) * op.degrees * rad;
@@ -2746,8 +2905,7 @@
             result.log.push(`roundabout ${junctionId} [${ids.join(', ')}]: diameter ${before.toFixed(1)} → ${after.toFixed(1)} m around its center`);
         }
         const move = ([lon, lat, ...rest]) => {
-            const [x, y] = transform(toXY([lon, lat]));
-            return [ref[0] + x / kx, ref[1] + y / ky, ...rest];
+            return [...toLonLat(transform(toXY([lon, lat]))), ...rest];
         };
         const nodes = new Map();
         const readNode = async (nodeId) => {
@@ -2816,7 +2974,7 @@
         busyNow = busy;
         updateModal();
         // Hover, press and disabled looks come from the toolbar stylesheet.
-        for (const button of [cleanButton, ...Object.values(actionButtons), ...Object.values(shiftButtons), ...Object.values(roundaboutButtons)]) {
+        for (const button of [cleanButton, rollbackButton, ...Object.values(actionButtons), ...Object.values(shiftButtons), ...Object.values(roundaboutButtons)]) {
             button.disabled = busy;
             if (!busy) button.blur();
         }
@@ -2837,6 +2995,45 @@
         } finally {
             setBusy(false);
         }
+    }
+
+    /**
+     * Rollback button: undoes every unsaved change at once, through WME's own undo manager
+     * (`W.model.actionManager`, the SDK has no undo), so WME redo can restore them. Writes nothing itself:
+     * no quota reservation; the pending reservations are dropped by refresh once nothing is left unsaved.
+     */
+    async function runRollback() {
+        if (isModal()) return;
+        const manager = pageWindow.W?.model?.actionManager;
+        if (typeof manager?.undo !== 'function' || typeof manager.canUndo !== 'function') {
+            showToast(t('rollbackUnavailable'), 4000);
+            return;
+        }
+        const count = await sdk.Editing.getUnsavedChangesCount();
+        if (!manager.canUndo()) {
+            showToast(t('rollbackNothing'), 3000);
+            return;
+        }
+        if (!window.confirm(t('rollbackConfirm', count))) return;
+        hideShiftPanel();
+        setBusy(true);
+        let undone = 0;
+        try {
+            // One undo per WME action; bounded in case undo stops making progress.
+            for (let guard = 0; manager.canUndo() && guard < ROLLBACK_MAX_UNDOS; guard++) {
+                manager.undo();
+                undone++;
+            }
+        } catch (e) {
+            console.error(`[${SCRIPT_ID}] erreur d'annulation`, e);
+            showToast(t('rollbackFailed', e?.message ?? e), 6000);
+            return;
+        } finally {
+            setBusy(false);
+            await refresh();
+        }
+        const left = await sdk.Editing.getUnsavedChangesCount();
+        showToast(left ? t('rollbackPartial', undone, left) : t('rollbackDone', undone), 4000);
     }
 
     /**
@@ -2997,11 +3194,11 @@
             }
         }
         for (const key of MOVE_ACTIONS.filter(checked)) {
-            const result = key === 'shift' ? await planShift(sim, deleted, options.shift) : await planRoundabout(sim, deleted, key, options[key]);
+            const result = await planMoveAction(sim, deleted, key, options);
             if (result.refusal) plan.refusal = result.refusal;
             else if (result.ids.length) {
                 add(key, result.ids, result.moves.length);
-                Object.assign(plan.steps.get(key), { moves: result.moves, geoms: result.geoms, selected: result.selected, op: options[key], diameter: result.diameter });
+                Object.assign(plan.steps.get(key), { moves: result.moves, geoms: result.geoms, selected: result.selected, op: options[key], diameter: result.diameter, nodeId: result.nodeId });
             }
         }
         plan.rows = await describeSegments(plan, new Map(all.map((s) => [s.id, s])));
@@ -3056,7 +3253,7 @@
             }
         }
         for (const key of MOVE_ACTIONS.filter((k) => actions.has(k))) {
-            const result = key === 'shift' ? await planShift(sim, deleted, options.shift) : await planRoundabout(sim, deleted, key, options[key]);
+            const result = await planMoveAction(sim, deleted, key, options);
             const label = `${key} ${JSON.stringify(options[key] ?? {})}`;
             if (result.refusal) console.log(`${tag} ${label}: refused (${result.why})`);
             else for (const line of result.log) console.log(`${tag} ${label}: ${line}`);
@@ -3229,6 +3426,7 @@
                 const { op } = step;
                 const wholeText = kind === 'shift' ? describe.shift(op.distance, t('shiftArrow')[op.dir])
                     : kind === 'rotate' ? describe.rotate(op.degrees, t('rotateDir')[op.dir])
+                    : kind === 'nodeMove' ? describe.nodeMove(op.node, step.nodeId, op.dir === 'out')
                     : describe.resize(step.diameter.before.toFixed(1), step.diameter.after.toFixed(1));
                 for (const id of step.ids) {
                     if (step.geoms.get(id)?.whole) {
@@ -3295,6 +3493,7 @@
             ['shift', moveSegments],
             ['rotate', moveSegments],
             ['resize', moveSegments],
+            ['nodeMove', moveSegments],
         ];
         try {
             for (const [key, fn] of steps) {
