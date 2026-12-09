@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.28.2
+// @version      0.28.3
 // @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
@@ -1109,6 +1109,55 @@
         } catch (e) {
             return refuse(`hasPermissions en erreur (${e?.message ?? e})`);
         }
+    }
+
+    // Eligibility rules, written once and shared by the plan (buildPlan, plan* functions), the debug explanation
+    // (explainSelection) and the re-checks at write time. Each one returns why the change is refused (English,
+    // for the console), or null when it is allowed.
+
+    /** Segments visible in the map extent, read only when one of `ids` is a saved segment (empty Map otherwise). */
+    async function visibleIfSaved(ids) {
+        return [...ids].some((id) => id >= 0) ? getVisibleSegments() : new Map();
+    }
+
+    /**
+     * Rights to change the segment's geometry: known segment, saved segment visible in the map extent (`visible`;
+     * null skips that check, at write time) and canModify(`permissions`).
+     */
+    async function geometryRefusal(seg, visible, permissions = GEOMETRY_PERMISSIONS) {
+        if (!seg) return 'unknown segment';
+        if (seg.id >= 0 && visible && !visible.has(seg.id)) return 'saved segment not visible in the map extent';
+        if (!(await canModify(seg, permissions))) return `refused: ${lastRefusal}`;
+        return null;
+    }
+
+    /** Straighten: the segment has shape points to remove, and geometryRefusal allows it. */
+    async function straightenRefusal(seg, visible) {
+        if (seg && seg.geometry.coordinates.length <= 2) return 'already straight (2 points)';
+        return geometryRefusal(seg, visible);
+    }
+
+    /** Merge: unsaved segment, or saved one where merging is free (PERMISSIVE_COUNTRIES), with MERGE_PERMISSIONS. */
+    async function mergeEligibilityRefusal(seg) {
+        if (seg.id >= 0 && mergeUnsavedOnly()) return `saved segment, and merging is limited to unsaved segments in ${currentCountry.label}`;
+        if (!(await canModify(seg, MERGE_PERMISSIONS))) return `refused: ${lastRefusal}`;
+        return null;
+    }
+
+    /**
+     * Rights of a plan that moves nodes (align, shift, roundabout changes): every moved node (canMoveNode) and every
+     * touched segment (geometryRefusal, saved ones visible) must be allowed. Returns the first blocker
+     * `{ kind: 'node' | 'segment', id }`, or null.
+     */
+    async function nodeMoveBlocker(sim, touched, moves) {
+        const visible = await visibleIfSaved(touched);
+        for (const { nodeId } of moves) {
+            if (!(await canMoveNode(nodeId))) return { kind: 'node', id: nodeId };
+        }
+        for (const id of touched) {
+            if (await geometryRefusal(sim.get(id) ?? await segmentById(id), visible)) return { kind: 'segment', id };
+        }
+        return null;
     }
 
     function toCountryInfo(country) {
@@ -2481,10 +2530,9 @@
         let done = 0;
         for (const id of ids) {
             if (quotaBlocked) break;
-            const segment = await sdk.DataModel.Segments.getById({ segmentId: id });
-            const coords = segment?.geometry?.coordinates;
-            if (!coords || coords.length <= 2) continue;
-            if (!(await canModify(segment, GEOMETRY_PERMISSIONS))) continue;
+            const segment = await segmentById(id);
+            if (await straightenRefusal(segment, null)) continue;
+            const coords = segment.geometry.coordinates;
             if (!reserveEdits([`s${id}`])) break;
             try {
                 await sdk.DataModel.Segments.updateSegment({
@@ -2627,16 +2675,8 @@
         }
 
         // Rights: every moved node and every touched segment, saved segments visible in the map extent.
-        const visible = [...touched].some((id) => id >= 0) ? await getVisibleSegments() : new Map();
-        for (const { nodeId } of result.moves) {
-            if (!(await canMoveNode(nodeId))) return refuse('locked', 'node', nodeId);
-        }
-        for (const id of touched) {
-            const seg = sim.get(id) ?? await segmentById(id);
-            if (!seg || (id >= 0 && !visible.has(id)) || !(await canModify(seg, GEOMETRY_PERMISSIONS))) {
-                return refuse('locked', 'segment', id);
-            }
-        }
+        const blocker = await nodeMoveBlocker(sim, touched, result.moves);
+        if (blocker) return refuse('locked', blocker.kind, blocker.id);
         Object.assign(result, { ids: [...touched], chain, ends: [nodes[0], nodes[nodes.length - 1]] });
         return result;
     }
@@ -2651,7 +2691,7 @@
         const stop = (why) => console.warn(`[${SCRIPT_ID}] alignement abandonné : ${why}`);
         for (const id of ids) {
             const seg = await segmentById(id);
-            if (!seg || !(await canModify(seg, GEOMETRY_PERMISSIONS))) return stop(`segment ${id} absent ou non modifiable`);
+            if (await geometryRefusal(seg, null)) return stop(`segment ${id} absent ou non modifiable`);
         }
         for (const { nodeId, from } of moves) {
             const node = await nodeById(nodeId);
@@ -3180,17 +3220,8 @@
      * the map extent. Returns the refusal, or null when everything is allowed.
      */
     async function moveRightsRefusal(sim, touched, moves) {
-        const visible = [...touched].some((id) => id >= 0) ? await getVisibleSegments() : new Map();
-        for (const { nodeId } of moves) {
-            if (!(await canMoveNode(nodeId))) return moveRefusal('locked', 'node', nodeId);
-        }
-        for (const id of touched) {
-            const seg = sim.get(id) ?? await segmentById(id);
-            if (!seg || (id >= 0 && !visible.has(id)) || !(await canModify(seg, GEOMETRY_PERMISSIONS))) {
-                return moveRefusal('locked', 'segment', id);
-            }
-        }
-        return null;
+        const blocker = await nodeMoveBlocker(sim, touched, moves);
+        return blocker && moveRefusal('locked', blocker.kind, blocker.id);
     }
 
     /**
@@ -3354,7 +3385,7 @@
         const stop = (why) => console.warn(`[${SCRIPT_ID}] décalage abandonné : ${why}`);
         for (const id of ids) {
             const seg = await segmentById(id);
-            if (!seg || !(await canModify(seg, GEOMETRY_PERMISSIONS))) return stop(`segment ${id} absent ou non modifiable`);
+            if (await geometryRefusal(seg, null)) return stop(`segment ${id} absent ou non modifiable`);
             const c = seg.geometry.coordinates;
             const planned = geoms.get(id).from;
             if (c.length !== planned.length || c.some((p, i) => haversine(p, planned[i]) > 0.01)) return stop(`segment ${id} modifié depuis le plan`);
@@ -3549,17 +3580,15 @@
             // Saved segments are limited to those visible on screen (even when selected); unsaved ones are not.
             // Saved segments: lock level and editing rights (zone) checked, so that nothing outside them is offered.
             const visible = await getVisibleSegments();
-            const unsavedOnly = mergeUnsavedOnly();
             const targets = [];
             const mergeable = new Set();
             for (const id of (await getTargetSegments(deleted)).keys()) {
                 const skip = (why) => console.log(`[${SCRIPT_ID}] geometry: segment ${id} ignored (${why})`);
-                if (!sim.has(id)) { skip('unknown to the simulation'); continue; }
                 if (deleted.has(id)) { skip('deleted by the delete step'); continue; }
-                if (id >= 0 && !visible.has(id)) { skip('saved segment not fully visible in the map extent'); continue; }
-                if (!(await canModify(sim.get(id), GEOMETRY_PERMISSIONS))) { skip(`refused: ${lastRefusal}`); continue; }
+                const why = await geometryRefusal(sim.get(id), visible);
+                if (why) { skip(why); continue; }
                 targets.push(id);
-                if (id < 0 || (!unsavedOnly && await canModify(sim.get(id), MERGE_PERMISSIONS))) mergeable.add(id);
+                if (!(await mergeEligibilityRefusal(sim.get(id)))) mergeable.add(id);
             }
             const nodes = await findMergeableNodes(mergeable, sim);
             add('merge', [...new Set(nodes.flatMap((n) => n.ids))], nodes.length);
@@ -3586,19 +3615,17 @@
         if (checked('straighten')) {
             // Selected segments only (never the unsaved or visible fallback); saved ones visible and editable.
             const selected = await selectedSegmentIds();
-            const visible = selected.some((id) => id >= 0) ? await getVisibleSegments() : new Map();
+            const visible = await visibleIfSaved(selected);
             const ids = [];
             const perId = new Map();
             let points = 0;
             for (const id of selected) {
                 const skip = (why) => console.log(`[${SCRIPT_ID}] straighten: segment ${id} ignored (${why})`);
-                const seg = sim.get(id);
-                if (!seg) { skip('unknown to the simulation'); continue; }
                 if (deleted.has(id)) { skip('deleted by the delete step'); continue; }
+                const seg = sim.get(id);
+                const why = await straightenRefusal(seg, visible);
+                if (why) { skip(why); continue; }
                 const n = seg.geometry.coordinates.length;
-                if (n <= 2) { skip('already straight'); continue; }
-                if (id >= 0 && !visible.has(id)) { skip('saved segment not visible in the map extent'); continue; }
-                if (!(await canModify(seg, GEOMETRY_PERMISSIONS))) { skip(`refused: ${lastRefusal}`); continue; }
                 ids.push(id);
                 perId.set(id, { before: n, after: 2 });
                 points += n - 2;
@@ -3667,13 +3694,7 @@
             return;
         }
         const ids = selection.ids.slice(0, 20);
-        const unsavedOnly = mergeUnsavedOnly();
-        const mergeIneligibility = async (seg) => {
-            if (seg.id >= 0 && unsavedOnly) return `saved segment, and merging is limited to unsaved segments in ${currentCountry.label}`;
-            if (!(await canModify(seg, MERGE_PERMISSIONS))) return `refused: ${lastRefusal}`;
-            return null;
-        };
-        const visible = actions.has('geometry') ? await getVisibleSegments() : null;
+        const visible = actions.has('geometry') || actions.has('straighten') ? await visibleIfSaved(ids) : null;
         console.log(`${tag} actions [${[...actions].join(', ')}], selected segments [${ids.join(', ')}], country ${currentCountry.label}`);
         if (actions.has('align')) {
             const result = await planAlign(sim, deleted);
@@ -3726,17 +3747,14 @@
                 }
                 if (action === 'align') continue; // explained for the whole chain above
                 if (action === 'straighten') {
-                    const n = seg.geometry.coordinates.length;
-                    if (n <= 2) log(action, 'untouched: already straight (2 points)');
-                    else if (saved && !(await getVisibleSegments()).has(id)) log(action, 'ignored: saved segment not visible in the map extent');
-                    else if (!(await canModify(seg, GEOMETRY_PERMISSIONS))) log(action, `ignored: refused (${lastRefusal})`);
-                    else log(action, `straightened: ${n} -> 2 points`);
+                    const why = await straightenRefusal(seg, visible);
+                    log(action, why ? `ignored: ${why}` : `straightened: ${seg.geometry.coordinates.length} -> 2 points`);
                     continue;
                 }
                 if (action !== 'geometry') continue;
                 // Geometry: shape points, then the merges at each end node.
-                if (saved && !visible.has(id)) log('geometry', 'ignored: saved segment not fully visible in the map extent');
-                else if (!(await canModify(seg, GEOMETRY_PERMISSIONS))) log('geometry', `ignored: refused (${lastRefusal})`);
+                const why = await geometryRefusal(seg, visible);
+                if (why) log('geometry', `ignored: ${why}`);
                 else {
                     const coords = seg.geometry.coordinates;
                     const after = douglasPeucker(coords, DP_EPSILON_M).length;
@@ -3775,7 +3793,7 @@
                     const say = (text) => console.log(`${tag} merge ${pair} at node ${nodeId}: ${text}`);
                     if (connected.length !== 2) { say(`no, ${connected.length} segment(s) connected to the node [${connected.join(', ')}], a merge needs exactly 2`); continue; }
                     const blocked = (await Promise.all([a, b].map(async (s) => {
-                        const why = await mergeIneligibility(s);
+                        const why = await mergeEligibilityRefusal(s);
                         return why && `segment ${s.id}: ${why}`;
                     }))).filter(Boolean);
                     if (blocked.length) { say(`no, ${blocked.join('; ')}`); continue; }
@@ -4291,15 +4309,14 @@
      */
     async function mergeUselessNodes(allowedIds, isCreated, mergedAway) {
         let total = 0;
-        const unsavedOnly = mergeUnsavedOnly();
         // mergeSegments refuses groups of more than 2 segments: merge two at a time,
         // then re-read the data (ids change) until there is nothing left to merge.
         for (let pass = 0; pass < 20; pass++) {
             const current = new Map();
             for (const seg of await sdk.DataModel.Segments.getAll()) {
-                if (unsavedOnly && seg.id >= 0) continue;
-                if (!(await canModify(seg, MERGE_PERMISSIONS))) continue;
-                if (allowedIds.has(seg.id) || isCreated(seg.id)) current.set(seg.id, seg);
+                if (!allowedIds.has(seg.id) && !isCreated(seg.id)) continue;
+                if (await mergeEligibilityRefusal(seg)) continue;
+                current.set(seg.id, seg);
             }
             const n = await mergePass(current, mergedAway);
             if (n === 0 || quotaBlocked) break;
@@ -4355,7 +4372,7 @@
                 const id = segment.id;
                 if (mergedAway.has(id)) continue;
                 if (!planned.has(id) && !isCreated(id)) continue;
-                if (!(await canModify(segment, GEOMETRY_PERMISSIONS))) continue;
+                if (await geometryRefusal(segment, null)) continue;
                 if (quotaBlocked) break;
                 const coords = segment.geometry.coordinates;
                 const simplified = douglasPeucker(coords, DP_EPSILON_M);
