@@ -35,6 +35,8 @@ The **straighten** button, placed right after the fish, removes every shape poin
 
 The **align** button, right after it, straightens the selected segments and lines them up on one straight line. The selection must be a single chain of segments: its two end nodes stay in place, every intermediate node is moved perpendicularly onto the line joining them (unselected segments connected to a moved node follow), then every segment of the chain loses its shape points. Nothing is done when the selection is not a single chain, when a node would go backwards along the line or leave a segment shorter than 1 m, or when a moved node or a touched segment is not visible on screen or not editable with your rank and editing area. It is also applied directly, without a summary.
 
+The **clone** button, right after align, only appears when segments are selected and none of them belongs to a roundabout. It creates a copy of each selected segment (road type, direction, street and city, elevation, flags and speed limits), shifted 5 m to the right when the selection is rather vertical, 5 m down otherwise. The copies of segments connected to each other are connected too (also at junctions of 3 or 4 selected segments; a closed loop stays open where it starts), but never to existing segments: nothing is done when a copy's end would land within 0.5 m of an existing node, and a copy that WME connected to an existing segment anyway is deleted at once. The copies are selected afterwards (ready to be shifted with the arrows below the fish). Each copy counts as one scripted edit. It is also applied directly, without a summary.
+
 **Keyboard shortcuts**: `1` runs the fish and `2` straightens the selected segments and `3` aligns them. A default key is only assigned when no other shortcut (WME's or another script's) already uses it. The shortcuts can be set, removed or reset in the WME *Scripts* tab (click the field, then press the key combination).
 
 ### 3. Summary before applying
@@ -43,7 +45,7 @@ No action writes anything directly. Clicking a button first shows a **summary**:
 
 ### 4. Applying
 
-During the run, the same window stays open (buttons disabled), then closes; a message gives the number of changes applied. The changes can be reverted with WME's own undo. Goldfish never saves anything by itself and never adds any road (a merge only replaces segments with one).
+During the run, the same window stays open (buttons disabled), then closes; a message gives the number of changes applied. The changes can be reverted with WME's own undo. Goldfish never saves anything by itself and never adds any road on its own (a merge only replaces segments with one; only the clone button creates copies, on request).
 
 ## Country rules
 

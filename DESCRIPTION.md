@@ -49,7 +49,7 @@ After the run, a message gives the number of changes applied. Everything can be 
 ## Safety
 
 - Goldfish **never saves**: you review the result and save in WME as usual.
-- It **never adds** any road (a merge only replaces segments with one) and never erases the name of a saved road.
+- It **never adds** any road on its own (a merge only replaces segments with one; only the clone button copies the selection, on request) and never erases the name of a saved road.
 - It follows the French community's [charter on scripts and mass editing](https://www.waze.com/discuss/t/scripts-et-edition-de-masse-la-doctrine-de-la-communaute-france/414279), applied by default in every country:
   - **500 scripted edits per sliding hour**, counted per country and shared between WME tabs. Each object counts once until it is saved. When the cap is reached, the run stops and you are told so.
   - Merging is limited to unsaved segments.
@@ -125,7 +125,7 @@ Rien n'est modifié avant de cliquer sur **Appliquer**. Tant que le résumé est
 ## Sécurité
 
 - Goldfish **n'enregistre jamais** : vous vérifiez le résultat et enregistrez dans WME comme d'habitude.
-- Il **n'ajoute aucune route** (une fusion ne fait que remplacer des segments par un seul) et n'efface jamais le nom d'une route enregistrée.
+- Il **n'ajoute aucune route** de lui-même (une fusion ne fait que remplacer des segments par un seul ; seul le bouton de clonage copie la sélection, à la demande) et n'efface jamais le nom d'une route enregistrée.
 - Il respecte la [doctrine de la communauté France sur les scripts et l'édition de masse](https://www.waze.com/discuss/t/scripts-et-edition-de-masse-la-doctrine-de-la-communaute-france/414279), appliquée par défaut dans tous les pays :
   - **500 éditions scriptées par heure glissante**, comptées par pays et partagées entre les onglets WME. Chaque objet compte une seule fois jusqu'à son enregistrement. Quand le plafond est atteint, l'exécution s'arrête et vous en êtes averti.
   - La fusion est limitée aux segments non enregistrés.

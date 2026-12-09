@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.27.0
+// @version      0.28.0
 // @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
@@ -57,6 +57,9 @@
     const SHIFT_HIDE_DELAY_MS = 300; // shift panel: delay before hiding it once the mouse left the fish and the panel
     const ROLLBACK_MAX_UNDOS = 10000; // rollback: upper bound on WME undo calls (never loops forever)
     const ALIGN_TOLERANCE_M = 0.1; // align: an intermediate node closer than this to the line is not moved
+    const CLONE_OFFSET_M = 5;      // clone: copies placed this far to the east (vertical selection) or to the south
+    const CLONE_NODE_CLEARANCE_M = 0.5; // clone: refused when a copy's end lands closer than this to an existing node
+    const CLONE_EXTENSION_M = 1;   // clone: a chain ending at a junction is extended this far to cross the other one (then trimmed)
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
     const DOGLEG_REMOVE_M = 5;     // shape point closer than this to an end node: tiny dogleg, removed (before the protection below)
@@ -154,7 +157,7 @@
     // ------------------------------------------------------------- i18n
     const MESSAGES = {
         fr: {
-            tabDesc: () => `Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de ${MAX_LENGTH_M} m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de ${DP_EPSILON_M} m de la ligne, doglegs de moins de ${DOGLEG_REMOVE_M} m près des nœuds supprimés, micro-doglegs plus grands conservés). Des boutons à part rendent rectilignes ou alignent les segments sélectionnés ; au survol du poisson, quatre flèches décalent la sélection d'une distance réglable. Seules la simplification, le redressement et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).`,
+            tabDesc: () => `Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de ${MAX_LENGTH_M} m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de ${DP_EPSILON_M} m de la ligne, doglegs de moins de ${DOGLEG_REMOVE_M} m près des nœuds supprimés, micro-doglegs plus grands conservés). Des boutons à part rendent rectilignes, alignent ou clonent (copie décalée de ${CLONE_OFFSET_M} m, non connectée aux segments existants) les segments sélectionnés ; au survol du poisson, quatre flèches décalent la sélection d'une distance réglable. Seules la simplification, le redressement et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route de lui-même (une fusion ne fait que remplacer des segments par un seul ; seul le bouton de clonage crée des copies, à la demande) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).`,
             grip: 'Déplacer (double-clic : réinitialiser)',
             optHide: 'Masquer les options',
             optShow: 'Options',
@@ -188,6 +191,7 @@
                 rotate: (deg, dir) => `Rond-point tourné de ${deg}° vers ${dir}`,
                 resize: (before, after) => `Diamètre du rond-point : ${before} → ${after} m`,
                 nodeMove: (node, nodeId, out) => `Nœud ${node} (${nodeId}) ${out ? 'écarté' : 'rapproché'} d'un point de géométrie le long du rond-point`,
+                clone: (m, dir) => `Copié ${m} m vers ${dir} (nouveau segment non connecté aux segments existants)`,
             },
             planQuota: (n, left) => `Environ ${n} édition(s) scriptée(s) ; il en reste ${left} dans l'heure`,
             planQuotaOver: (n, left) => `Environ ${n} édition(s) scriptée(s) pour ${left} restante(s) dans l'heure : l'exécution s'arrêtera au plafond`,
@@ -230,6 +234,17 @@
             align: 'Rendre rectilignes et aligner les segments sélectionnés',
             alignDesc: `Les segments sélectionnés doivent former une seule chaîne. Ses deux nœuds d'extrémité ne bougent pas ; les nœuds intermédiaires sont déplacés perpendiculairement sur la droite qui les relie (les segments non sélectionnés qui y sont reliés suivent), puis chaque segment perd ses points de forme. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais. Rien n'est fait si un nœud déplacé ou un segment touché n'est pas visible à l'écran ou modifiable avec votre rang et votre zone d'édition.`,
             alignNoSelection: 'Goldfish : sélectionnez les segments à aligner',
+            clone: `Cloner les segments sélectionnés à ${CLONE_OFFSET_M} m`,
+            cloneDesc: `Crée une copie de chaque segment sélectionné (type, sens, nom et ville, niveau, options et limites de vitesse), décalée de ${CLONE_OFFSET_M} m vers la droite si la sélection est plutôt verticale, vers le bas sinon. Les copies peuvent être connectées entre elles, jamais aux segments existants : rien n'est fait si une extrémité de copie tombe à moins de ${CLONE_NODE_CLEARANCE_M} m d'un nœud existant. Bouton visible seulement avec des segments sélectionnés, hors rond-point. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais.`,
+            cloneNoSelection: 'Goldfish : sélectionnez les segments à cloner',
+            cloneNothing: 'Goldfish : aucun segment sélectionné à cloner',
+            cloneRefused: (why) => `Goldfish : clonage impossible (${why})`,
+            cloneWhy: {
+                roundabout: (id) => `le segment ${id} appartient à un rond-point`,
+                nearNode: (id, nodeId) => `la copie du segment ${id} toucherait le nœud existant ${nodeId}`,
+                selfLoop: (id) => `le segment ${id} commence et finit au même nœud`,
+                junction: (id) => `plus de 4 segments sélectionnés se rejoignent au nœud ${id}`,
+            },
             shiftTitle: 'Décaler les segments sélectionnés',
             shiftDistance: 'Distance du décalage (m)',
             shiftArrow: { up: 'le nord (haut)', down: 'le sud (bas)', left: "l'ouest (gauche)", right: "l'est (droite)" },
@@ -292,7 +307,7 @@
             quotaReached: (name, limit) => `Goldfish : plafond de ${limit} éditions scriptées par heure atteint (${name}), actions interrompues`,
         },
         en: {
-            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, doglegs under ${DOGLEG_REMOVE_M} m near nodes removed, larger micro-doglegs kept). Separate buttons straighten the selected segments, or straighten them and align them on a single straight line; hovering the fish shows four arrows that shift the selection by an adjustable distance. Only the simplification, the straightening and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
+            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, doglegs under ${DOGLEG_REMOVE_M} m near nodes removed, larger micro-doglegs kept). Separate buttons straighten the selected segments, straighten them and align them on a single straight line, or clone them (copy shifted ${CLONE_OFFSET_M} m, not connected to existing segments); hovering the fish shows four arrows that shift the selection by an adjustable distance. Only the simplification, the straightening and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road on its own (a merge only replaces segments with one; only the clone button creates copies, on request) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
             grip: 'Move (double-click: reset)',
             optHide: 'Hide options',
             optShow: 'Options',
@@ -326,6 +341,7 @@
                 rotate: (deg, dir) => `Roundabout rotated ${deg}° ${dir}`,
                 resize: (before, after) => `Roundabout diameter: ${before} → ${after} m`,
                 nodeMove: (node, nodeId, out) => `Node ${node} (${nodeId}) moved one geometry point ${out ? 'away' : 'closer'} along the roundabout`,
+                clone: (m, dir) => `Copied ${m} m ${dir} (new segment not connected to existing segments)`,
             },
             planQuota: (n, left) => `About ${n} scripted edit(s); ${left} left this hour`,
             planQuotaOver: (n, left) => `About ${n} scripted edit(s) for ${left} left this hour: the run will stop at the cap`,
@@ -368,6 +384,17 @@
             align: 'Straighten and align the selected segments',
             alignDesc: 'The selected segments must form a single chain. Its two end nodes do not move; the intermediate nodes are moved perpendicularly onto the straight line joining them (unselected segments connected to them follow), then every segment loses its shape points. Standalone action, applied directly without a summary: the fish never runs it. Nothing is done if a moved node or a touched segment is not visible on screen or not editable with your rank and editing area.',
             alignNoSelection: 'Goldfish: select the segments to align',
+            clone: `Clone the selected segments ${CLONE_OFFSET_M} m away`,
+            cloneDesc: `Creates a copy of each selected segment (road type, direction, street and city, elevation, flags and speed limits), shifted ${CLONE_OFFSET_M} m to the right when the selection is rather vertical, down otherwise. The copies may be connected to each other, never to existing segments: nothing is done when a copy's end lands within ${CLONE_NODE_CLEARANCE_M} m of an existing node. Button shown only with selected segments, roundabouts excluded. Standalone action, applied directly without a summary: the fish never runs it.`,
+            cloneNoSelection: 'Goldfish: select the segments to clone',
+            cloneNothing: 'Goldfish: no selected segment to clone',
+            cloneRefused: (why) => `Goldfish: cannot clone (${why})`,
+            cloneWhy: {
+                roundabout: (id) => `segment ${id} belongs to a roundabout`,
+                nearNode: (id, nodeId) => `the copy of segment ${id} would touch existing node ${nodeId}`,
+                selfLoop: (id) => `segment ${id} starts and ends at the same node`,
+                junction: (id) => `more than 4 selected segments meet at node ${id}`,
+            },
             shiftTitle: 'Shift the selected segments',
             shiftDistance: 'Shift distance (m)',
             shiftArrow: { up: 'north (up)', down: 'south (down)', left: 'west (left)', right: 'east (right)' },
@@ -500,6 +527,7 @@
         await registerShortcuts();
         await registerScriptTab();
         createToolbar();
+        updateCloneButton();
         // Started when the script loaded; the halo is set whenever the answer arrives (never awaited).
         publishedVersion.then(showVersionState);
         registerEvents();
@@ -1178,7 +1206,7 @@
     /** Actions, in the order they are applied (checkboxes and toolbar buttons). */
     const ACTIONS = ['delete', 'clean', 'roadType', 'unpaved', 'twoWay', 'geometry'];
     /** Standalone actions: a toolbar button each, no checkbox, never run by the fish (Clean). */
-    const STANDALONE_ACTIONS = ['straighten', 'align'];
+    const STANDALONE_ACTIONS = ['straighten', 'align', 'clone'];
     /** Actions applied by runDirect (no summary): the standalone buttons and the shift panel below the fish. */
     const DIRECT_ACTIONS = [...STANDALONE_ACTIONS, 'shift', 'rotate', 'resize', 'nodeMove'];
     /** Direct actions that move nodes and rewrite segments (planned by planMove, written by moveSegments). */
@@ -1198,6 +1226,7 @@
         geometry: { d: 'M3.5 17.5L9 10l5 5 6.5-9', dots: [[3.5, 17.5, 1.8], [9, 10, 1.8], [14, 15, 1.8], [20.5, 6, 1.8]] },
         straighten: { d: 'M4 18L20 6', dots: [[4, 18, 1.8], [20, 6, 1.8]] },
         align: { d: 'M3.5 18.5L20.5 5.5M5.5 5.5l3.5 3.5M9 6v3H6', dots: [[3.5, 18.5, 1.8], [12, 12, 1.8], [20.5, 5.5, 1.8]] },
+        clone: { d: 'M3 14L14 3M10 21L21 10M15.5 15.5l3 3M18.5 15.5v3h-3' },
         rollback: { d: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
         options: { d: 'M4 6h8M16 6h4M4 12h2M10 12h10M4 18h11M19 18h1', dots: [[14, 6, 2], [8, 12, 2], [17, 18, 2]] },
         collapse: { d: 'M11 7l-5 5 5 5M18 7l-5 5 5 5' },
@@ -1890,6 +1919,7 @@
 
     /** Selection changed: the panel only makes sense with selected segments; the roundabout sections follow it. */
     async function onSelectionChanged() {
+        updateCloneButton();
         if (!shiftPanelOpen() || busyNow) return;
         let ids = [];
         try {
@@ -1897,6 +1927,27 @@
         } catch (e) { /* unreadable selection: hide */ }
         if (ids.length) await updateRoundaboutSections(ids);
         else hideShiftPanel();
+    }
+
+    /** Incremented on each clone button update: an older one still reading the selection gives up. */
+    let cloneButtonToken = 0;
+
+    /** The clone button is only shown with selected segments, none of them on a roundabout. */
+    async function updateCloneButton() {
+        const button = actionButtons.clone;
+        if (!button) return;
+        const token = ++cloneButtonToken;
+        let show = false;
+        try {
+            const ids = await selectedSegmentIds();
+            show = ids.length > 0;
+            for (const id of ids) {
+                if (!show) break;
+                const segment = await segmentById(id);
+                show = segment != null && segment.junctionId == null;
+            }
+        } catch (e) { /* unreadable selection: hidden */ }
+        if (token === cloneButtonToken) button.style.display = show ? '' : 'none';
     }
 
     /** Shift arrow: moves the selection by the panel's distance in that direction (applied at once, no summary). */
@@ -2643,6 +2694,368 @@
     }
 
     /**
+     * Plans the clone of the selection (read-only): copies of the selected segments, every point shifted by
+     * CLONE_OFFSET_M to the east when the selection is rather vertical (sum of the north-south extents of its edges
+     * larger than the east-west one, local equirectangular projection), to the south otherwise; the same offset for
+     * every copy. `addSegment` never connects a new segment to anything, so the copies are connected with the SDK
+     * splits instead: the selection is cut into chains (segments joined end to end through the nodes they share;
+     * at a node shared by 3 or 4 selected segments, the straightest pairs go through it), each chain is created as
+     * one segment then split at its inner nodes (`cuts`: the two pieces share the new node). At such a junction, the
+     * chains are joined by `addIntersection`; a chain ending there is first extended by CLONE_EXTENSION_M past the node
+     * (`extensions`) so that it crosses the other one, the extension being deleted afterwards. A closed loop keeps one
+     * unconnected point (where it starts). Refused when a selected segment belongs to a roundabout or ends on itself,
+     * when more than 4 selected segments share a node, or when a copy's end lands within CLONE_NODE_CLEARANCE_M of an
+     * existing node (it must never touch existing segments). The originals are never modified: no rights are needed.
+     * Returns { ids (originals), offset, chains: [{ coords, segIds }], cuts: [point], junctions: [{ nodeId, point,
+     * extensions: [point] }], pieces: [{ sourceId, first, last }], log }, or { refusal (translated), why (English) }.
+     */
+    async function planClone(sim, deleted) {
+        const refuse = (key, ...args) => {
+            const text = (messages) => {
+                const v = messages.cloneWhy[key];
+                return typeof v === 'function' ? v(...args) : v;
+            };
+            return { refusal: text(MESSAGES[lang] ?? MESSAGES.en), why: text(MESSAGES.en) };
+        };
+        const result = { ids: [], offset: null, chains: [], cuts: [], junctions: [], pieces: [], log: [] };
+        const selected = (await selectedSegmentIds()).filter((id) => !deleted.has(id) && sim.has(id));
+        if (!selected.length) return result;
+        const segs = selected.map((id) => sim.get(id));
+        const onRoundabout = segs.find((s) => s.junctionId != null);
+        if (onRoundabout) return refuse('roundabout', onRoundabout.id);
+        const selfLoop = segs.find((s) => s.fromNodeId == null || s.toNodeId == null || s.fromNodeId === s.toNodeId);
+        if (selfLoop) return refuse('selfLoop', selfLoop.id);
+
+        const rad = Math.PI / 180;
+        const lat0 = segs.reduce((sum, s) => sum + s.geometry.coordinates[0][1], 0) / segs.length;
+        const kx = rad * Math.cos(lat0 * rad) * EARTH_RADIUS_M;
+        const ky = rad * EARTH_RADIUS_M;
+        let dx = 0;
+        let dy = 0;
+        for (const s of segs) {
+            const c = s.geometry.coordinates;
+            for (let i = 1; i < c.length; i++) {
+                dx += Math.abs(c[i][0] - c[i - 1][0]) * kx;
+                dy += Math.abs(c[i][1] - c[i - 1][1]) * ky;
+            }
+        }
+        const vertical = dy > dx;
+        const offset = vertical
+            ? { dir: 'right', distance: CLONE_OFFSET_M, east: CLONE_OFFSET_M, north: 0 }
+            : { dir: 'down', distance: CLONE_OFFSET_M, east: 0, north: -CLONE_OFFSET_M };
+        const move = ([lon, lat]) => [lon + offset.east / kx, lat + offset.north / ky];
+        result.log.push(`selection rather ${vertical ? 'vertical' : 'horizontal'} (north-south ${dy.toFixed(1)} m, east-west ${dx.toFixed(1)} m): copies ${CLONE_OFFSET_M} m ${vertical ? 'east (right)' : 'south (down)'}`);
+
+        // Shifted coordinates of a segment, oriented away from one of its nodes.
+        const shifted = new Map(segs.map((s) => [s.id, s.geometry.coordinates.map(move)]));
+        const from = (id, nodeId) => {
+            const c = shifted.get(id);
+            return sim.get(id).fromNodeId === nodeId ? c : [...c].reverse();
+        };
+        for (const s of segs) {
+            const c = shifted.get(s.id);
+            result.pieces.push({ sourceId: s.id, first: c[0], last: c[c.length - 1] });
+        }
+
+        // A copy's end on (or very near) an existing node could be connected to it: refused.
+        let nodes = [];
+        try {
+            nodes = (await sdk.DataModel.Nodes.getAll()).filter((n) => n?.geometry);
+        } catch (e) { /* nodes unreadable: checked again after each creation */ }
+        for (const { sourceId, first, last } of result.pieces) {
+            for (const end of [first, last]) {
+                const near = nodes.find((n) => haversine(n.geometry.coordinates, end) < CLONE_NODE_CLEARANCE_M);
+                if (near) return refuse('nearNode', sourceId, near.id);
+            }
+        }
+
+        // Selected segments at each node, and how they pass through it (partner = the segment the chain goes on with).
+        const arms = new Map();
+        for (const s of segs) {
+            for (const nodeId of [s.fromNodeId, s.toNodeId]) {
+                if (!arms.has(nodeId)) arms.set(nodeId, []);
+                arms.get(nodeId).push(s.id);
+            }
+        }
+        const partner = new Map(); // `${nodeId}:${segId}` -> segId
+        const pair = (nodeId, a, b) => {
+            partner.set(`${nodeId}:${a}`, b);
+            partner.set(`${nodeId}:${b}`, a);
+        };
+        // Direction leaving the node along a segment (meters), towards its first point distinct from the node.
+        const heading = (id, nodeId) => {
+            const c = from(id, nodeId);
+            const next = c.find((p) => haversine(p, c[0]) > 0.01) ?? c[c.length - 1];
+            return [(next[0] - c[0][0]) * kx, (next[1] - c[0][1]) * ky];
+        };
+        const angle = (nodeId, a, b) => {
+            const [ax, ay] = heading(a, nodeId);
+            const [bx, by] = heading(b, nodeId);
+            const cos = (ax * bx + ay * by) / ((Math.hypot(ax, ay) * Math.hypot(bx, by)) || 1);
+            return Math.acos(Math.max(-1, Math.min(1, cos))) / rad;
+        };
+        const junctionByNode = new Map();
+        for (const [nodeId, list] of arms) {
+            if (list.length === 1) continue;
+            const point = from(list[0], nodeId)[0];
+            if (list.length === 2) {
+                pair(nodeId, list[0], list[1]);
+                result.cuts.push(point);
+                continue;
+            }
+            if (list.length > 4) return refuse('junction', nodeId);
+            const [a, b, c, d] = list;
+            if (list.length === 3) {
+                // The straightest pair goes through, the third segment ends at the node.
+                const [best] = [[a, b], [a, c], [b, c]].sort((p, q) => angle(nodeId, ...q) - angle(nodeId, ...p));
+                pair(nodeId, ...best);
+            } else {
+                const [best] = [[[a, b], [c, d]], [[a, c], [b, d]], [[a, d], [b, c]]]
+                    .sort((p, q) => (angle(nodeId, ...q[0]) + angle(nodeId, ...q[1])) - (angle(nodeId, ...p[0]) + angle(nodeId, ...p[1])));
+                for (const [x, y] of best) pair(nodeId, x, y);
+            }
+            const junction = { nodeId, point, extensions: [] };
+            junctionByNode.set(nodeId, junction);
+            result.junctions.push(junction);
+        }
+
+        // Extension of a chain ending at a junction: CLONE_EXTENSION_M past the node, away from the chain.
+        const extend = (nodeId, coords, atStart) => {
+            const junction = junctionByNode.get(nodeId);
+            const end = atStart ? coords[0] : coords[coords.length - 1];
+            const inner = (atStart ? coords : [...coords].reverse()).find((p) => haversine(p, end) > 0.01);
+            if (!junction || !inner) return;
+            const ex = (end[0] - inner[0]) * kx;
+            const ey = (end[1] - inner[1]) * ky;
+            const k = CLONE_EXTENSION_M / (Math.hypot(ex, ey) || 1);
+            const point = [end[0] + ex * k / kx, end[1] + ey * k / ky];
+            junction.extensions.push(point);
+            if (atStart) coords.unshift(point);
+            else coords.push(point);
+        };
+
+        // Chains: from each segment end with no partner, following the partners; what is left forms closed loops.
+        const used = new Set();
+        const walk = (startId, startNode) => {
+            const coords = [];
+            const segIds = [];
+            let id = startId;
+            let nodeId = startNode;
+            for (;;) {
+                used.add(id);
+                segIds.push(id);
+                const c = from(id, nodeId);
+                coords.push(...(coords.length ? c.slice(1) : c));
+                nodeId = sim.get(id).fromNodeId === nodeId ? sim.get(id).toNodeId : sim.get(id).fromNodeId;
+                const next = partner.get(`${nodeId}:${id}`);
+                if (next == null || used.has(next)) break;
+                id = next;
+            }
+            return { coords, segIds, startNode, endNode: nodeId };
+        };
+        for (const [nodeId, list] of arms) {
+            for (const id of list) {
+                if (used.has(id) || partner.has(`${nodeId}:${id}`)) continue;
+                const chain = walk(id, nodeId);
+                extend(chain.startNode, chain.coords, true);
+                if (!partner.has(`${chain.endNode}:${chain.segIds[chain.segIds.length - 1]}`)) extend(chain.endNode, chain.coords, false);
+                result.chains.push(chain);
+            }
+        }
+        for (const s of segs) {
+            if (used.has(s.id)) continue;
+            const chain = walk(s.id, s.fromNodeId);
+            result.chains.push(chain);
+            result.log.push(`closed loop [${chain.segIds.join(', ')}]: its copy stays unconnected at node ${s.fromNodeId}`);
+        }
+        for (const { segIds, coords } of result.chains) result.log.push(`chain [${segIds.join(', ')}]: created as one segment (${coords.length} points), then cut at each of its ${segIds.length - 1} inner node(s)`);
+        for (const { nodeId, extensions } of result.junctions) result.log.push(`node ${nodeId}: ${arms.get(nodeId).length} selected segments, copies joined by an intersection${extensions.length ? ` (${extensions.length} chain(s) extended by ${CLONE_EXTENSION_M} m, extension deleted)` : ''}`);
+        Object.assign(result, { ids: selected, offset });
+        return result;
+    }
+
+    /**
+     * Writes a clone plan (see planClone). Every copy is reserved first (key `c<original id>`). Then: each chain is
+     * created as one segment (`addSegment`, all with the same road type since `addIntersection` requires it), the
+     * junctions are joined (`addIntersection` on the two copies passing through the node; on failure they are only
+     * split there, unconnected), the copies are split at every inner node (`splitSegment`), the extensions are deleted,
+     * and each piece gets the attributes of its original (`copySegmentAttributes`, reversed when the piece runs the
+     * other way). The copies are found by id (negative ids absent before the run), never through the return values.
+     * A copy connected to anything but other copies cancels the whole clone (every copy deleted). The ids of the
+     * copies are stored in `step.created` (selected at the end of the run).
+     */
+    async function cloneSegments(step) {
+        step.created = [];
+        if (!reserveEdits(step.ids.map((id) => `c${id}`))) return;
+        const segments = await sdk.DataModel.Segments.getAll();
+        const before = new Set(segments.map((s) => s.id));
+        const sources = new Map(step.ids.map((id) => [id, segments.find((s) => s.id === id)]));
+        if ([...sources.values()].some((s) => !s)) return console.warn(`[${SCRIPT_ID}] clonage abandonné : segment d'origine introuvable`);
+        const roadType = sources.get(step.ids[0]).roadType;
+        const copies = async () => (await sdk.DataModel.Segments.getAll()).filter((s) => s.id < 0 && !before.has(s.id));
+        const near = (p, q) => haversine(p, q) < 0.05;
+        const interior = (s, p) => s.geometry.coordinates.slice(1, -1).some((q) => near(p, q));
+        const ends = (s) => [s.geometry.coordinates[0], s.geometry.coordinates[s.geometry.coordinates.length - 1]];
+        const joins = (s, a, b) => {
+            const [p, q] = ends(s);
+            return (near(p, a) && near(q, b)) || (near(p, b) && near(q, a));
+        };
+        // Segments other than the copies connected to a copy.
+        const foreignLinks = async () => {
+            const all = await copies();
+            const ids = new Set(all.map((s) => s.id));
+            const foreign = new Set();
+            for (const s of all) {
+                for (const nodeId of [s.fromNodeId, s.toNodeId]) {
+                    if (nodeId == null) continue;
+                    for (const other of (await nodeById(nodeId))?.connectedSegmentIds ?? []) if (!ids.has(other)) foreign.add(other);
+                }
+            }
+            return [...foreign];
+        };
+        const cancel = async (why) => {
+            console.warn(`[${SCRIPT_ID}] clonage annulé : ${why}`);
+            for (const s of await copies()) {
+                try {
+                    await sdk.DataModel.Segments.deleteSegment({ segmentId: s.id });
+                    logChange('cloneUndo', [s.id]);
+                } catch (e) {
+                    console.warn(`[${SCRIPT_ID}] clonage : suppression impossible de la copie ${s.id}`, e);
+                }
+            }
+        };
+
+        for (const { coords, segIds } of step.chains) {
+            try {
+                const id = await sdk.DataModel.Segments.addSegment({ geometry: { type: 'LineString', coordinates: coords }, roadType });
+                logChange('clone', [id]);
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] clonage : création impossible de la copie de [${segIds.join(', ')}]`, e);
+                continue;
+            }
+            const foreign = await foreignLinks();
+            if (foreign.length) return cancel(`copie connectée aux segments existants [${foreign.join(', ')}]`);
+        }
+
+        // Junctions: the two copies passing through the node are joined by an intersection.
+        for (const { nodeId, point } of step.junctions) {
+            const crossing = (await copies()).filter((s) => interior(s, point));
+            if (crossing.length !== 2) {
+                console.warn(`[${SCRIPT_ID}] clonage : nœud ${nodeId}, ${crossing.length} copie(s) au lieu de 2 le traversent, non connecté`);
+                continue;
+            }
+            try {
+                await sdk.DataModel.Segments.addIntersection({ segmentIds: crossing.map((s) => s.id) });
+                logChange('cloneJoin', crossing.map((s) => s.id));
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] clonage : intersection impossible au nœud ${nodeId}, copies non connectées`, e);
+            }
+        }
+
+        // Inner nodes (and junctions whose intersection failed): split the copy passing through the point.
+        for (const point of [...step.cuts, ...step.junctions.map((j) => j.point)]) {
+            for (let guard = 0; guard < 4; guard++) {
+                const s = (await copies()).find((c) => interior(c, point));
+                if (!s) break;
+                try {
+                    await sdk.DataModel.Segments.splitSegment({ segmentId: s.id, splitPoint: { type: 'Point', coordinates: point } });
+                    logChange('cloneSplit', [s.id]);
+                } catch (e) {
+                    console.warn(`[${SCRIPT_ID}] clonage : coupure impossible de la copie ${s.id}`, e);
+                    break;
+                }
+            }
+        }
+
+        // Extensions past the junctions.
+        for (const { point, extensions } of step.junctions) {
+            for (const extension of extensions) {
+                for (const s of (await copies()).filter((c) => joins(c, point, extension))) {
+                    try {
+                        await sdk.DataModel.Segments.deleteSegment({ segmentId: s.id });
+                        logChange('cloneTrim', [s.id]);
+                    } catch (e) {
+                        console.warn(`[${SCRIPT_ID}] clonage : suppression impossible du prolongement ${s.id}`, e);
+                    }
+                }
+            }
+        }
+
+        const foreign = await foreignLinks();
+        if (foreign.length) return cancel(`copie connectée aux segments existants [${foreign.join(', ')}]`);
+
+        // Attributes of each original onto its piece.
+        const pieces = await copies();
+        for (const piece of pieces) {
+            const match = step.pieces.find(({ first, last }) => joins(piece, first, last));
+            if (!match) {
+                console.warn(`[${SCRIPT_ID}] clonage : la copie ${piece.id} ne correspond à aucun segment d'origine`);
+                continue;
+            }
+            await copySegmentAttributes(sources.get(match.sourceId), piece, !near(ends(piece)[0], match.first));
+        }
+
+        // Connections obtained: at each shared node, the copies ending there must share one node.
+        let connected = 0;
+        const points = [...step.cuts, ...step.junctions.map((j) => j.point)];
+        const final = await copies();
+        for (const point of points) {
+            const nodeIds = new Set();
+            for (const s of final) {
+                const [p, q] = ends(s);
+                if (near(p, point)) nodeIds.add(s.fromNodeId);
+                if (near(q, point)) nodeIds.add(s.toNodeId);
+            }
+            if (nodeIds.size === 1) connected++;
+            else console.warn(`[${SCRIPT_ID}] clonage : copies non connectées en [${point.map((x) => x.toFixed(7)).join(', ')}] (nœuds ${[...nodeIds].join(', ')})`);
+        }
+        step.created = final.map((s) => s.id);
+        console.log(`[${SCRIPT_ID}] clonage : ${final.length} copie(s) [${step.created.join(', ')}], ${connected}/${points.length} connexion(s) entre copies`);
+    }
+
+    /**
+     * Copies road type, direction, elevation, flags, speed limits and street/city of `source` onto the new segment
+     * `copy`; `reversed` when the copy runs the other way (direction and speed limits swapped).
+     */
+    async function copySegmentAttributes(source, copy, reversed) {
+        const directionOf = (s) => (s.isTwoWay ? 'TWO_WAY' : s.isAtoB ? 'A_TO_B' : s.isBtoA ? 'B_TO_A' : null);
+        const swap = { A_TO_B: 'B_TO_A', B_TO_A: 'A_TO_B', TWO_WAY: 'TWO_WAY' };
+        const direction = reversed ? swap[directionOf(source)] ?? null : directionOf(source);
+        const [fwd, rev] = reversed ? [source.revSpeedLimit, source.fwdSpeedLimit] : [source.fwdSpeedLimit, source.revSpeedLimit];
+        // updateSegment fails when nothing changes: only the attributes that differ.
+        const changes = {};
+        if (source.roadType !== copy.roadType) changes.roadType = source.roadType;
+        if (direction && direction !== directionOf(copy)) changes.direction = direction;
+        if (source.elevationLevel != null && source.elevationLevel !== copy.elevationLevel) changes.elevationLevel = source.elevationLevel;
+        const flags = {};
+        for (const flag of ['unpaved', 'tunnel', 'nearbyHOV', 'headlights']) {
+            if (source.flagAttributes?.[flag] != null && !!source.flagAttributes[flag] !== !!copy.flagAttributes?.[flag]) flags[flag] = !!source.flagAttributes[flag];
+        }
+        if (Object.keys(flags).length) changes.flagAttributes = flags;
+        if (fwd != null && fwd !== copy.fwdSpeedLimit) changes.fwdSpeedLimit = fwd;
+        if (rev != null && rev !== copy.revSpeedLimit) changes.revSpeedLimit = rev;
+        if (Object.keys(changes).length) {
+            try {
+                await sdk.DataModel.Segments.updateSegment({ segmentId: copy.id, ...changes });
+                logChange('cloneAttributes', [copy.id]);
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] clonage : attributs non copiés sur ${copy.id}`, changes, e);
+            }
+        }
+        if (source.primaryStreetId != null) {
+            try {
+                await sdk.DataModel.Segments.updateAddress({
+                    segmentId: copy.id,
+                    addressData: { primaryStreetId: source.primaryStreetId, alternateStreetIds: [...(source.alternateStreetIds ?? [])] },
+                });
+                logChange('cloneAddress', [copy.id]);
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] clonage : adresse non copiée sur ${copy.id}`, e);
+            }
+        }
+    }
+
+    /**
      * Plans the shift of the selection (read-only): every selected segment, its shape points and its end nodes move
      * by `shift.east`/`shift.north` meters (local equirectangular projection, the map is north up). When one of their
      * nodes belongs to a roundabout, the whole roundabout is added to the moved segments (`roundaboutSegmentIds`). Unselected
@@ -3193,6 +3606,15 @@
                 Object.assign(plan.steps.get('align'), { moves: result.moves, perId: result.perId, chain: result.chain });
             }
         }
+        if (checked('clone')) {
+            const result = await planClone(sim, deleted);
+            if (result.refusal) plan.refusal = result.refusal;
+            else if (result.ids.length) {
+                add('clone', result.ids, result.ids.length);
+                const { offset, chains, cuts, junctions, pieces } = result;
+                Object.assign(plan.steps.get('clone'), { offset, chains, cuts, junctions, pieces });
+            }
+        }
         for (const key of MOVE_ACTIONS.filter(checked)) {
             const result = await planMoveAction(sim, deleted, key, options);
             if (result.refusal) plan.refusal = result.refusal;
@@ -3215,7 +3637,8 @@
         const pending = pendingEdits.get(plan.countryKey) ?? new Set();
         const keys = new Set();
         for (const [kind, { ids, moves }] of plan.steps) {
-            for (const id of ids) if (kind !== 'delete' || id >= 0) keys.add(`s${id}`);
+            // A copy is a new object: counted once per original (key c<id>), the original is not modified.
+            for (const id of ids) if (kind === 'clone') keys.add(`c${id}`); else if (kind !== 'delete' || id >= 0) keys.add(`s${id}`);
             for (const { nodeId } of moves ?? []) keys.add(`n${nodeId}`);
         }
         plan.estimate = [...keys].filter((k) => !pending.has(k)).length + 2 * (plan.steps.get('merge')?.extra ?? 0);
@@ -3251,6 +3674,11 @@
                 for (const line of result.log) console.log(`${tag} align: ${line}`);
                 if (!result.ids.length) console.log(`${tag} align: nothing to do, already straight and aligned`);
             }
+        }
+        if (actions.has('clone')) {
+            const result = await planClone(sim, deleted);
+            if (result.refusal) console.log(`${tag} clone: refused (${result.why})`);
+            else for (const line of result.log) console.log(`${tag} clone: ${line}`);
         }
         for (const key of MOVE_ACTIONS.filter((k) => actions.has(k))) {
             const result = await planMoveAction(sim, deleted, key, options);
@@ -3422,6 +3850,10 @@
                 }
                 continue;
             }
+            if (kind === 'clone') {
+                for (const id of step.ids) push(id, describe.clone(step.offset.distance, t('shiftArrow')[step.offset.dir]));
+                continue;
+            }
             if (MOVE_ACTIONS.includes(kind)) {
                 const { op } = step;
                 const wholeText = kind === 'shift' ? describe.shift(op.distance, t('shiftArrow')[op.dir])
@@ -3490,6 +3922,7 @@
             ['twoWay', setTwoWay],
             ['straighten', straightenSegments],
             ['align', alignSegments],
+            ['clone', cloneSegments],
             ['shift', moveSegments],
             ['rotate', moveSegments],
             ['resize', moveSegments],
@@ -3510,7 +3943,10 @@
             const actions = [...runLog.values()].reduce((sum, e) => sum + e.actions, 0);
             runLog = null;
             hideReport();
-            await restoreSelection(selectedBefore, idsBefore);
+            // After a clone, the copies are selected (ready to be shifted); otherwise the selection is restored.
+            const copies = plan.steps.get('clone')?.created ?? [];
+            if (copies.length) await selectSegments(copies);
+            else await restoreSelection(selectedBefore, idsBefore);
             if (quotaBlocked) showToast(t('appliedStopped', actions), 6000);
             else showToast(t('appliedDone', actions), 4000);
             cleanRunning = false;
@@ -3524,6 +3960,15 @@
         const selection = await sdk.Editing.getSelection();
         if (!selection || String(selection.objectType).toLowerCase() !== 'segment') return [];
         return [...(selection.ids ?? [])];
+    }
+
+    /** Selects the given segments (a failure is only logged). */
+    async function selectSegments(ids) {
+        try {
+            await sdk.Editing.setSelection({ selection: { ids, objectType: 'segment' } });
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] selection not set`, e);
+        }
     }
 
     /**
