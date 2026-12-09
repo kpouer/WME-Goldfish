@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.28.1
+// @version      0.28.2
 // @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
@@ -2411,50 +2411,66 @@
     }
 
     /**
-     * Applies `apply(segment, id)` to each planned unsaved segment (an existing segment is never modified here);
-     * `apply` returns false if there is nothing to do.
+     * Attribute actions, on unsaved segments only (an existing segment is never modified by them), applied in
+     * this order. Each one is described once and used everywhere:
+     * - `needs(seg)`: the segment must change (plan, debug explanation and re-check before writing);
+     * - `simulate(seg)`: its attributes after the write, for the simulated copies read by the later steps;
+     * - `write(segmentId)`: the SDK call;
+     * - `describe(change, seg, typeName)`: the summary text (`change` = the translated `change` messages);
+     * - `changed(seg)` / `untouched`: the debug explanation (English, console only).
      */
-    async function updateUnsaved(label, plannedIds, apply) {
-        const ids = plannedIds.filter((id) => id < 0);
+    const ATTRIBUTE_ACTIONS = {
+        roadType: {
+            needs: (s) => s.roadType !== STREET_ROAD_TYPE,
+            simulate: () => ({ roadType: STREET_ROAD_TYPE }),
+            write: (segmentId) => sdk.DataModel.Segments.updateSegment({ segmentId, roadType: STREET_ROAD_TYPE }),
+            describe: (change, s, typeName) => change.roadType(typeName(s?.roadType), typeName(STREET_ROAD_TYPE)),
+            changed: (s) => `road type ${s.roadType} -> Street (${STREET_ROAD_TYPE})`,
+            untouched: 'already Street',
+        },
+        unpaved: {
+            needs: (s) => Boolean(s.flagAttributes?.unpaved),
+            simulate: (s) => ({ flagAttributes: { ...s.flagAttributes, unpaved: false } }),
+            write: (segmentId) => sdk.DataModel.Segments.updateSegment({ segmentId, flagAttributes: { unpaved: false } }),
+            describe: (change) => change.unpaved(),
+            changed: () => '"unpaved" flag removed',
+            untouched: 'not flagged unpaved',
+        },
+        twoWay: {
+            needs: (s) => !s.isTwoWay,
+            simulate: () => ({ isTwoWay: true }),
+            write: (segmentId) => sdk.DataModel.Segments.updateDirection({ segmentId, direction: 'TWO_WAY' }),
+            describe: (change) => change.twoWay(),
+            changed: () => 'set to two-way',
+            untouched: 'already two-way',
+        },
+    };
+
+    /** True if `key` is one of the ATTRIBUTE_ACTIONS. */
+    function isAttributeAction(key) {
+        return Object.hasOwn(ATTRIBUTE_ACTIONS, key);
+    }
+
+    /** Applies the attribute action `key` to its planned unsaved segments, each one re-checked before writing. */
+    async function applyAttributeAction(key, { ids }) {
+        const action = ATTRIBUTE_ACTIONS[key];
+        const targets = ids.filter((id) => id < 0);
         let done = 0;
-        for (const id of ids) {
+        for (const id of targets) {
             if (quotaBlocked) break;
             try {
-                const segment = await sdk.DataModel.Segments.getById({ segmentId: id });
-                if (segment && (await apply(segment, id)) !== false) done++;
+                const segment = await segmentById(id);
+                // updateSegment fails (InvalidStateError) when nothing changes: avoid it.
+                if (!segment || !action.needs(segment)) continue;
+                if (!reserveEdits([`s${id}`])) break;
+                await action.write(id);
+                logChange(key, [id]);
+                done++;
             } catch (e) {
-                console.warn(`[${SCRIPT_ID}] ${label} impossible pour le segment ${id}`, e);
+                console.warn(`[${SCRIPT_ID}] ${key}: segment ${id} could not be updated`, e);
             }
         }
-        console.log(`[${SCRIPT_ID}] ${label} : ${done}/${ids.length} segment(s) modifié(s)`);
-    }
-
-    function setRoadTypeStreet({ ids }) {
-        // updateSegment fails (InvalidStateError) when nothing changes: avoid it.
-        return updateUnsaved('type Street', ids, async (segment, id) => {
-            if (segment.roadType === STREET_ROAD_TYPE) return false;
-            if (!reserveEdits([`s${id}`])) return false;
-            await sdk.DataModel.Segments.updateSegment({ segmentId: id, roadType: STREET_ROAD_TYPE });
-            logChange('roadType', [id]);
-        });
-    }
-
-    function removeUnpaved({ ids }) {
-        return updateUnsaved('non bitumé', ids, async (segment, id) => {
-            if (!segment.flagAttributes?.unpaved) return false;
-            if (!reserveEdits([`s${id}`])) return false;
-            await sdk.DataModel.Segments.updateSegment({ segmentId: id, flagAttributes: { unpaved: false } });
-            logChange('unpaved', [id]);
-        });
-    }
-
-    function setTwoWay({ ids }) {
-        return updateUnsaved('double sens', ids, async (segment, id) => {
-            if (segment.isTwoWay) return false;
-            if (!reserveEdits([`s${id}`])) return false;
-            await sdk.DataModel.Segments.updateDirection({ segmentId: id, direction: 'TWO_WAY' });
-            logChange('twoWay', [id]);
-        });
+        console.log(`[${SCRIPT_ID}] ${key}: ${done}/${targets.length} segment(s) updated`);
     }
 
     /**
@@ -3523,20 +3539,11 @@
             for (const id of ids) patch(id, { primaryStreetId: emptyId ?? 'goldfish-none' });
             add('clean', ids);
         }
-        if (checked('roadType')) {
-            const ids = unsaved().filter((s) => s.roadType !== STREET_ROAD_TYPE).map((s) => s.id);
-            for (const id of ids) patch(id, { roadType: STREET_ROAD_TYPE });
-            add('roadType', ids);
-        }
-        if (checked('unpaved')) {
-            const ids = unsaved().filter((s) => s.flagAttributes?.unpaved).map((s) => s.id);
-            for (const id of ids) patch(id, { flagAttributes: { ...sim.get(id).flagAttributes, unpaved: false } });
-            add('unpaved', ids);
-        }
-        if (checked('twoWay')) {
-            const ids = unsaved().filter((s) => !s.isTwoWay).map((s) => s.id);
-            for (const id of ids) patch(id, { isTwoWay: true });
-            add('twoWay', ids);
+        for (const [key, action] of Object.entries(ATTRIBUTE_ACTIONS)) {
+            if (!checked(key)) continue;
+            const ids = unsaved().filter(action.needs).map((s) => s.id);
+            for (const id of ids) patch(id, action.simulate(sim.get(id)));
+            add(key, ids);
         }
         if (checked('geometry')) {
             // Saved segments are limited to those visible on screen (even when selected); unsaved ones are not.
@@ -3704,19 +3711,16 @@
                     continue;
                 }
                 if (wasDeleted) { log(action, 'ignored: the segment is deleted by the delete step'); continue; }
-                if (action === 'clean' || action === 'roadType' || action === 'unpaved' || action === 'twoWay') {
+                if (action === 'clean' || isAttributeAction(action)) {
                     if (saved) { log(action, 'untouched: saved segment (this action only edits unsaved ones)'); continue; }
                     if (action === 'clean') {
                         const address = await readAddress(id);
                         if (!address) log(action, 'untouched: address cannot be read');
                         else if (isEmptyAddress(address)) log(action, 'untouched: already "None" street and "None" city');
                         else log(action, `set to "None": current street "${address.street?.name ?? ''}", city "${address.city?.name ?? ''}"`);
-                    } else if (action === 'roadType') {
-                        log(action, seg.roadType === STREET_ROAD_TYPE ? 'untouched: already Street' : `changed: road type ${seg.roadType} -> Street (${STREET_ROAD_TYPE})`);
-                    } else if (action === 'unpaved') {
-                        log(action, seg.flagAttributes?.unpaved ? 'changed: "unpaved" flag removed' : 'untouched: not flagged unpaved');
                     } else {
-                        log(action, seg.isTwoWay ? 'untouched: already two-way' : 'changed: set to two-way');
+                        const { needs, changed, untouched } = ATTRIBUTE_ACTIONS[action];
+                        log(action, needs(seg) ? `changed: ${changed(seg)}` : `untouched: ${untouched}`);
                     }
                     continue;
                 }
@@ -3876,7 +3880,7 @@
             for (const id of new Set(step.ids)) {
                 const seg = original.get(id);
                 if (kind === 'clean') push(id, describe.clean(await nameOf(id)));
-                else if (kind === 'roadType') push(id, describe.roadType(typeName(seg?.roadType), typeName(STREET_ROAD_TYPE)));
+                else if (isAttributeAction(kind)) push(id, ATTRIBUTE_ACTIONS[kind].describe(describe, seg, typeName));
                 else if (kind === 'geometry' || kind === 'straighten') {
                     const { before, after } = step.perId?.get(id) ?? {};
                     push(id, describe[kind](before ?? '?', after ?? '?'));
@@ -3919,9 +3923,7 @@
         const steps = [
             ['delete', deleteShortSegments],
             ['clean', cleanNewSegments],
-            ['roadType', setRoadTypeStreet],
-            ['unpaved', removeUnpaved],
-            ['twoWay', setTwoWay],
+            ...Object.keys(ATTRIBUTE_ACTIONS).map((key) => [key, (step) => applyAttributeAction(key, step)]),
             ['straighten', straightenSegments],
             ['align', alignSegments],
             ['clone', cloneSegments],
