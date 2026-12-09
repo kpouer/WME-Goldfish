@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.21.0
-// @description  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, doglegs under 5 m near nodes removed, larger micro-doglegs kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
-// @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de 1 m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de 1 m de la ligne, doglegs de moins de 5 m près des nœuds supprimés, micro-doglegs plus grands conservés). Seules la simplification et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route (une fusion ne fait que remplacer des segments par un seul) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).
-// @description:en  Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than 1 m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than 1 m off the line, doglegs under 5 m near nodes removed, larger micro-doglegs kept). Only the simplification and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).
+// @version      0.23.0
+// @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
+// @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
+// @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @author       kpouer
 // @license      MIT
 // @match        https://www.waze.com/editor*
@@ -12,10 +12,14 @@
 // @match        https://beta.waze.com/editor*
 // @match        https://beta.waze.com/*/editor*
 // @exclude      https://www.waze.com/user/editor*
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
+// @grant        unsafeWindow
+// @connect      greasyfork.org
+// @connect      api.greasyfork.org
 // ==/UserScript==
 
-/* global getWmeSdk, GM_info */
+/* global GM_info, GM_xmlhttpRequest, GM, unsafeWindow */
 
 (function () {
     'use strict';
@@ -23,9 +27,18 @@
     const SCRIPT_ID = 'wme-goldfish';
     const SCRIPT_NAME = 'Goldfish';
     const SCRIPT_VERSION = typeof GM_info !== 'undefined' ? GM_info.script.version : '?';
+    /** Page window: the script runs in the manager's sandbox (GM grants), WME globals live on the page. */
+    const pageWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    /** Published version on Greasy Fork (JSON API; WME's CSP blocks fetch, so GM_xmlhttpRequest + @connect). */
+    const GREASYFORK_API_URL = 'https://api.greasyfork.org/scripts/609887.json';
+    const GREASYFORK_PAGE_URL = 'https://greasyfork.org/scripts/609887-wme-goldfish';
+    const VERSION_CHECK_INTERVAL_MS = 6 * 3600 * 1000;
     const LAYER_NAME = 'goldfish-short-segments';
     const UNCONNECTED_LAYER_NAME = 'goldfish-unconnected-segments';
     const HALO_LAYER_NAME = 'goldfish-planned-segments';
+    const GOOGLE_SUGGESTION_LAYER_NAME = 'goldfish-google-suggestions';
+    const GOOGLE_SUGGESTION_COLOR = '#00c853'; // green halo of the Google segment suggestions above Street
+    const GOOGLE_ACCOUNT_PATTERN = /google/i;   // author account of the suggestions to highlight
     const DEFAULT_HALO_COLOR = '#00c853'; // green halo of the segments the summary plans to modify
     const NEAR_DISTANCE_M = 5;    // an unconnected node is only reported if a segment is closer than this
     // Road types (WME ids) whose unconnected nodes are reported at any distance: Primary Street, Freeway,
@@ -34,6 +47,8 @@
     const MAX_LENGTH_M = 1;        // segments strictly shorter than 1 m
     const REFRESH_DELAY_MS = 250;  // refresh debounce
     const STREET_ROAD_TYPE = 1;    // WME id of the "Street" road type
+    // Road types (WME ids) above Street: Primary Street, Freeway, Ramp, Major Highway, Minor Highway.
+    const ABOVE_STREET_ROAD_TYPES = new Set([2, 3, 4, 6, 7]);
     const EARTH_RADIUS_M = 6371008.8;
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
@@ -113,6 +128,8 @@
     let shortSegments = [];
     /** Unconnected nodes of the segments */
     let unconnectedNodes = [];
+    /** Open segment-creation suggestions from a Google account, above Street: [{ id, roadType, geometry }] */
+    let googleSuggestions = [];
 
     // ---------------------------------------------------------------- init
 
@@ -151,9 +168,22 @@
             planQuotaOver: (n, left) => `Environ ${n} édition(s) scriptée(s) pour ${left} restante(s) dans l'heure : l'exécution s'arrêtera au plafond`,
             planQuotaNone: (n) => `Environ ${n} édition(s) scriptée(s) (pas de plafond dans ce pays)`,
             planStale: 'Goldfish : la carte a changé, résumé mis à jour',
+            versionOutdated: (latest) => `Goldfish v${SCRIPT_VERSION} : la version v${latest} est disponible sur Greasy Fork`,
+            versionAhead: (latest) => `Goldfish v${SCRIPT_VERSION} : plus récente que la version publiée (v${latest})`,
+            versionCurrent: () => `Goldfish v${SCRIPT_VERSION} : à jour`,
+            updateButton: (latest) => `Mettre à jour vers la v${latest} (ouvre l'installation depuis Greasy Fork)`,
             settingsHalo: 'Couleur du halo des segments à modifier',
             settingsHaloReset: 'Couleur par défaut',
             settingsDebug: 'Mode debug : expliquer dans la console pourquoi les segments sélectionnés sont modifiés, fusionnés ou non',
+            shortcutsTitle: 'Raccourcis clavier',
+            shortcut_clean: 'Lancer le poisson (résumé des actions cochées)',
+            shortcut_straighten: 'Rendre rectilignes les segments sélectionnés',
+            shortcutNone: 'Aucun',
+            shortcutPress: 'Appuyez…',
+            shortcutHelp: 'Cliquer puis appuyer sur la combinaison de touches (Échap : annuler, Retour arrière : retirer)',
+            shortcutClear: 'Retirer le raccourci',
+            shortcutReset: (keys) => `Raccourci par défaut (${keys})`,
+            shortcutTaken: (keys) => `${keys} est déjà utilisé`,
             delete: `Supprimer les segments non enregistrés < ${MAX_LENGTH_M} m`,
             clean: 'Nettoyer les segments non enregistrés (sans nom, sans ville)',
             roadType: 'Type Street (segments non enregistrés)',
@@ -213,9 +243,22 @@
             planQuotaOver: (n, left) => `About ${n} scripted edit(s) for ${left} left this hour: the run will stop at the cap`,
             planQuotaNone: (n) => `About ${n} scripted edit(s) (no cap in this country)`,
             planStale: 'Goldfish: the map changed, summary updated',
+            versionOutdated: (latest) => `Goldfish v${SCRIPT_VERSION}: version v${latest} is available on Greasy Fork`,
+            versionAhead: (latest) => `Goldfish v${SCRIPT_VERSION}: newer than the published version (v${latest})`,
+            versionCurrent: () => `Goldfish v${SCRIPT_VERSION}: up to date`,
+            updateButton: (latest) => `Update to v${latest} (opens the install from Greasy Fork)`,
             settingsHalo: 'Halo color of the segments to be modified',
             settingsHaloReset: 'Default color',
             settingsDebug: 'Debug mode: explain in the console why the selected segments are changed, merged or not',
+            shortcutsTitle: 'Keyboard shortcuts',
+            shortcut_clean: 'Run the fish (summary of the checked actions)',
+            shortcut_straighten: 'Straighten the selected segments',
+            shortcutNone: 'None',
+            shortcutPress: 'Press keys…',
+            shortcutHelp: 'Click, then press the key combination (Escape: cancel, Backspace: remove)',
+            shortcutClear: 'Remove the shortcut',
+            shortcutReset: (keys) => `Default shortcut (${keys})`,
+            shortcutTaken: (keys) => `${keys} is already in use`,
             delete: `Delete unsaved segments < ${MAX_LENGTH_M} m`,
             clean: 'Clean unsaved segments (no name, no city)',
             roadType: 'Street type (unsaved segments)',
@@ -257,15 +300,29 @@
         lang = code.startsWith('fr') ? 'fr' : 'en';
     }
 
-    window.SDK_INITIALIZED.then(() => {
-        sdk = getWmeSdk({ scriptId: SCRIPT_ID, scriptName: SCRIPT_NAME, mode: 'async' });
+    pageWindow.SDK_INITIALIZED.then(() => {
+        sdk = pageWindow.getWmeSdk({ scriptId: SCRIPT_ID, scriptName: SCRIPT_NAME, mode: 'async' });
         sdk.Events.once({ eventName: 'wme-ready' }).then(init);
     });
 
     async function init() {
         detectLang();
         await refreshUserInfo();
-        // Added first so that the red circles are drawn above the halo.
+        // Added first so that the other highlights are drawn above it.
+        await sdk.Map.addLayer({
+            layerName: GOOGLE_SUGGESTION_LAYER_NAME,
+            styleRules: [{
+                style: {
+                    strokeColor: GOOGLE_SUGGESTION_COLOR,
+                    strokeOpacity: 0.6,
+                    strokeWidth: 14,
+                    strokeLinecap: 'round',
+                    fillOpacity: 0,
+                    pointRadius: 0,
+                },
+            }],
+        });
+        // Added before the circles so that the red circles are drawn above the halo.
         await addHaloLayer();
         await sdk.Map.addLayer({
             layerName: LAYER_NAME,
@@ -293,8 +350,11 @@
                 },
             }],
         });
+        registerShortcuts();
         await registerScriptTab();
         createToolbar();
+        checkPublishedVersion();
+        setInterval(checkPublishedVersion, VERSION_CHECK_INTERVAL_MS);
         registerEvents();
         // Display only: old edits leave the one-hour window, or another tab saved them.
         setInterval(() => {
@@ -377,6 +437,161 @@
         return row;
     }
 
+    /**
+     * Keyboard shortcuts (WME SDK format: optional modifiers A = Alt, C = Ctrl/Cmd, S = Shift, then `+`,
+     * then one alphanumeric character or a keycode, e.g. '1', 'C+3', 'AS+32'). Default keys are only
+     * used when no other shortcut already takes them; the user can change them in the "Scripts" tab.
+     */
+    const SHORTCUTS = {
+        clean: { defaultKeys: '1', run: () => runClean() },
+        straighten: { defaultKeys: '2', run: () => runStraighten() },
+    };
+    /** Keys currently registered by this script: shortcut key -> SDK keys (null if none). */
+    const shortcutKeys = {};
+
+    const shortcutId = (key) => `${SCRIPT_ID}-${key}`;
+
+    /** Keys saved in the prefs for a shortcut: undefined if never set, null if explicitly cleared. */
+    function savedShortcutKeys(key) {
+        return loadPrefs().shortcuts?.[key];
+    }
+
+    /** True if the combination is taken by any shortcut (WME's or another script's). */
+    function keysInUse(keys) {
+        try {
+            return sdk.Shortcuts.areShortcutKeysInUse({ shortcutKeys: keys });
+        } catch (e) {
+            return true;
+        }
+    }
+
+    /**
+     * Registers a shortcut with `keys` (null: no key, nothing registered). Returns false, registering
+     * nothing, if the keys are already taken or the SDK refuses them.
+     */
+    function registerShortcut(key, keys) {
+        try {
+            if (sdk.Shortcuts.isShortcutRegistered({ shortcutId: shortcutId(key) })) {
+                sdk.Shortcuts.deleteShortcut({ shortcutId: shortcutId(key) });
+            }
+        } catch (e) { /* not registered */ }
+        shortcutKeys[key] = null;
+        if (!keys) return true;
+        if (keysInUse(keys)) return false;
+        try {
+            sdk.Shortcuts.createShortcut({
+                shortcutId: shortcutId(key),
+                description: `${SCRIPT_NAME}: ${t(`shortcut_${key}`)}`,
+                shortcutKeys: keys,
+                callback: () => {
+                    if (!isModal()) SHORTCUTS[key].run();
+                },
+            });
+            shortcutKeys[key] = keys;
+            return true;
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] raccourci ${keys} refusé`, e);
+            return false;
+        }
+    }
+
+    /** Registers every shortcut: saved keys, otherwise the default keys if they are free. */
+    function registerShortcuts() {
+        for (const [key, { defaultKeys }] of Object.entries(SHORTCUTS)) {
+            const saved = savedShortcutKeys(key);
+            registerShortcut(key, saved === undefined ? defaultKeys : saved);
+        }
+    }
+
+    /** SDK keys of a keydown event (null for a lone modifier). */
+    function eventShortcutKeys(e) {
+        if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return null;
+        const mods = `${e.altKey ? 'A' : ''}${e.ctrlKey || e.metaKey ? 'C' : ''}${e.shiftKey ? 'S' : ''}`;
+        const char = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3)
+            : /^Digit\d$/.test(e.code) ? e.code.slice(5) : String(e.keyCode);
+        return mods ? `${mods}+${char}` : char;
+    }
+
+    /** Readable form of SDK keys ('CS+K' -> 'Ctrl+Shift+K', 'A+32' -> 'Alt+Space'). */
+    function formatShortcutKeys(keys) {
+        if (!keys) return t('shortcutNone');
+        const [mods, char] = keys.includes('+') ? keys.split('+') : ['', keys];
+        const names = { A: 'Alt', C: 'Ctrl', S: 'Shift' };
+        const special = { 32: 'Space', 13: 'Enter', 8: '⌫', 46: 'Del', 37: '←', 38: '↑', 39: '→', 40: '↓' };
+        let label = char;
+        if (/^\d{2,3}$/.test(char)) {
+            const code = Number(char);
+            label = special[code] ?? (code >= 112 && code <= 123 ? `F${code - 111}`
+                : code >= 96 && code <= 105 ? `Num${code - 96}` : `#${code}`);
+        }
+        return [...mods].map((m) => names[m]).concat(label).join('+');
+    }
+
+    /** Settings of the "Scripts" tab: one row per shortcut, the field records the next key combination. */
+    function createShortcutSetting(key) {
+        const row = document.createElement('div');
+        Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: '6px', margin: '6px 0' });
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.readOnly = true;
+        input.placeholder = t('shortcutPress');
+        input.title = t('shortcutHelp');
+        Object.assign(input.style, { width: '110px', textAlign: 'center', cursor: 'pointer' });
+        const message = document.createElement('span');
+        Object.assign(message.style, { color: 'var(--gf-danger, #c62828)', fontSize: '11px' });
+        const show = () => {
+            input.value = formatShortcutKeys(shortcutKeys[key]);
+        };
+        const apply = (keys) => {
+            const previous = shortcutKeys[key];
+            if (keys && keys === previous) {
+                message.textContent = '';
+            } else if (registerShortcut(key, keys)) {
+                savePrefs({ ...loadPrefs(), shortcuts: { ...loadPrefs().shortcuts, [key]: keys } });
+                message.textContent = '';
+            } else {
+                registerShortcut(key, previous);
+                message.textContent = t('shortcutTaken', formatShortcutKeys(keys));
+            }
+            show();
+            input.blur();
+        };
+        input.addEventListener('focus', () => {
+            input.value = '';
+            message.textContent = '';
+        });
+        input.addEventListener('blur', show);
+        input.addEventListener('keydown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.key === 'Escape' || e.key === 'Tab') {
+                input.blur();
+                return;
+            }
+            if ((e.key === 'Backspace' || e.key === 'Delete') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+                apply(null);
+                return;
+            }
+            const keys = eventShortcutKeys(e);
+            if (keys) apply(keys);
+        });
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.textContent = '✕';
+        clear.title = t('shortcutClear');
+        clear.addEventListener('click', () => apply(null));
+        const reset = document.createElement('button');
+        reset.type = 'button';
+        reset.textContent = '↺';
+        reset.title = t('shortcutReset', SHORTCUTS[key].defaultKeys);
+        reset.addEventListener('click', () => apply(SHORTCUTS[key].defaultKeys));
+        show();
+        const label = document.createElement('span');
+        label.textContent = t(`shortcut_${key}`);
+        row.append(input, clear, reset, label, message);
+        return row;
+    }
+
     /** WME "Scripts" tab: script name, version and settings. */
     async function registerScriptTab() {
         try {
@@ -391,7 +606,10 @@
             title.textContent = `${SCRIPT_NAME} v${SCRIPT_VERSION}`;
             const desc = document.createElement('p');
             desc.textContent = t('tabDesc', MAX_LENGTH_M);
-            tabPane.append(title, desc, createHaloSetting(), createDebugSetting());
+            const shortcutsTitle = document.createElement('h5');
+            shortcutsTitle.textContent = t('shortcutsTitle');
+            tabPane.append(title, desc, createHaloSetting(), createDebugSetting(), shortcutsTitle,
+                ...Object.keys(SHORTCUTS).map(createShortcutSetting));
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] impossible d'enregistrer l'onglet Scripts`, e);
         }
@@ -482,7 +700,49 @@
         return [(lon1 + lon2) / 2, (lat1 + lat2) / 2];
     }
 
+    /**
+     * Open segment-creation suggestions whose author account contains "Google" and whose road type is
+     * above Street (read-only). The SDK SegmentSuggestion has neither the road type nor the author:
+     * both are read from the WME model (`roadType`, `updatedBy` user id -> `userName`).
+     */
+    function findGoogleSuggestions() {
+        let suggestions;
+        try {
+            suggestions = sdk.DataModel.SegmentSuggestions.getAll();
+        } catch (e) {
+            return [];
+        }
+        const result = [];
+        for (const suggestion of suggestions) {
+            if (suggestion.status !== 'OPEN' || suggestion.segmentId != null) continue;
+            let attributes;
+            let userName;
+            try {
+                attributes = pageWindow.W.model.segmentSuggestions.getObjectById(suggestion.id)?.attributes;
+                userName = pageWindow.W.model.users.getObjectById(attributes?.updatedBy ?? attributes?.createdBy)?.attributes?.userName;
+            } catch (e) {
+                continue;
+            }
+            if (!attributes || !ABOVE_STREET_ROAD_TYPES.has(attributes.roadType)) continue;
+            if (!GOOGLE_ACCOUNT_PATTERN.test(userName ?? '')) continue;
+            result.push({ id: suggestion.id, roadType: attributes.roadType, geometry: suggestion.geometry });
+        }
+        return result;
+    }
+
     async function drawHighlights() {
+        await sdk.Map.removeAllFeaturesFromLayer({ layerName: GOOGLE_SUGGESTION_LAYER_NAME });
+        if (googleSuggestions.length) {
+            await sdk.Map.addFeaturesToLayer({
+                layerName: GOOGLE_SUGGESTION_LAYER_NAME,
+                features: googleSuggestions.map(({ id, roadType, geometry }) => ({
+                    type: 'Feature',
+                    id: `goldfish-suggestion-${id}`,
+                    geometry,
+                    properties: { suggestionId: id, roadType },
+                })),
+            });
+        }
         await sdk.Map.removeAllFeaturesFromLayer({ layerName: UNCONNECTED_LAYER_NAME });
         for (const { id, geometry } of unconnectedNodes) {
             await sdk.Map.addFeatureToLayer({
@@ -783,6 +1043,7 @@
         options: { d: 'M4 6h8M16 6h4M4 12h2M10 12h10M4 18h11M19 18h1', dots: [[14, 6, 2], [8, 12, 2], [17, 18, 2]] },
         collapse: { d: 'M11 7l-5 5 5 5M18 7l-5 5 5 5' },
         expand: { d: 'M13 7l5 5-5 5M6 7l5 5-5 5' },
+        update: { d: 'M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14' },
         grip: { dots: [[9, 6, 1.6], [15, 6, 1.6], [9, 12, 1.6], [15, 12, 1.6], [9, 18, 1.6], [15, 18, 1.6]] },
     };
 
@@ -827,6 +1088,7 @@
     --gf-grip: #9aa0a6; --gf-grip-hover: #5f6368; --gf-th-bg: #f5f5f5; --gf-row-border: #eee;
     --gf-table-border: #e0e0e0; --gf-row-hover: #eef4fd; --gf-shadow: rgba(60,64,67,0.25);
     --gf-backdrop: rgba(0,0,0,0.15);
+    --gf-version-current: rgba(46,160,67,0.7); --gf-version-outdated: rgba(211,47,47,0.8); --gf-version-ahead: rgba(245,124,0,0.8);
 }
 :root.gf-dark {
     --gf-bg: #2b2f33; --gf-fg: #e8eaed; --gf-border: #4a4f55; --gf-border-strong: #5f6368;
@@ -873,6 +1135,11 @@
     display: inline-flex; align-items: center; height: 26px; padding: 0 1px; border-radius: 6px;
     color: var(--gf-grip); cursor: move; touch-action: none;
 }
+#${SCRIPT_ID}-toolbar.gf-version-current { box-shadow: 0 0 0 2px var(--gf-version-current), 0 0 6px 2px var(--gf-version-current); }
+#${SCRIPT_ID}-toolbar.gf-version-outdated { box-shadow: 0 0 0 2px var(--gf-version-outdated), 0 0 6px 2px var(--gf-version-outdated); }
+#${SCRIPT_ID}-toolbar.gf-version-ahead { box-shadow: 0 0 0 2px var(--gf-version-ahead), 0 0 6px 2px var(--gf-version-ahead); }
+#${SCRIPT_ID}-toolbar .gf-update { display: none; color: var(--gf-version-outdated); }
+#${SCRIPT_ID}-toolbar.gf-version-outdated .gf-update { display: inline-flex; }
 #${SCRIPT_ID}-toolbar .gf-grip:hover { color: var(--gf-grip-hover); background: var(--gf-chip-bg); }
 `;
 
@@ -953,6 +1220,70 @@
     /** Fish icon (inline SVG, served as a data URI to avoid HTML injection). */
     const FISH_ICON_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><g fill="#F37934"><path d="M240.835,288.625c-19.528,25.107-64.51,122.453-145.4,116.873c-80.901-5.579-89.27-58.583-89.27-58.583c13.948,0,69.015,22.068,75.603-22.828c8.684-59.159,90.377-62.252,90.377-62.252c-71.131-2.79-59.039-53.905-84.949-72.347C58.974,169.408,0,199.074,0,199.074c61.503-209.497,234.181,16.781,234.181,16.781c-13.21,10.377-21.59,21.862-21.59,33.954C212.591,263.822,223.847,277.022,240.835,288.625z"/><path d="M428.437,179.378c-14.969-6.111-31.88-9.997-50.67-9.997c-23.305,0-66.008,9.52-102.632,24.89c-41.444-46.708,4.982-63.815,13.981-63.945c17.596-0.25,43.321,0,97.02-20.928C439.834,88.48,428.437,179.378,428.437,179.378z"/><path d="M429.368,367.453c-24.999,18.138-117.351,11.875-116.58-2.725c1.042-19.81,9.965-31.783,19.549-40.586c17.161,3.929,32.673,6.09,43.777,6.09c23.023,0,43.224-5.84,60.483-14.437C442.437,324.305,453.422,346.091,429.368,367.453z"/></g><path fill="#FBA026" d="M512,249.803c0,0-25.313,45.308-73.4,69.243c-17.27,8.608-37.471,14.448-60.494,14.448c-46.22,0-168.77-37.471-168.77-83.69c0-22.914,30.133-43.68,66.138-58.789c36.624-15.37,79.327-24.89,102.632-24.89c18.79,0,35.701,3.886,50.67,9.997C483.235,198.319,512,249.803,512,249.803z"/><g fill="#F37934"><path d="M512,249.803c0,0-25.313,45.308-73.4,69.243h-0.011c-12.841-7.077-36.602-28.515-36.602-69.243s16.89-63.023,26.79-73.682C483.235,198.319,512,249.803,512,249.803z"/><path d="M363.809,226.055c-11.89,0-21.528-9.639-21.528-21.528c0-11.89,9.639-21.528,21.528-21.528V226.055z"/><path d="M363.809,269.113c-11.89,0-21.528-9.639-21.528-21.528c0-11.89,9.639-21.528,21.528-21.528V269.113z"/><path d="M363.809,312.169c-11.89,0-21.528-9.639-21.528-21.528c0-11.89,9.639-21.528,21.528-21.528V312.169z"/><path d="M304.107,233.808c-7.608,0-13.777-6.168-13.777-13.777c0-7.609,6.168-13.777,13.777-13.777V233.808z"/><path d="M304.107,261.361c-7.608,0-13.777-6.168-13.777-13.777c0-7.608,6.168-13.777,13.777-13.777V261.361z"/><path d="M304.107,288.913c-7.608,0-13.777-6.168-13.777-13.777c0-7.608,6.168-13.777,13.777-13.777V288.913z"/></g><circle fill="#CA463D" cx="446.229" cy="238.903" r="8.684"/></svg>')}`;
 
+    let updateButton = null;
+    /** Install URL of the published version (the manager offers the update when it is opened). */
+    let updateUrl = GREASYFORK_PAGE_URL;
+
+    /** Compares two dotted versions numerically: < 0 when a is older than b. */
+    function compareVersions(a, b) {
+        const pa = String(a).split('.').map((x) => parseInt(x, 10) || 0);
+        const pb = String(b).split('.').map((x) => parseInt(x, 10) || 0);
+        for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+            const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+            if (d) return d;
+        }
+        return 0;
+    }
+
+    /** GET of a JSON document through the userscript manager (not subject to WME's CSP). */
+    function fetchJson(url) {
+        return new Promise((resolve, reject) => {
+            const request = typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest
+                : (typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function' ? GM.xmlHttpRequest : null);
+            if (!request) {
+                reject(new Error('no GM_xmlhttpRequest'));
+                return;
+            }
+            request({
+                method: 'GET',
+                url,
+                headers: { Accept: 'application/json' },
+                timeout: 15000,
+                onload: (r) => {
+                    try {
+                        if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+                        resolve(JSON.parse(r.responseText));
+                    } catch (e) {
+                        reject(e);
+                    }
+                },
+                onerror: () => reject(new Error('network error')),
+                ontimeout: () => reject(new Error('timeout')),
+            });
+        });
+    }
+
+    /** Reads the version published on Greasy Fork and sets the toolbar halo: green = up to date, red = older (update button), orange = newer. */
+    async function checkPublishedVersion() {
+        if (!toolbar || SCRIPT_VERSION === '?') return;
+        let info;
+        try {
+            info = await fetchJson(GREASYFORK_API_URL);
+        } catch (e) {
+            console.warn('[goldfish] version check failed', e);
+            return;
+        }
+        const latest = info?.version;
+        if (!latest) return;
+        if (info.code_url) updateUrl = info.code_url;
+        const cmp = compareVersions(SCRIPT_VERSION, latest);
+        const state = cmp < 0 ? 'outdated' : cmp > 0 ? 'ahead' : 'current';
+        toolbar.classList.remove('gf-version-current', 'gf-version-outdated', 'gf-version-ahead');
+        toolbar.classList.add(`gf-version-${state}`);
+        toolbar.title = t(`version${state[0].toUpperCase()}${state.slice(1)}`, latest);
+        updateButton.title = t('updateButton', latest);
+    }
+
     /** Split button in the WME toolbar: fish (runs Clean), one button per action, options, collapse. */
     function createToolbar() {
         injectStyles();
@@ -971,6 +1302,13 @@
         quotaLabel = document.createElement('span');
         quotaLabel.className = 'gf-quota';
         cleanButton.append(fishIcon, countLabel, quotaLabel);
+
+        // Shown only when Greasy Fork has a newer version (class gf-version-outdated).
+        updateButton = toolbarButton('update', 'gf-update');
+        updateButton.addEventListener('click', (e) => {
+            e.stopPropagation();
+            window.open(updateUrl, '_blank', 'noopener');
+        });
 
         // One button per action: summary of that action alone, then apply.
         for (const key of [...ACTIONS, ...STANDALONE_ACTIONS]) {
@@ -1004,10 +1342,11 @@
 
         const actionsGroup = document.createElement('span');
         actionsGroup.className = 'gf-actions';
-        actionsGroup.append(separator(), ...ACTIONS.map((key) => actionButtons[key]),
-            separator(), ...STANDALONE_ACTIONS.map((key) => actionButtons[key]), separator(), toggleButton);
+        // The standalone actions come right after the fish, then the fish's own actions.
+        actionsGroup.append(separator(), ...STANDALONE_ACTIONS.map((key) => actionButtons[key]),
+            separator(), ...ACTIONS.map((key) => actionButtons[key]), separator(), toggleButton);
 
-        toolbar.append(grip, cleanButton, actionsGroup, collapseButton);
+        toolbar.append(grip, cleanButton, updateButton, actionsGroup, collapseButton);
 
         // Options panel (added to body so the toolbar does not clip it).
         body = document.createElement('div');
@@ -2483,6 +2822,7 @@
                 if (!cleanRunning && await sdk.Editing.getUnsavedChangesCount() === 0) discardPendingEdits();
                 shortSegments = await findShortSegments();
                 unconnectedNodes = await findUnconnectedNodes();
+                googleSuggestions = findGoogleSuggestions();
                 await drawHighlights();
                 updateToolbar();
             } while (refreshAgain);
@@ -2500,24 +2840,26 @@
 
     function registerEvents() {
         sdk.Events.trackDataModelEvents({ dataModelName: 'segments' });
+        sdk.Events.trackDataModelEvents({ dataModelName: 'segmentSuggestions' });
 
         sdk.Events.on({
             eventName: 'wme-data-model-objects-changed',
             eventHandler: ({ dataModelName }) => {
-                if (dataModelName === 'segments') scheduleRefresh();
+                if (dataModelName === 'segments' || dataModelName === 'segmentSuggestions') scheduleRefresh();
             },
         });
         sdk.Events.on({
             eventName: 'wme-data-model-objects-added',
             eventHandler: ({ dataModelName, objectIds }) => {
                 // Segments loaded from the server have a positive id: only new ones matter.
-                if (dataModelName === 'segments' && objectIds.some((id) => id < 0)) scheduleRefresh();
+                if (dataModelName === 'segmentSuggestions') scheduleRefresh();
+                else if (dataModelName === 'segments' && objectIds.some((id) => id < 0)) scheduleRefresh();
             },
         });
         sdk.Events.on({
             eventName: 'wme-data-model-objects-removed',
             eventHandler: ({ dataModelName }) => {
-                if (dataModelName === 'segments') scheduleRefresh();
+                if (dataModelName === 'segments' || dataModelName === 'segmentSuggestions') scheduleRefresh();
             },
         });
         sdk.Events.on({

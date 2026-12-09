@@ -8,16 +8,17 @@ The UI follows the WME language (French and English are supported, English by de
 
 ### 1. Visual detection
 
-Two layers are added to the map to spot problems. Detection updates automatically while you edit.
+Layers are added to the map to spot problems. Detection updates automatically while you edit.
 
 | Detection | Criterion | Display |
 |---|---|---|
 | Segments that are too short | Unsaved segments shorter than 1 m (haversine length). Existing segments are never reported. | Red circle at the segment's midpoint (a segment under 1 m is invisible). A badge on the button shows their count. |
 | Unconnected nodes | Dangling node (on a new or existing segment) with another segment closer than 10 m (at any distance for Primary Street, Minor/Major Highway, Freeway and Ramp). | A marker on the node. |
+| Google segment suggestions | Open segment-creation suggestions whose author account contains "Google", with a road type above Street (Primary Street, Minor/Major Highway, Freeway, Ramp). Read only. | Green halo along the suggestion. |
 
 ### 2. Cleanup actions
 
-The toolbar holds a split button: the fish (**Clean**, runs all checked actions), one button per action (runs that action alone), then the **options** button (which actions are checked) and **«** to collapse the bar down to the fish and its counters (**»** expands it again). Actions are applied in this order:
+The toolbar holds a split button: the fish (**Clean**, runs all checked actions), one button per action (runs that action alone), then the **options** button (which actions are checked) and **«** to collapse the bar down to the fish and its counters (**»** expands it again). A halo around the bar compares your version with the one published on [Greasy Fork](https://greasyfork.org/scripts/609887-wme-goldfish): green when up to date, red when a newer version is available (an update button then appears next to the fish), orange when yours is newer. Actions are applied in this order:
 
 | Button | Action | Segments concerned | Effect |
 |---|---|---|---|
@@ -29,6 +30,10 @@ The toolbar holds a split button: the fish (**Clean**, runs all checked actions)
 | 〰 | Simplify geometry | Selection, otherwise the unsaved segments, otherwise the segments visible on the map | Merges segments joined by a useless node (see the country rules below), then removes useless shape points (Douglas-Peucker, 1 m tolerance, end points kept, repeated until nothing changes). The first and last shape points are kept when they lie within 10 m of their node (micro-doglegs, which set the junction angle and so the turn instruction). Segments created by the merges are simplified too. Saved segments are only processed when visible on screen and when your rank (lock level) and editing area allow it. |
 
 A node is useless when it joins exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits, and the two segments meet at the node at an angle of at least 90° (a sharper turn is kept), and no merge that would create a segment joining the same two nodes as an existing segment.
+
+The **straighten** button, placed right after the fish, removes every shape point of the selected segments (each becomes a straight line between its two nodes). It is applied directly, without a summary, and the fish never runs it.
+
+**Keyboard shortcuts**: `1` runs the fish and `2` straightens the selected segments. A default key is only assigned when no other shortcut (WME's or another script's) already uses it. The shortcuts can be set, removed or reset in the WME *Scripts* tab (click the field, then press the key combination).
 
 ### 3. Summary before applying
 
