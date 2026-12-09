@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.28.0
+// @version      0.28.1
 // @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
@@ -3331,7 +3331,8 @@
     /**
      * Writes a move plan (shift, rotate, resize): moves the planned nodes, then rewrites every touched segment (the planned
      * geometry, its end points on their nodes as re-read). Everything is re-checked (segments and nodes unchanged
-     * since the plan, still editable) and reserved before the first write; each move is verified by re-reading the node.
+     * since the plan, still editable) before the first write; each move is verified by re-reading the node. These writes
+     * never count toward the scripted-edit cap (no reserveEdits).
      */
     async function moveSegments({ ids, moves, geoms }) {
         const stop = (why) => console.warn(`[${SCRIPT_ID}] décalage abandonné : ${why}`);
@@ -3347,7 +3348,7 @@
             if (!node || haversine(node.geometry.coordinates, from) > 0.01) return stop(`nœud ${nodeId} absent ou déplacé depuis le plan`);
             if (!(await canMoveNode(nodeId))) return stop(`nœud ${nodeId} non modifiable`);
         }
-        if (!reserveEdits([...ids.map((id) => `s${id}`), ...moves.map(({ nodeId }) => `n${nodeId}`)])) return;
+        // Shifting segments and reshaping roundabouts never count toward the scripted-edit cap: no reserveEdits here.
 
         for (const { nodeId, to } of moves) {
             try {
@@ -3637,6 +3638,7 @@
         const pending = pendingEdits.get(plan.countryKey) ?? new Set();
         const keys = new Set();
         for (const [kind, { ids, moves }] of plan.steps) {
+            if (MOVE_ACTIONS.includes(kind)) continue; // shifts and roundabout changes never count toward the cap
             // A copy is a new object: counted once per original (key c<id>), the original is not modified.
             for (const id of ids) if (kind === 'clone') keys.add(`c${id}`); else if (kind !== 'delete' || id >= 0) keys.add(`s${id}`);
             for (const { nodeId } of moves ?? []) keys.add(`n${nodeId}`);
