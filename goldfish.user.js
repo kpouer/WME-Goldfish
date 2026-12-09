@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.28.3
+// @version      0.28.4
 // @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
@@ -1131,14 +1131,24 @@
         return null;
     }
 
+    /** Simplification (shape points and merges): never on a roundabout segment, and geometryRefusal allows it. */
+    async function simplifyRefusal(seg, visible) {
+        if (seg && seg.junctionId != null) return 'roundabout segment';
+        return geometryRefusal(seg, visible);
+    }
+
     /** Straighten: the segment has shape points to remove, and geometryRefusal allows it. */
     async function straightenRefusal(seg, visible) {
         if (seg && seg.geometry.coordinates.length <= 2) return 'already straight (2 points)';
         return geometryRefusal(seg, visible);
     }
 
-    /** Merge: unsaved segment, or saved one where merging is free (PERMISSIVE_COUNTRIES), with MERGE_PERMISSIONS. */
+    /**
+     * Merge: never a roundabout segment; unsaved segment, or saved one where merging is free (PERMISSIVE_COUNTRIES),
+     * with MERGE_PERMISSIONS.
+     */
     async function mergeEligibilityRefusal(seg) {
+        if (seg.junctionId != null) return 'roundabout segment';
         if (seg.id >= 0 && mergeUnsavedOnly()) return `saved segment, and merging is limited to unsaved segments in ${currentCountry.label}`;
         if (!(await canModify(seg, MERGE_PERMISSIONS))) return `refused: ${lastRefusal}`;
         return null;
@@ -3585,7 +3595,7 @@
             for (const id of (await getTargetSegments(deleted)).keys()) {
                 const skip = (why) => console.log(`[${SCRIPT_ID}] geometry: segment ${id} ignored (${why})`);
                 if (deleted.has(id)) { skip('deleted by the delete step'); continue; }
-                const why = await geometryRefusal(sim.get(id), visible);
+                const why = await simplifyRefusal(sim.get(id), visible);
                 if (why) { skip(why); continue; }
                 targets.push(id);
                 if (!(await mergeEligibilityRefusal(sim.get(id)))) mergeable.add(id);
@@ -3753,7 +3763,7 @@
                 }
                 if (action !== 'geometry') continue;
                 // Geometry: shape points, then the merges at each end node.
-                const why = await geometryRefusal(seg, visible);
+                const why = await simplifyRefusal(seg, visible);
                 if (why) log('geometry', `ignored: ${why}`);
                 else {
                     const coords = seg.geometry.coordinates;
@@ -4372,7 +4382,7 @@
                 const id = segment.id;
                 if (mergedAway.has(id)) continue;
                 if (!planned.has(id) && !isCreated(id)) continue;
-                if (await geometryRefusal(segment, null)) continue;
+                if (await simplifyRefusal(segment, null)) continue;
                 if (quotaBlocked) break;
                 const coords = segment.geometry.coordinates;
                 const simplified = douglasPeucker(coords, DP_EPSILON_M);
