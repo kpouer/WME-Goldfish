@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.23.1
+// @version      0.24.0
 // @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
@@ -49,6 +49,7 @@
     // Road types (WME ids) above Street: Primary Street, Freeway, Ramp, Major Highway, Minor Highway.
     const ABOVE_STREET_ROAD_TYPES = new Set([2, 3, 4, 6, 7]);
     const EARTH_RADIUS_M = 6371008.8;
+    const ALIGN_TOLERANCE_M = 0.1; // align: an intermediate node closer than this to the line is not moved
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
     const DOGLEG_REMOVE_M = 5;     // shape point closer than this to an end node: tiny dogleg, removed (before the protection below)
@@ -162,6 +163,8 @@
                 merge: (other, nodeId) => `Fusionné avec le segment ${other} (nœud ${nodeId} supprimé)`,
                 geometry: (before, after) => `Points de géométrie : ${before} → ${after}`,
                 straighten: (before, after) => `Rendu rectiligne : ${before} → ${after} points`,
+                align: (before, after) => `Rendu rectiligne et aligné : ${before} → ${after} points`,
+                alignNode: (nodeId, m) => `Nœud ${nodeId} déplacé de ${m} m sur la ligne`,
             },
             planQuota: (n, left) => `Environ ${n} édition(s) scriptée(s) ; il en reste ${left} dans l'heure`,
             planQuotaOver: (n, left) => `Environ ${n} édition(s) scriptée(s) pour ${left} restante(s) dans l'heure : l'exécution s'arrêtera au plafond`,
@@ -177,6 +180,7 @@
             shortcutsTitle: 'Raccourcis clavier',
             shortcut_clean: 'Lancer le poisson (résumé des actions cochées)',
             shortcut_straighten: 'Rendre rectilignes les segments sélectionnés',
+            shortcut_align: 'Rendre rectilignes et aligner les segments sélectionnés',
             shortcutNone: 'Aucun',
             shortcutPress: 'Appuyez…',
             shortcutHelp: 'Cliquer puis appuyer sur la combinaison de touches (Échap : annuler, Retour arrière : retirer)',
@@ -200,6 +204,18 @@
             straightenDesc: 'Retire tous les points de forme des segments sélectionnés : chacun devient une ligne droite entre ses deux nœuds, qui ne bougent pas. Action indépendante, appliquée directement sans résumé : le poisson ne l\'exécute jamais. Un segment enregistré doit être visible à l\'écran et modifiable avec votre rang et votre zone d\'édition.',
             straightenNoSelection: 'Goldfish : sélectionnez les segments à rendre rectilignes',
             straightenNothing: 'Goldfish : aucun segment sélectionné à rendre rectiligne (déjà droits, non visibles ou non modifiables)',
+            align: 'Rendre rectilignes et aligner les segments sélectionnés',
+            alignDesc: `Les segments sélectionnés doivent former une seule chaîne. Ses deux nœuds d'extrémité ne bougent pas ; les nœuds intermédiaires sont déplacés perpendiculairement sur la droite qui les relie (les segments non sélectionnés qui y sont reliés suivent), puis chaque segment perd ses points de forme. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais. Rien n'est fait si un nœud déplacé ou un segment touché n'est pas visible à l'écran ou modifiable avec votre rang et votre zone d'édition.`,
+            alignNoSelection: 'Goldfish : sélectionnez les segments à aligner',
+            alignNothing: 'Goldfish : segments sélectionnés déjà droits et alignés',
+            alignRefused: (why) => `Goldfish : alignement impossible (${why})`,
+            alignWhy: {
+                notChain: 'la sélection doit former une seule chaîne de segments, sans embranchement ni boucle',
+                tooShort: 'les extrémités de la chaîne sont trop proches',
+                fold: 'un nœud intermédiaire tomberait hors de la ligne ou reviendrait en arrière',
+                shortSegment: `un segment ferait moins de ${MAX_LENGTH_M} m une fois aligné`,
+                locked: (kind, id) => `${kind === 'node' ? 'le nœud' : 'le segment'} ${id} n'est pas visible à l'écran ou pas modifiable`,
+            },
             descNote: 'Un résumé des changements est affiché avant toute modification.',
             mergeFailed: (msg) => `Goldfish : fusion impossible (${msg})`,
             appliedDone: (n) => `Goldfish : ${n} changement(s) appliqué(s) (annulables avec l'annulation de WME)`,
@@ -210,7 +226,7 @@
             quotaReached: (name, limit) => `Goldfish : plafond de ${limit} éditions scriptées par heure atteint (${name}), actions interrompues`,
         },
         en: {
-            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, doglegs under ${DOGLEG_REMOVE_M} m near nodes removed, larger micro-doglegs kept). A separate button straightens the selected segments. Only the simplification, the straightening and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
+            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, doglegs under ${DOGLEG_REMOVE_M} m near nodes removed, larger micro-doglegs kept). Separate buttons straighten the selected segments, or straighten them and align them on a single straight line. Only the simplification, the straightening and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road (a merge only replaces segments with one) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
             grip: 'Move (double-click: reset)',
             optHide: 'Hide options',
             optShow: 'Options',
@@ -237,6 +253,8 @@
                 merge: (other, nodeId) => `Merged with segment ${other} (node ${nodeId} removed)`,
                 geometry: (before, after) => `Geometry points: ${before} → ${after}`,
                 straighten: (before, after) => `Straightened: ${before} → ${after} points`,
+                align: (before, after) => `Straightened and aligned: ${before} → ${after} points`,
+                alignNode: (nodeId, m) => `Node ${nodeId} moved ${m} m onto the line`,
             },
             planQuota: (n, left) => `About ${n} scripted edit(s); ${left} left this hour`,
             planQuotaOver: (n, left) => `About ${n} scripted edit(s) for ${left} left this hour: the run will stop at the cap`,
@@ -252,6 +270,7 @@
             shortcutsTitle: 'Keyboard shortcuts',
             shortcut_clean: 'Run the fish (summary of the checked actions)',
             shortcut_straighten: 'Straighten the selected segments',
+            shortcut_align: 'Straighten and align the selected segments',
             shortcutNone: 'None',
             shortcutPress: 'Press keys…',
             shortcutHelp: 'Click, then press the key combination (Escape: cancel, Backspace: remove)',
@@ -275,6 +294,18 @@
             straightenDesc: 'Removes every shape point of the selected segments: each one becomes a straight line between its two nodes, which do not move. Standalone action, applied directly without a summary: the fish never runs it. A saved segment must be visible on screen and editable with your rank and editing area.',
             straightenNoSelection: 'Goldfish: select the segments to straighten',
             straightenNothing: 'Goldfish: no selected segment to straighten (already straight, not visible or not editable)',
+            align: 'Straighten and align the selected segments',
+            alignDesc: 'The selected segments must form a single chain. Its two end nodes do not move; the intermediate nodes are moved perpendicularly onto the straight line joining them (unselected segments connected to them follow), then every segment loses its shape points. Standalone action, applied directly without a summary: the fish never runs it. Nothing is done if a moved node or a touched segment is not visible on screen or not editable with your rank and editing area.',
+            alignNoSelection: 'Goldfish: select the segments to align',
+            alignNothing: 'Goldfish: the selected segments are already straight and aligned',
+            alignRefused: (why) => `Goldfish: cannot align (${why})`,
+            alignWhy: {
+                notChain: 'the selection must form a single chain of segments, without branch or loop',
+                tooShort: 'the ends of the chain are too close',
+                fold: 'an intermediate node would fall outside the line or go backwards',
+                shortSegment: `a segment would be shorter than ${MAX_LENGTH_M} m once aligned`,
+                locked: (kind, id) => `${kind} ${id} is not visible on screen or not editable`,
+            },
             descNote: 'A summary of the changes is shown before anything is modified.',
             mergeFailed: (msg) => `Goldfish: merge failed (${msg})`,
             appliedDone: (n) => `Goldfish: ${n} change(s) applied (can be undone with WME undo)`,
@@ -446,7 +477,8 @@
      */
     const SHORTCUTS = {
         clean: { defaultKeys: '1', run: () => runClean() },
-        straighten: { defaultKeys: '2', run: () => runStraighten() },
+        straighten: { defaultKeys: '2', run: () => runDirect('straighten') },
+        align: { defaultKeys: '3', run: () => runDirect('align') },
     };
     /** Keys currently registered by this script: shortcut key -> SDK keys (null if none). */
     const shortcutKeys = {};
@@ -709,13 +741,14 @@
      * above Street (read-only). The SDK SegmentSuggestion has neither the road type nor the author:
      * both are read from the WME model (`roadType`, `updatedBy` user id -> `userName`).
      */
-    function findGoogleSuggestions() {
+    async function findGoogleSuggestions() {
         let suggestions;
         try {
-            suggestions = sdk.DataModel.SegmentSuggestions.getAll();
+            suggestions = await sdk.DataModel.SegmentSuggestions.getAll();
         } catch (e) {
             return [];
         }
+        if (!Array.isArray(suggestions)) return [];
         const result = [];
         for (const suggestion of suggestions) {
             if (suggestion.status !== 'OPEN' || suggestion.segmentId != null) continue;
@@ -1031,7 +1064,7 @@
     /** Actions, in the order they are applied (checkboxes and toolbar buttons). */
     const ACTIONS = ['delete', 'clean', 'roadType', 'unpaved', 'twoWay', 'geometry'];
     /** Standalone actions: a toolbar button each, no checkbox, never run by the fish (Clean). */
-    const STANDALONE_ACTIONS = ['straighten'];
+    const STANDALONE_ACTIONS = ['straighten', 'align'];
     /**
      * Toolbar icons: 24x24 line drawings (stroke = currentColor), built with createElementNS (no innerHTML).
      * `d` is stroked, `dots` are filled circles [cx, cy, r].
@@ -1044,6 +1077,7 @@
         twoWay: { d: 'M4 8h15M15.5 4.5L19 8l-3.5 3.5M20 16H5M8.5 12.5L5 16l3.5 3.5' },
         geometry: { d: 'M3.5 17.5L9 10l5 5 6.5-9', dots: [[3.5, 17.5, 1.8], [9, 10, 1.8], [14, 15, 1.8], [20.5, 6, 1.8]] },
         straighten: { d: 'M4 18L20 6', dots: [[4, 18, 1.8], [20, 6, 1.8]] },
+        align: { d: 'M3.5 18.5L20.5 5.5M5.5 5.5l3.5 3.5M9 6v3H6', dots: [[3.5, 18.5, 1.8], [12, 12, 1.8], [20.5, 5.5, 1.8]] },
         options: { d: 'M4 6h8M16 6h4M4 12h2M10 12h10M4 18h11M19 18h1', dots: [[14, 6, 2], [8, 12, 2], [17, 18, 2]] },
         collapse: { d: 'M11 7l-5 5 5 5M18 7l-5 5 5 5' },
         expand: { d: 'M13 7l5 5-5 5M6 7l5 5-5 5' },
@@ -1071,7 +1105,7 @@
             c.setAttribute('cx', cx);
             c.setAttribute('cy', cy);
             c.setAttribute('r', r);
-            const hollow = name === 'options' || name === 'geometry' || name === 'straighten';
+            const hollow = name === 'options' || name === 'geometry' || name === 'straighten' || name === 'align';
             c.setAttribute('fill', hollow ? 'var(--gf-bg)' : 'currentColor');
             if (hollow) {
                 c.setAttribute('stroke', 'currentColor');
@@ -1139,9 +1173,9 @@
     display: inline-flex; align-items: center; height: 26px; padding: 0 1px; border-radius: 6px;
     color: var(--gf-grip); cursor: move; touch-action: none;
 }
-#${SCRIPT_ID}-toolbar.gf-version-current { box-shadow: 0 0 0 2px var(--gf-version-current), 0 0 6px 2px var(--gf-version-current); }
-#${SCRIPT_ID}-toolbar.gf-version-outdated { box-shadow: 0 0 0 2px var(--gf-version-outdated), 0 0 6px 2px var(--gf-version-outdated); }
-#${SCRIPT_ID}-toolbar.gf-version-ahead { box-shadow: 0 0 0 2px var(--gf-version-ahead), 0 0 6px 2px var(--gf-version-ahead); }
+#${SCRIPT_ID}-toolbar.gf-version-current { border: 2px solid var(--gf-version-current); box-shadow: inset 0 0 6px var(--gf-version-current); }
+#${SCRIPT_ID}-toolbar.gf-version-outdated { border: 2px solid var(--gf-version-outdated); box-shadow: inset 0 0 6px var(--gf-version-outdated); }
+#${SCRIPT_ID}-toolbar.gf-version-ahead { border: 2px solid var(--gf-version-ahead); box-shadow: inset 0 0 6px var(--gf-version-ahead); }
 #${SCRIPT_ID}-toolbar .gf-update { display: none; color: var(--gf-version-outdated); }
 #${SCRIPT_ID}-toolbar.gf-version-outdated .gf-update { display: inline-flex; }
 #${SCRIPT_ID}-toolbar .gf-grip:hover { color: var(--gf-grip-hover); background: var(--gf-chip-bg); }
@@ -1281,6 +1315,7 @@
     /** Sets the toolbar halo from the published version: green = up to date, red = older (update button), orange = newer. */
     function showVersionState(info) {
         const latest = info?.version;
+        console.info(`[goldfish] version: installed ${SCRIPT_VERSION}, published ${latest ?? '?'}`);
         if (!toolbar || !latest) return;
         if (info.code_url) updateUrl = info.code_url;
         const cmp = compareVersions(SCRIPT_VERSION, latest);
@@ -1322,7 +1357,7 @@
             const button = toolbarButton(key);
             button.dataset.action = key;
             button.title = actionTooltip(key);
-            button.addEventListener('click', () => (key === 'straighten' ? runStraighten() : runClean(new Set([key]))));
+            button.addEventListener('click', () => (STANDALONE_ACTIONS.includes(key) ? runDirect(key) : runClean(new Set([key]))));
             actionButtons[key] = button;
         }
 
@@ -1965,6 +2000,200 @@
         console.log(`[${SCRIPT_ID}] ${done}/${ids.length} segment(s) rendu(s) rectiligne(s)`);
     }
 
+    /** Segment by id, or null (unknown segment, SDK error). */
+    async function segmentById(segmentId) {
+        try {
+            return await sdk.DataModel.Segments.getById({ segmentId });
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /** Node by id, or null (unknown node, SDK error). */
+    async function nodeById(nodeId) {
+        try {
+            return await sdk.DataModel.Nodes.getById({ nodeId });
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /** True if the editor may move this node: always for an unsaved one, `Nodes.canEdit` must say true otherwise. */
+    async function canMoveNode(nodeId) {
+        if (nodeId < 0) return true;
+        try {
+            return (await sdk.DataModel.Nodes.canEdit({ nodeId })) === true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    /**
+     * Plans the alignment of the selection (read-only). The selected segments must form a single chain (no branch,
+     * no loop). Its two end nodes stay where they are; every intermediate node is projected perpendicularly onto
+     * the straight line joining them (local equirectangular projection), and must keep its order along the line
+     * with every segment at least MAX_LENGTH_M long. A node closer than ALIGN_TOLERANCE_M to the line is not moved.
+     * Moving a node also moves the end of the unselected segments connected to it: every touched segment (chain
+     * segment changed, or connected to a moved node) and every moved node must be editable, saved segments visible,
+     * otherwise nothing is planned (a partial alignment would not be on a line).
+     * Returns { ids, moves: [{ nodeId, from, to, distance, segmentIds }], perId: id -> { before, after },
+     * chain, ends, log }, or { refusal (translated), why (English, for the console) }.
+     */
+    async function planAlign(sim, deleted) {
+        const refuse = (key, ...args) => {
+            const text = (messages) => {
+                const v = messages.alignWhy[key];
+                return typeof v === 'function' ? v(...args) : v;
+            };
+            return { refusal: text(MESSAGES[lang] ?? MESSAGES.en), why: text(MESSAGES.en) };
+        };
+        const result = { ids: [], moves: [], perId: new Map(), chain: [], ends: [], log: [] };
+        const selected = (await selectedSegmentIds()).filter((id) => !deleted.has(id));
+        if (!selected.length) return result;
+        const segs = selected.map((id) => sim.get(id));
+        if (segs.some((s) => !s || s.fromNodeId == null || s.toNodeId == null || s.fromNodeId === s.toNodeId)) return refuse('notChain');
+
+        // Chain order: walk from one end node (a node joined to a single selected segment) to the other.
+        const byNode = new Map();
+        for (const s of segs) {
+            for (const n of [s.fromNodeId, s.toNodeId]) {
+                if (!byNode.has(n)) byNode.set(n, []);
+                byNode.get(n).push(s);
+            }
+        }
+        const ends = [...byNode].filter(([, list]) => list.length === 1).map(([n]) => n);
+        if (ends.length !== 2 || [...byNode.values()].some((list) => list.length > 2)) return refuse('notChain');
+        const nodes = [ends[0]];
+        const chain = [];
+        let node = ends[0];
+        let prev = null;
+        while (node !== ends[1]) {
+            const next = byNode.get(node).find((s) => s.id !== prev);
+            if (!next) break;
+            chain.push(next.id);
+            prev = next.id;
+            node = next.fromNodeId === node ? next.toNodeId : next.fromNodeId;
+            nodes.push(node);
+        }
+        if (chain.length !== segs.length) return refuse('notChain');
+
+        // Current node positions, read from the chain segments' end points.
+        const endAt = (s, n) => {
+            const c = s.geometry.coordinates;
+            return n === s.fromNodeId ? c[0] : c[c.length - 1];
+        };
+        const pos = nodes.map((n, i) => endAt(sim.get(chain[Math.min(i, chain.length - 1)]), n));
+        const A = pos[0];
+        const B = pos[pos.length - 1];
+        const rad = Math.PI / 180;
+        const kx = rad * Math.cos(A[1] * rad) * EARTH_RADIUS_M;
+        const ky = rad * EARTH_RADIUS_M;
+        const toXY = ([lon, lat]) => [(lon - A[0]) * kx, (lat - A[1]) * ky];
+        const toLonLat = ([x, y]) => [A[0] + x / kx, A[1] + y / ky];
+        const [bx, by] = toXY(B);
+        const len2 = bx * bx + by * by;
+        const len = Math.sqrt(len2);
+        if (len < MAX_LENGTH_M) return refuse('tooShort');
+        const targets = [A];
+        let lastT = 0;
+        for (let i = 1; i < nodes.length - 1; i++) {
+            const [x, y] = toXY(pos[i]);
+            const tt = (x * bx + y * by) / len2;
+            if (tt <= lastT || tt >= 1) return refuse('fold');
+            if ((tt - lastT) * len < MAX_LENGTH_M) return refuse('shortSegment');
+            lastT = tt;
+            targets.push(toLonLat([tt * bx, tt * by]));
+        }
+        if ((1 - lastT) * len < MAX_LENGTH_M) return refuse('shortSegment');
+        targets.push(B);
+
+        // Moves, then every segment they touch.
+        const touched = new Set();
+        for (let i = 1; i < nodes.length - 1; i++) {
+            const distance = haversine(pos[i], targets[i]);
+            if (distance <= ALIGN_TOLERANCE_M) {
+                result.log.push(`node ${nodes[i]}: ${distance.toFixed(2)} m from the line, not moved (<= ${ALIGN_TOLERANCE_M} m)`);
+                continue;
+            }
+            const segmentIds = (await nodeById(nodes[i]))?.connectedSegmentIds ?? [chain[i - 1], chain[i]];
+            result.moves.push({ nodeId: nodes[i], from: pos[i], to: targets[i], distance, segmentIds: [...segmentIds] });
+            for (const id of segmentIds) touched.add(id);
+            result.log.push(`node ${nodes[i]}: moved ${distance.toFixed(2)} m onto the line (segments [${segmentIds.join(', ')}] follow)`);
+        }
+        for (const id of chain) {
+            const n = sim.get(id).geometry.coordinates.length;
+            result.perId.set(id, { before: n, after: 2 });
+            if (n > 2) touched.add(id);
+        }
+
+        // Rights: every moved node and every touched segment, saved segments visible in the map extent.
+        const visible = [...touched].some((id) => id >= 0) ? await getVisibleSegments() : new Map();
+        for (const { nodeId } of result.moves) {
+            if (!(await canMoveNode(nodeId))) return refuse('locked', 'node', nodeId);
+        }
+        for (const id of touched) {
+            const seg = sim.get(id) ?? await segmentById(id);
+            if (!seg || (id >= 0 && !visible.has(id)) || !(await canModify(seg, GEOMETRY_PERMISSIONS))) {
+                return refuse('locked', 'segment', id);
+            }
+        }
+        Object.assign(result, { ids: [...touched], chain, ends: [nodes[0], nodes[nodes.length - 1]] });
+        return result;
+    }
+
+    /**
+     * Aligns the planned chain: moves the planned nodes onto the line, then reduces the chain segments to their two
+     * nodes and puts the end points of the other touched segments on their (moved) nodes. Everything is re-checked
+     * and reserved before the first write, so that the cap or a refusal never leaves a half-aligned chain;
+     * each move is verified by re-reading the node.
+     */
+    async function alignSegments({ ids, moves, chain }) {
+        const stop = (why) => console.warn(`[${SCRIPT_ID}] alignement abandonné : ${why}`);
+        for (const id of ids) {
+            const seg = await segmentById(id);
+            if (!seg || !(await canModify(seg, GEOMETRY_PERMISSIONS))) return stop(`segment ${id} absent ou non modifiable`);
+        }
+        for (const { nodeId, from } of moves) {
+            const node = await nodeById(nodeId);
+            if (!node || haversine(node.geometry.coordinates, from) > 0.01) return stop(`nœud ${nodeId} absent ou déplacé depuis le plan`);
+            if (!(await canMoveNode(nodeId))) return stop(`nœud ${nodeId} non modifiable`);
+        }
+        if (!reserveEdits([...ids.map((id) => `s${id}`), ...moves.map(({ nodeId }) => `n${nodeId}`)])) return;
+
+        for (const { nodeId, to } of moves) {
+            try {
+                await sdk.DataModel.Nodes.moveNode({ id: nodeId, geometry: { type: 'Point', coordinates: to } });
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] déplacement impossible du nœud ${nodeId}`, e);
+                return;
+            }
+            const node = await nodeById(nodeId);
+            if (!node || haversine(node.geometry.coordinates, to) > 0.05) return stop(`nœud ${nodeId} non déplacé`);
+            logChange('alignNode', [nodeId]);
+        }
+
+        const chainIds = new Set(chain);
+        let done = 0;
+        for (const id of ids) {
+            const seg = await segmentById(id);
+            if (!seg) continue;
+            const c = seg.geometry.coordinates;
+            const from = (await nodeById(seg.fromNodeId))?.geometry?.coordinates;
+            const to = (await nodeById(seg.toNodeId))?.geometry?.coordinates;
+            if (!from || !to) continue;
+            const coords = chainIds.has(id) ? [from, to] : [from, ...c.slice(1, -1), to];
+            if (coords.length === c.length && coords.every((p, i) => haversine(p, c[i]) < 0.01)) continue;
+            try {
+                await sdk.DataModel.Segments.updateSegment({ segmentId: id, geometry: { type: 'LineString', coordinates: coords } });
+                logChange('align', [id], c.length - coords.length);
+                done++;
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] alignement impossible du segment ${id}`, e);
+            }
+        }
+        console.log(`[${SCRIPT_ID}] alignement : ${moves.length} nœud(s) déplacé(s), ${done} segment(s) réécrit(s)`);
+    }
+
     /** Greys out the Clean and action buttons while the summary is computed or the plan is applied. */
     function setBusy(busy) {
         busyNow = busy;
@@ -1993,23 +2222,28 @@
     }
 
     /**
-     * Straighten button: plans the straightening of the selection and applies it at once (no summary).
-     * The plan still filters what may be written (visibility, rank, zone) and the run counts against the cap.
+     * Standalone action button (straighten, align): plans the action on the selection and applies it at once
+     * (no summary). The plan still filters what may be written (visibility, rank, zone) and the run counts
+     * against the cap. A refused plan (`plan.refusal`) or an empty one only shows a toast.
      */
-    async function runStraighten() {
+    async function runDirect(key) {
         setBusy(true);
         hideReport();
         let plan = null;
         try {
-            plan = await buildPlan(new Set(['straighten']));
+            plan = await buildPlan(new Set([key]));
         } catch (e) {
-            console.error(`[${SCRIPT_ID}] erreur du redressement`, e);
+            console.error(`[${SCRIPT_ID}] erreur (${key})`, e);
         } finally {
             setBusy(false);
         }
         if (!plan) return;
-        if (!plan.steps.has('straighten')) {
-            showToast(t((await selectedSegmentIds()).length ? 'straightenNothing' : 'straightenNoSelection'), 4000);
+        if (plan.refusal) {
+            showToast(t(`${key}Refused`, plan.refusal), 5000);
+            return;
+        }
+        if (!plan.steps.has(key)) {
+            showToast(t((await selectedSegmentIds()).length ? `${key}Nothing` : `${key}NoSelection`), 4000);
             return;
         }
         await applyPlan(plan);
@@ -2134,6 +2368,14 @@
             add('straighten', ids, points);
             if (plan.steps.has('straighten')) plan.steps.get('straighten').perId = perId;
         }
+        if (checked('align')) {
+            const result = await planAlign(sim, deleted);
+            if (result.refusal) plan.refusal = result.refusal;
+            else if (result.ids.length) {
+                add('align', result.ids, result.moves.length);
+                Object.assign(plan.steps.get('align'), { moves: result.moves, perId: result.perId, chain: result.chain });
+            }
+        }
         plan.rows = await describeSegments(plan, new Map(all.map((s) => [s.id, s])));
         if (debugEnabled()) {
             try {
@@ -2147,8 +2389,9 @@
         // segments it creates (intermediate ones and a dummy key), hence two more per merged node.
         const pending = pendingEdits.get(plan.countryKey) ?? new Set();
         const keys = new Set();
-        for (const [kind, { ids }] of plan.steps) {
+        for (const [kind, { ids, moves }] of plan.steps) {
             for (const id of ids) if (kind !== 'delete' || id >= 0) keys.add(`s${id}`);
+            for (const { nodeId } of moves ?? []) keys.add(`n${nodeId}`);
         }
         plan.estimate = [...keys].filter((k) => !pending.has(k)).length + 2 * (plan.steps.get('merge')?.extra ?? 0);
         return plan;
@@ -2175,6 +2418,15 @@
         };
         const visible = actions.has('geometry') ? await getVisibleSegments() : null;
         console.log(`${tag} actions [${[...actions].join(', ')}], selected segments [${ids.join(', ')}], country ${currentCountry.label}`);
+        if (actions.has('align')) {
+            const result = await planAlign(sim, deleted);
+            if (result.refusal) console.log(`${tag} align: refused (${result.why})`);
+            else {
+                console.log(`${tag} align: chain [${result.chain.join(', ')}], end nodes ${result.ends.join(' and ')} kept`);
+                for (const line of result.log) console.log(`${tag} align: ${line}`);
+                if (!result.ids.length) console.log(`${tag} align: nothing to do, already straight and aligned`);
+            }
+        }
 
         for (const id of ids) {
             const seg = sim.get(id);
@@ -2207,6 +2459,7 @@
                     }
                     continue;
                 }
+                if (action === 'align') continue; // explained for the whole chain above
                 if (action === 'straighten') {
                     const n = seg.geometry.coordinates.length;
                     if (n <= 2) log(action, 'untouched: already straight (2 points)');
@@ -2328,6 +2581,16 @@
                 }
                 continue;
             }
+            if (kind === 'align') {
+                for (const id of step.chain) {
+                    const { before, after } = step.perId.get(id);
+                    if (before !== after) push(id, describe.align(before, after));
+                }
+                for (const { nodeId, distance, segmentIds } of step.moves) {
+                    for (const id of segmentIds) push(id, describe.alignNode(nodeId, distance.toFixed(2)));
+                }
+                continue;
+            }
             for (const id of new Set(step.ids)) {
                 const seg = original.get(id);
                 if (kind === 'clean') push(id, describe.clean(await nameOf(id)));
@@ -2361,7 +2624,8 @@
         if (currentCountry.key !== plan.countryKey || await sdk.Editing.getUnsavedChangesCount() !== plan.unsavedCount) {
             showToast(t('planStale'), 4000);
             setBusy(false);
-            return plan.keys.has('straighten') ? runStraighten() : runClean(plan.keys, true);
+            const direct = STANDALONE_ACTIONS.find((k) => plan.keys.has(k));
+            return direct ? runDirect(direct) : runClean(plan.keys, true);
         }
         quotaBlocked = false;
         cleanRunning = true;
@@ -2377,6 +2641,7 @@
             ['unpaved', removeUnpaved],
             ['twoWay', setTwoWay],
             ['straighten', straightenSegments],
+            ['align', alignSegments],
         ];
         try {
             for (const [key, fn] of steps) {
@@ -2829,7 +3094,7 @@
                 if (!cleanRunning && await sdk.Editing.getUnsavedChangesCount() === 0) discardPendingEdits();
                 shortSegments = await findShortSegments();
                 unconnectedNodes = await findUnconnectedNodes();
-                googleSuggestions = findGoogleSuggestions();
+                googleSuggestions = await findGoogleSuggestions();
                 await drawHighlights();
                 updateToolbar();
             } while (refreshAgain);

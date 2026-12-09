@@ -33,7 +33,9 @@ A node is useless when it joins exactly two segments with the same road type, st
 
 The **straighten** button, placed right after the fish, removes every shape point of the selected segments (each becomes a straight line between its two nodes). It is applied directly, without a summary, and the fish never runs it.
 
-**Keyboard shortcuts**: `1` runs the fish and `2` straightens the selected segments. A default key is only assigned when no other shortcut (WME's or another script's) already uses it. The shortcuts can be set, removed or reset in the WME *Scripts* tab (click the field, then press the key combination).
+The **align** button, right after it, straightens the selected segments and lines them up on one straight line. The selection must be a single chain of segments: its two end nodes stay in place, every intermediate node is moved perpendicularly onto the line joining them (unselected segments connected to a moved node follow), then every segment of the chain loses its shape points. Nothing is done when the selection is not a single chain, when a node would go backwards along the line or leave a segment shorter than 1 m, or when a moved node or a touched segment is not visible on screen or not editable with your rank and editing area. It is also applied directly, without a summary.
+
+**Keyboard shortcuts**: `1` runs the fish and `2` straightens the selected segments and `3` aligns them. A default key is only assigned when no other shortcut (WME's or another script's) already uses it. The shortcuts can be set, removed or reset in the WME *Scripts* tab (click the field, then press the key combination).
 
 ### 3. Summary before applying
 
