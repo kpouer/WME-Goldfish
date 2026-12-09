@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.23.0
+// @version      0.23.1
 // @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
@@ -32,7 +32,6 @@
     /** Published version on Greasy Fork (JSON API; WME's CSP blocks fetch, so GM_xmlhttpRequest + @connect). */
     const GREASYFORK_API_URL = 'https://api.greasyfork.org/scripts/609887.json';
     const GREASYFORK_PAGE_URL = 'https://greasyfork.org/scripts/609887-wme-goldfish';
-    const VERSION_CHECK_INTERVAL_MS = 6 * 3600 * 1000;
     const LAYER_NAME = 'goldfish-short-segments';
     const UNCONNECTED_LAYER_NAME = 'goldfish-unconnected-segments';
     const HALO_LAYER_NAME = 'goldfish-planned-segments';
@@ -300,6 +299,9 @@
         lang = code.startsWith('fr') ? 'fr' : 'en';
     }
 
+    // Version check started at script load, in the background: it does not wait for WME nor block startup.
+    const publishedVersion = fetchPublishedVersion();
+
     pageWindow.SDK_INITIALIZED.then(() => {
         sdk = pageWindow.getWmeSdk({ scriptId: SCRIPT_ID, scriptName: SCRIPT_NAME, mode: 'async' });
         sdk.Events.once({ eventName: 'wme-ready' }).then(init);
@@ -350,11 +352,11 @@
                 },
             }],
         });
-        registerShortcuts();
+        await registerShortcuts();
         await registerScriptTab();
         createToolbar();
-        checkPublishedVersion();
-        setInterval(checkPublishedVersion, VERSION_CHECK_INTERVAL_MS);
+        // Started when the script loaded; the halo is set whenever the answer arrives (never awaited).
+        publishedVersion.then(showVersionState);
         registerEvents();
         // Display only: old edits leave the one-hour window, or another tab saved them.
         setInterval(() => {
@@ -457,9 +459,9 @@
     }
 
     /** True if the combination is taken by any shortcut (WME's or another script's). */
-    function keysInUse(keys) {
+    async function keysInUse(keys) {
         try {
-            return sdk.Shortcuts.areShortcutKeysInUse({ shortcutKeys: keys });
+            return (await sdk.Shortcuts.areShortcutKeysInUse({ shortcutKeys: keys })) !== false;
         } catch (e) {
             return true;
         }
@@ -469,17 +471,19 @@
      * Registers a shortcut with `keys` (null: no key, nothing registered). Returns false, registering
      * nothing, if the keys are already taken or the SDK refuses them.
      */
-    function registerShortcut(key, keys) {
+    async function registerShortcut(key, keys) {
+        // SDK calls are async (async mode): await them, otherwise the Promise is truthy and a
+        // rejection escapes the try/catch.
         try {
-            if (sdk.Shortcuts.isShortcutRegistered({ shortcutId: shortcutId(key) })) {
-                sdk.Shortcuts.deleteShortcut({ shortcutId: shortcutId(key) });
+            if (await sdk.Shortcuts.isShortcutRegistered({ shortcutId: shortcutId(key) })) {
+                await sdk.Shortcuts.deleteShortcut({ shortcutId: shortcutId(key) });
             }
         } catch (e) { /* not registered */ }
         shortcutKeys[key] = null;
         if (!keys) return true;
-        if (keysInUse(keys)) return false;
+        if (await keysInUse(keys)) return false;
         try {
-            sdk.Shortcuts.createShortcut({
+            await sdk.Shortcuts.createShortcut({
                 shortcutId: shortcutId(key),
                 description: `${SCRIPT_NAME}: ${t(`shortcut_${key}`)}`,
                 shortcutKeys: keys,
@@ -496,10 +500,10 @@
     }
 
     /** Registers every shortcut: saved keys, otherwise the default keys if they are free. */
-    function registerShortcuts() {
+    async function registerShortcuts() {
         for (const [key, { defaultKeys }] of Object.entries(SHORTCUTS)) {
             const saved = savedShortcutKeys(key);
-            registerShortcut(key, saved === undefined ? defaultKeys : saved);
+            await registerShortcut(key, saved === undefined ? defaultKeys : saved);
         }
     }
 
@@ -542,15 +546,15 @@
         const show = () => {
             input.value = formatShortcutKeys(shortcutKeys[key]);
         };
-        const apply = (keys) => {
+        const apply = async (keys) => {
             const previous = shortcutKeys[key];
             if (keys && keys === previous) {
                 message.textContent = '';
-            } else if (registerShortcut(key, keys)) {
+            } else if (await registerShortcut(key, keys)) {
                 savePrefs({ ...loadPrefs(), shortcuts: { ...loadPrefs().shortcuts, [key]: keys } });
                 message.textContent = '';
             } else {
-                registerShortcut(key, previous);
+                await registerShortcut(key, previous);
                 message.textContent = t('shortcutTaken', formatShortcutKeys(keys));
             }
             show();
@@ -1263,18 +1267,21 @@
         });
     }
 
-    /** Reads the version published on Greasy Fork and sets the toolbar halo: green = up to date, red = older (update button), orange = newer. */
-    async function checkPublishedVersion() {
-        if (!toolbar || SCRIPT_VERSION === '?') return;
-        let info;
+    /** Reads the version published on Greasy Fork: { version, code_url }, or null on failure (never rejects). */
+    async function fetchPublishedVersion() {
+        if (SCRIPT_VERSION === '?') return null;
         try {
-            info = await fetchJson(GREASYFORK_API_URL);
+            return await fetchJson(GREASYFORK_API_URL);
         } catch (e) {
             console.warn('[goldfish] version check failed', e);
-            return;
+            return null;
         }
+    }
+
+    /** Sets the toolbar halo from the published version: green = up to date, red = older (update button), orange = newer. */
+    function showVersionState(info) {
         const latest = info?.version;
-        if (!latest) return;
+        if (!toolbar || !latest) return;
         if (info.code_url) updateUrl = info.code_url;
         const cmp = compareVersions(SCRIPT_VERSION, latest);
         const state = cmp < 0 ? 'outdated' : cmp > 0 ? 'ahead' : 'current';
