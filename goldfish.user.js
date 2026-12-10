@@ -203,10 +203,9 @@
             planApply: 'Appliquer',
             planApplying: 'Goldfish : application en cours…',
             planMergedNote: 'Les segments issus des fusions seront aussi simplifiés.',
-            planActions: 'Actions à appliquer :',
-            planActionNothing: 'Rien à faire pour cette action',
+            tableExclude: 'Retirer ce segment du résumé',
             tableTitle: (n, saved) => `${n} segment(s) modifié(s), dont ${saved} enregistré(s) :`,
-            tableHeaders: ['Segment', 'Id', 'Longueur', 'Changements (avant → après)'],
+            tableHeaders: ['', 'Segment', 'Id', 'Longueur', 'Changements (avant → après)'],
             tableNew: 'nouveau',
             savedNoName: '(sans nom)',
             savedSelect: 'Cliquer pour centrer la carte sur ce segment et le sélectionner',
@@ -380,10 +379,9 @@
             planApply: 'Apply',
             planApplying: 'Goldfish: applying…',
             planMergedNote: 'The segments created by the merges will also be simplified.',
-            planActions: 'Actions to apply:',
-            planActionNothing: 'Nothing to do for this action',
+            tableExclude: 'Remove this segment from the summary',
             tableTitle: (n, saved) => `${n} segment(s) modified, ${saved} of them saved:`,
-            tableHeaders: ['Segment', 'Id', 'Length', 'Changes (before → after)'],
+            tableHeaders: ['', 'Segment', 'Id', 'Length', 'Changes (before → after)'],
             tableNew: 'new',
             savedNoName: '(no name)',
             savedSelect: 'Click to center the map on this segment and select it',
@@ -2564,7 +2562,7 @@
      * notes ({ text, color }) and buttons ({ label, onClick, primary }). `header` (optional element) goes
      * between the title and the table.
      */
-    function showPanel(titleText, rows, emptyText, notes, buttons, header = null) {
+    function showPanel(titleText, rows, emptyText, notes, buttons, header = null, onExclude = null) {
         reportPanel.replaceChildren();
         showHoverHalo(null); // the hovered row is gone (no mouseleave)
         const title = reportHeader(titleText);
@@ -2572,7 +2570,7 @@
         if (header) reportPanel.appendChild(header);
 
         if (rows.length) {
-            reportPanel.appendChild(segmentsTable(rows));
+            reportPanel.appendChild(segmentsTable(rows, onExclude));
         } else {
             const none = document.createElement('div');
             none.textContent = emptyText;
@@ -2613,7 +2611,7 @@
      * Table of every segment the plan modifies, one row per segment: name, id, length and each change
      * (before → after) on its own line. A click on a row selects the segment.
      */
-    function segmentsTable(rows) {
+    function segmentsTable(rows, onExclude) {
         const section = document.createElement('div');
         section.style.marginTop = '2px';
         const heading = document.createElement('div');
@@ -2647,6 +2645,20 @@
                 row.style.background = '';
                 showHoverHalo(null);
             });
+            const cross = row.insertCell();
+            Object.assign(cross.style, cellStyle, { padding: '2px 4px', textAlign: 'center' });
+            if (onExclude) {
+                const x = document.createElement('button');
+                x.textContent = '\u00d7';
+                x.title = t('tableExclude');
+                Object.assign(x.style, { border: 'none', background: 'none', cursor: 'pointer', font: 'bold 14px sans-serif', lineHeight: '1', padding: '0 2px', color: 'var(--gf-danger)' });
+                x.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    showHoverHalo(null);
+                    onExclude(id);
+                });
+                cross.appendChild(x);
+            }
             const values = [name, id >= 0 ? String(id) : t('tableNew'), formatLength(length)];
             values.forEach((text, i) => {
                 const cell = row.insertCell();
@@ -2678,45 +2690,6 @@
         }
     }
 
-    /**
-     * Checkboxes of the summary, one per action requested by the fish (`plan.requested`): unchecking one
-     * recomputes the summary without it (later steps depend on earlier ones, so the plan is rebuilt, not filtered).
-     * A checked action with nothing planned is disabled. Null when a single action was requested.
-     */
-    function planActionsBar(plan) {
-        const requested = ACTIONS.filter((key) => plan.requested?.has(key));
-        if (requested.length < 2) return null;
-        const bar = document.createElement('div');
-        Object.assign(bar.style, { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 10px', marginBottom: '4px' });
-        const heading = document.createElement('span');
-        heading.textContent = t('planActions');
-        bar.appendChild(heading);
-        const boxes = new Map();
-        const planned = (key) => (key === 'geometry' ? plan.steps.has('geometry') || plan.steps.has('merge') : plan.steps.has(key));
-        for (const key of requested) {
-            const label = document.createElement('label');
-            Object.assign(label.style, { display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer' });
-            const box = document.createElement('input');
-            box.type = 'checkbox';
-            box.checked = plan.keys.has(key);
-            if (box.checked && !planned(key)) {
-                box.disabled = true;
-                label.style.cursor = 'default';
-                label.style.color = 'var(--gf-muted)';
-                label.title = t('planActionNothing');
-            }
-            box.addEventListener('change', () => {
-                const keys = new Set(requested.filter((k) => boxes.get(k).checked));
-                for (const b of boxes.values()) b.disabled = true;
-                runClean(keys, true, plan.requested);
-            });
-            boxes.set(key, box);
-            label.append(box, document.createTextNode(actionLabel(key)));
-            bar.appendChild(label);
-        }
-        return bar;
-    }
-
     /** Summary before applying (charter §3.3): changes segment by segment, estimated edits against the hourly cap. */
     function showPlan(plan) {
         const rows = plan.rows ?? [];
@@ -2736,7 +2709,11 @@
         const buttons = [];
         if (rows.length) buttons.push({ label: t('planApply'), onClick: () => applyPlan(plan), primary: true });
         buttons.push({ label: t('close'), onClick: hideReport });
-        showPanel(t('planTitle'), rows, t('planNone'), notes, buttons, planActionsBar(plan));
+        const onExclude = (id) => {
+            for (const b of reportPanel.querySelectorAll('button:not([data-gf-keep])')) b.disabled = true;
+            runClean(plan.keys, true, new Set([...(plan.excluded ?? []), id]));
+        };
+        showPanel(t('planTitle'), rows, t('planNone'), notes, buttons, null, onExclude);
         // Segments that may be modified: highlighted on the map while the summary is open.
         drawHalo(rows.map((row) => row.id));
     }
@@ -4314,19 +4291,20 @@
 
     /**
      * Clean button (checked actions) or action button (`keys` = that action): computes the changes
-     * without writing anything, then shows the summary. `requested` is the set of actions offered as
-     * checkboxes in the summary (`keys` is the subset still checked there).
+     * without writing anything, then shows the summary. `excluded` holds the segment ids the user removed
+     * from the summary; when nothing is left to apply, the window closes.
      */
-    async function runClean(keys = new Set(ACTIONS.filter(actionChecked)), keepPanel = false, requested = keys) {
+    async function runClean(keys = new Set(ACTIONS.filter(actionChecked)), keepPanel = false, excluded = new Set()) {
         hideShiftPanel();
         setBusy(true);
         if (!keepPanel) hideReport();
         try {
-            const plan = await buildPlan(keys);
-            plan.requested = requested;
-            // Nothing to apply on a fresh run: a toast is enough (the window stays for a recheck after unchecking).
-            if (!keepPanel && !(plan.rows?.length) && !(plan.notes?.length)) showToast(t('planNoneToast'), 3000);
-            else showPlan(plan);
+            const plan = await buildPlan(keys, {}, excluded);
+            // Nothing to apply: a toast is enough and the window closes.
+            if (!(plan.rows?.length) && !(plan.notes?.length)) {
+                if (keepPanel) hideReport();
+                showToast(t('planNoneToast'), 3000);
+            } else showPlan(plan);
         } catch (e) {
             console.error(`[${SCRIPT_ID}] erreur du résumé`, e);
         } finally {
@@ -4407,13 +4385,14 @@
      * a category to { ids, extra }. Later steps see the attribute changes of the earlier ones (simulated copies),
      * so that the merges planned after a clean are the ones that will really happen.
      */
-    async function buildPlan(actions, options = {}) {
+    async function buildPlan(actions, options = {}, excluded = new Set()) {
         await refreshCountry();
         updateQuotaLabel();
         const checked = (key) => actions.has(key);
         const plan = {
             keys: actions,
             options,
+            excluded,
             countryKey: currentCountry.key,
             unsavedCount: await sdk.Editing.getUnsavedChangesCount(),
             steps: new Map(),
@@ -4425,9 +4404,10 @@
         const sim = new Map(all.map((s) => [s.id, s]));
         const patch = (id, change) => sim.set(id, { ...sim.get(id), ...change });
 
-        const deleted = new Set();
+        // Segments the user removed from the summary (cross): treated as skipped by every step, like deleted ones.
+        const deleted = new Set(excluded);
         if (checked('delete')) {
-            const ids = (await findShortSegments()).map((s) => s.id);
+            const ids = (await findShortSegments()).map((s) => s.id).filter((id) => !excluded.has(id));
             for (const id of ids) deleted.add(id);
             add('delete', ids);
         }
@@ -4831,7 +4811,7 @@
             showToast(t('planStale'), 4000);
             setBusy(false);
             const direct = DIRECT_ACTIONS.find((k) => plan.keys.has(k));
-            return direct ? runDirect(direct, plan.options) : runClean(plan.keys, true, plan.requested);
+            return direct ? runDirect(direct, plan.options) : runClean(plan.keys, true, plan.excluded);
         }
         quotaBlocked = false;
         cleanRunning = true;
