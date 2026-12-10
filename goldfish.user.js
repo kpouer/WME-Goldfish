@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.29.0
+// @version      0.29.1
 // @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
@@ -262,6 +262,7 @@
             traceDesc: `Lit le calque des traces GPS de WME (les flèches dont la direction correspond au sens du segment ; un double sens est centré entre ses deux sens) et mesure tous les ${TRACE_SAMPLE_M} m l'écart entre chaque segment sélectionné et les traces. Un segment à plus de ${TRACE_TOLERANCE_M} m des traces est redessiné sur elles (géométrie simplifiée à ${DP_EPSILON_M} m) et ses nœuds d'extrémité sont déplacés (les segments non sélectionnés qui y sont reliés suivent) ; un segment sans assez de traces ou de rond-point n'est pas modifié. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais. Rien n'est fait si un nœud déplacé ou un segment touché n'est pas visible à l'écran ou modifiable avec votre rang et votre zone d'édition.`,
             traceNoSelection: 'Goldfish : sélectionnez les segments à aligner sur les traces GPS',
             traceNothing: 'Goldfish : aucun segment sélectionné à aligner sur les traces GPS',
+            traceProgress: (i, n, pct) => `Goldfish : lecture des traces GPS, segment ${i}/${n} (${pct} %)…`,
             traceAligned: (m) => `Goldfish : segments sélectionnés alignés sur les traces GPS (écart max ${m} m)`,
             traceRefused: (why) => `Goldfish : alignement sur les traces GPS impossible (${why})`,
             traceWhy: {
@@ -429,6 +430,7 @@
             traceDesc: `Reads WME's GPS traces layer (the arrows heading the segment's way; a two-way road is centered between its two directions) and measures every ${TRACE_SAMPLE_M} m the offset between each selected segment and the traces. A segment more than ${TRACE_TOLERANCE_M} m away is redrawn onto them (geometry simplified to ${DP_EPSILON_M} m) and its end nodes are moved (unselected segments connected to them follow); a segment without enough traces, or a roundabout one, is not changed. Standalone action, applied directly without a summary: the fish never runs it. Nothing is done if a moved node or a touched segment is not visible on screen or not editable with your rank and editing area.`,
             traceNoSelection: 'Goldfish: select the segments to align on the GPS traces',
             traceNothing: 'Goldfish: no selected segment to align on the GPS traces',
+            traceProgress: (i, n, pct) => `Goldfish: reading the GPS traces, segment ${i}/${n} (${pct}%)…`,
             traceAligned: (m) => `Goldfish: the selected segments are aligned on the GPS traces (max offset ${m} m)`,
             traceRefused: (why) => `Goldfish: cannot align on the GPS traces (${why})`,
             traceWhy: {
@@ -2917,10 +2919,12 @@
      * cross-track histogram per direction. The sample's offset (meters, positive to the left of A to B) is the
      * mean of the directions' peaks, null unless every direction has one (a two-way road is centered between its
      * lanes, never moved onto one of them). Local equirectangular projection around the first point.
+     * `onProgress(fraction)` (optional) follows the tiles read (first 70%) then the samples measured; the measure
+     * yields to the browser now and then so that a progress bar is repainted.
      * Returns { samples: [{ xy, normal, offset, lanes }], toLonLat }. Throws { traceRefusal } past TRACE_MAX_TILES,
      * and network errors.
      */
-    async function measureTraces(coords, headings, template) {
+    async function measureTraces(coords, headings, template, onProgress = () => {}) {
         const rad = Math.PI / 180;
         const [lon0, lat0] = coords[0];
         const kx = rad * Math.cos(lat0 * rad) * EARTH_RADIUS_M;
@@ -2960,13 +2964,20 @@
             }
         }
         if (tileKeys.size > TRACE_MAX_TILES) throw { traceRefusal: 'tooManyTiles' };
+        let read = 0;
         const tiles = new Map(await Promise.all([...tileKeys].map(async (key) => {
             const [tx, ty] = key.split('/').map(Number);
-            return [key, await gpsTile(template, tx, ty)];
+            const data = await gpsTile(template, tx, ty);
+            onProgress((0.7 * ++read) / tileKeys.size);
+            return [key, data];
         })));
 
         const bins = Math.round((2 * TRACE_SEARCH_M) / TRACE_BIN_M) + 1;
-        for (const s of samples) {
+        for (const [index, s] of samples.entries()) {
+            if (index % 10 === 0) {
+                onProgress(0.7 + (0.3 * index) / samples.length);
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            }
             const bearing = (Math.atan2(s.tangent[0], s.tangent[1]) / rad + 360) % 360;
             const hist = headings.map(() => new Float64Array(bins));
             const [px, py] = s.pixel;
@@ -3043,9 +3054,21 @@
         if (!selected.length) return result;
         const template = gpsTileUrlTemplate();
         if (!template) return refuse('noLayer');
+        const progress = showProgress(t('traceProgress', 1, selected.length, 0));
+        try {
+            return await planTraceSegments(sim, selected, template, refuse, result, (index, fraction) => {
+                progress.update(t('traceProgress', index + 1, selected.length, Math.round(fraction * 100)), (index + fraction) / selected.length);
+            });
+        } finally {
+            progress.close();
+        }
+    }
 
+    /** planTrace once the selection and the layer are known; `onProgress(segment index, fraction of that segment)`. */
+    async function planTraceSegments(sim, selected, template, refuse, result, onProgress) {
         const measured = new Map();
-        for (const id of selected) {
+        for (const [index, id] of selected.entries()) {
+            onProgress(index, 0);
             const seg = sim.get(id);
             const skip = (why) => result.log.push(`segment ${id}: ignored (${why})`);
             if (!seg || seg.fromNodeId == null || seg.toNodeId == null) { skip('unknown segment or missing node'); continue; }
@@ -3055,7 +3078,7 @@
             const headings = seg.isTwoWay || (!seg.isAtoB && !seg.isBtoA) ? [0, 180] : seg.isAtoB ? [0] : [180];
             let m;
             try {
-                m = await measureTraces(seg.geometry.coordinates, headings, template);
+                m = await measureTraces(seg.geometry.coordinates, headings, template, (fraction) => onProgress(index, fraction));
             } catch (e) {
                 if (e?.traceRefusal) return refuse(e.traceRefusal);
                 console.warn(`[${SCRIPT_ID}] lecture des traces GPS impossible`, e);
@@ -4655,16 +4678,34 @@
     }
 
     /** Shows a transient message at the bottom of the screen, which disappears on its own after `durationMs`. */
-    function showToast(text, durationMs = 2500) {
-        const toast = document.createElement('div');
-        toast.textContent = text;
-        Object.assign(toast.style, {
-            position: 'fixed', bottom: '40px', left: '50%', transform: 'translateX(-50%)',
-            zIndex: 10003, padding: '8px 16px', borderRadius: '6px',
-            background: 'rgba(0,0,0,0.8)', color: '#fff', font: '13px sans-serif',
-            pointerEvents: 'none', opacity: '0', transition: 'opacity 0.3s',
+    /**
+     * Persistent toast with a progress bar, in the same stack as showToast. Returns { update(text, fraction), close() };
+     * `fraction` (0 to 1) sets the bar. Closing it twice is harmless.
+     */
+    function showProgress(text) {
+        const box = document.createElement('div');
+        Object.assign(box.style, {
+            margin: '4px 0', padding: '8px 16px', borderRadius: '6px', minWidth: '260px',
+            background: 'rgba(0,0,0,0.8)', color: '#fff', font: '13px sans-serif', pointerEvents: 'none',
         });
-        Object.assign(toast.style, { position: 'static', transform: 'none', margin: '4px 0' });
+        const label = document.createElement('div');
+        const track = document.createElement('div');
+        Object.assign(track.style, { marginTop: '6px', height: '4px', borderRadius: '2px', background: 'rgba(255,255,255,0.25)', overflow: 'hidden' });
+        const bar = document.createElement('div');
+        Object.assign(bar.style, { height: '100%', width: '0%', background: '#4fc3f7', transition: 'width 0.15s' });
+        track.appendChild(bar);
+        box.append(label, track);
+        toastStack().appendChild(box);
+        const update = (value, fraction) => {
+            label.textContent = value;
+            if (fraction != null) bar.style.width = `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
+        };
+        update(text, 0);
+        return { update, close: () => box.remove() };
+    }
+
+    /** Stack of the toasts (bottom center), created on first use. */
+    function toastStack() {
         let stack = document.getElementById(`${SCRIPT_ID}-toasts`);
         if (!stack) {
             stack = document.createElement('div');
@@ -4676,7 +4717,20 @@
             });
             document.body.appendChild(stack);
         }
-        stack.appendChild(toast);
+        return stack;
+    }
+
+    function showToast(text, durationMs = 2500) {
+        const toast = document.createElement('div');
+        toast.textContent = text;
+        Object.assign(toast.style, {
+            position: 'fixed', bottom: '40px', left: '50%', transform: 'translateX(-50%)',
+            zIndex: 10003, padding: '8px 16px', borderRadius: '6px',
+            background: 'rgba(0,0,0,0.8)', color: '#fff', font: '13px sans-serif',
+            pointerEvents: 'none', opacity: '0', transition: 'opacity 0.3s',
+        });
+        Object.assign(toast.style, { position: 'static', transform: 'none', margin: '4px 0' });
+        toastStack().appendChild(toast);
         requestAnimationFrame(() => { toast.style.opacity = '1'; });
         setTimeout(() => {
             toast.style.opacity = '0';
