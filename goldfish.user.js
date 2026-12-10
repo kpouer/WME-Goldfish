@@ -3160,6 +3160,13 @@
     const gpsTileCache = new Map();
     const TRACE_WORLD_PX = TRACE_TILE_PX * 2 ** TRACE_TILE_ZOOM;
 
+    /**
+     * Timings of the current planTrace (debug log), null outside it: tiles = wall time waiting for the tiles,
+     * fetched/cached = tiles downloaded/read from the cache, measure = time spent in the pixel loop (yields to the
+     * browser excluded), yields = time given back to the browser, samples/pixels = samples measured, pixels read.
+     */
+    let traceTiming = null;
+
     /** URL template of WME's own GPS traces layer (`gps_points`, `${z}/${x}/${y}`), or null when it cannot be found. */
     function gpsTileUrlTemplate() {
         try {
@@ -3184,7 +3191,11 @@
     async function gpsTile(template, x, y) {
         const key = `${x}/${y}`;
         const hit = gpsTileCache.get(key);
-        if (hit && Date.now() - hit.time < TRACE_CACHE_MS) return hit.data;
+        if (hit && Date.now() - hit.time < TRACE_CACHE_MS) {
+            if (traceTiming) traceTiming.cached++;
+            return hit.data;
+        }
+        if (traceTiming) traceTiming.fetched++;
         const url = template.replace('${z}', TRACE_TILE_ZOOM).replace('${x}', x).replace('${y}', y);
         const res = await fetch(url, { credentials: 'include' });
         let data = null;
@@ -3336,47 +3347,105 @@
         }
         if (tileKeys.size > TRACE_MAX_TILES) throw { traceRefusal: 'tooManyTiles' };
         let read = 0;
+        const tilesStart = performance.now();
         const tiles = new Map(await Promise.all([...tileKeys].map(async (key) => {
             const [tx, ty] = key.split('/').map(Number);
             const data = await gpsTile(template, tx, ty);
             onProgress((0.7 * ++read) / tileKeys.size);
             return [key, data];
         })));
+        if (traceTiming) traceTiming.tiles += performance.now() - tilesStart;
 
         const bins = Math.round((2 * TRACE_SEARCH_M) / TRACE_BIN_M) + 1;
+        let busy = performance.now();
         for (const [index, s] of samples.entries()) {
             if (index % 10 === 0) {
                 onProgress(0.7 + (0.3 * index) / samples.length);
+                const pause = performance.now();
+                if (traceTiming) traceTiming.measure += pause - busy;
                 await new Promise((resolve) => setTimeout(resolve, 0));
+                busy = performance.now();
+                if (traceTiming) traceTiming.yields += busy - pause;
             }
-            const bearing = (Math.atan2(s.tangent[0], s.tangent[1]) / rad + 360) % 360;
             const hist = headings.map(() => new Float64Array(bins));
-            const [px, py] = s.pixel;
-            const r = Math.ceil(Math.hypot(s.window, TRACE_SEARCH_M) / s.mpp);
-            for (let y = Math.floor(py - r); y <= Math.ceil(py + r); y++) {
-                const ty = Math.floor(y / TRACE_TILE_PX);
-                for (let x = Math.floor(px - r); x <= Math.ceil(px + r); x++) {
-                    const east = (x + 0.5 - px) * s.mpp;
-                    const north = (py - y - 0.5) * s.mpp;
-                    if (Math.abs(east * s.tangent[0] + north * s.tangent[1]) > s.window) continue;
-                    const across = east * s.normal[0] + north * s.normal[1];
-                    if (Math.abs(across) > TRACE_SEARCH_M) continue;
-                    const tx = Math.floor(x / TRACE_TILE_PX);
-                    const data = tiles.get(`${tx}/${ty}`);
-                    if (!data) continue;
-                    const o = ((y - ty * TRACE_TILE_PX) * TRACE_TILE_PX + (x - tx * TRACE_TILE_PX)) * 4;
-                    if (data[o + 3] < 128) continue;
-                    const hue = pixelHue(data[o], data[o + 1], data[o + 2]);
-                    if (hue < 0) continue;
-                    headings.forEach((h, j) => {
-                        if (headingGap(hue, bearing + h) <= s.hueTolerance) hist[j][Math.round((across + TRACE_SEARCH_M) / TRACE_BIN_M)]++;
-                    });
-                }
-            }
+            const pixels = traceHistograms(s, headings, tiles, hist);
+            if (traceTiming) traceTiming.pixels += pixels;
             s.lanes = hist.map((h) => tracePeak(h, (TRACE_MIN_PIXELS * s.window) / TRACE_WINDOW_M));
             s.offset = s.lanes.every((l) => l.offset != null) ? s.lanes.reduce((sum, l) => sum + l.offset, 0) / s.lanes.length : null;
         }
+        if (traceTiming) {
+            traceTiming.measure += performance.now() - busy;
+            traceTiming.samples += samples.length;
+        }
         return { samples, toLonLat };
+    }
+
+    /** East offsets `e` (meters) where |e * coef + constant| <= limit: [lo, hi], unbounded when coef is 0, null when empty. */
+    function bandRange(coef, constant, limit) {
+        if (Math.abs(coef) < 1e-12) return Math.abs(constant) <= limit ? [-Infinity, Infinity] : null;
+        const a = (-limit - constant) / coef;
+        const b = (limit - constant) / coef;
+        return a < b ? [a, b] : [b, a];
+    }
+
+    /**
+     * Fills the cross-track histograms `hist` (one per heading) of the sample `s` from the tiles (measureTraces).
+     * Hot loop: each row only walks the pixels of the band (s.window along, TRACE_SEARCH_M across), widened by one
+     * pixel on each side and then tested exactly, and looks its tile up once per tile it crosses. Returns the number
+     * of pixels read.
+     */
+    function traceHistograms(s, headings, tiles, hist) {
+        const rad = Math.PI / 180;
+        const bearing = (Math.atan2(s.tangent[0], s.tangent[1]) / rad + 360) % 360;
+        const target0 = bearing + headings[0];
+        const target1 = headings.length > 1 ? bearing + headings[1] : NaN;
+        const [hist0, hist1] = hist;
+        const tolerance = s.hueTolerance;
+        const [px, py] = s.pixel;
+        const { mpp, window } = s;
+        const [t0, t1] = s.tangent;
+        const [n0, n1] = s.normal;
+        const r = Math.ceil(Math.hypot(window, TRACE_SEARCH_M) / mpp);
+        const xMin = Math.floor(px - r);
+        const xMax = Math.ceil(px + r);
+        let pixels = 0;
+        for (let y = Math.floor(py - r); y <= Math.ceil(py + r); y++) {
+            const north = (py - y - 0.5) * mpp;
+            const along = bandRange(t0, north * t1, window);
+            const across = bandRange(n0, north * n1, TRACE_SEARCH_M);
+            if (!along || !across) continue;
+            const lo = Math.max(along[0], across[0]);
+            const hi = Math.min(along[1], across[1]);
+            if (lo > hi) continue;
+            const xFrom = Math.max(xMin, Math.floor(lo / mpp + px - 0.5) - 1);
+            const xTo = Math.min(xMax, Math.ceil(hi / mpp + px - 0.5) + 1);
+            const ty = Math.floor(y / TRACE_TILE_PX);
+            const rowBase = (y - ty * TRACE_TILE_PX) * TRACE_TILE_PX;
+            for (let x = xFrom; x <= xTo;) {
+                const tx = Math.floor(x / TRACE_TILE_PX);
+                const xOrigin = tx * TRACE_TILE_PX;
+                const tileEnd = Math.min(xTo, xOrigin + TRACE_TILE_PX - 1);
+                const data = tiles.get(`${tx}/${ty}`);
+                if (data) {
+                    for (let xx = x; xx <= tileEnd; xx++) {
+                        const east = (xx + 0.5 - px) * mpp;
+                        if (Math.abs(east * t0 + north * t1) > window) continue;
+                        const off = east * n0 + north * n1;
+                        if (Math.abs(off) > TRACE_SEARCH_M) continue;
+                        pixels++;
+                        const o = (rowBase + xx - xOrigin) * 4;
+                        if (data[o + 3] < 128) continue;
+                        const hue = pixelHue(data[o], data[o + 1], data[o + 2]);
+                        if (hue < 0) continue;
+                        const bin = Math.round((off + TRACE_SEARCH_M) / TRACE_BIN_M);
+                        if (headingGap(hue, target0) <= tolerance) hist0[bin]++;
+                        if (hist1 && headingGap(hue, target1) <= tolerance) hist1[bin]++;
+                    }
+                }
+                x = tileEnd + 1;
+            }
+        }
+        return pixels;
     }
 
     /**
@@ -3493,12 +3562,22 @@
         const template = gpsTileUrlTemplate();
         if (!template) return refuse('noLayer');
         const progress = showProgress(t('traceProgress', 1, selected.length, 0));
+        const timing = { tiles: 0, fetched: 0, cached: 0, measure: 0, yields: 0, samples: 0, pixels: 0 };
+        traceTiming = timing;
+        const start = performance.now();
         try {
             return await planTraceSegments(sim, selected, template, refuse, result, (index, fraction) => {
                 progress.update(t('traceProgress', index + 1, selected.length, Math.round(fraction * 100)), (index + fraction) / selected.length);
             });
         } finally {
+            traceTiming = null;
             progress.close();
+            if (debugEnabled()) {
+                const ms = (v) => `${Math.round(v)} ms`;
+                console.log(`[${SCRIPT_ID}] debug: trace timing: total ${ms(performance.now() - start)}, tiles ${ms(timing.tiles)}`
+                    + ` (${timing.fetched} downloaded, ${timing.cached} from the cache), pixel loop ${ms(timing.measure)}`
+                    + ` (${timing.samples} samples, ${timing.pixels} pixels), yields ${ms(timing.yields)}`);
+            }
         }
     }
 
