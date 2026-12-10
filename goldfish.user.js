@@ -2028,7 +2028,11 @@
         const bar = toolbar.getBoundingClientRect();
         const fish = cleanButton.getBoundingClientRect();
         const left = fish.left + fish.width / 2 - shiftPanel.offsetWidth / 2;
-        shiftPanel.style.top = `${Math.round(bar.bottom + 4)}px`;
+        // Toolbar in the lower half of the window (or no room below): open the panel above it.
+        const height = shiftPanel.offsetHeight;
+        const above = bar.top + bar.height / 2 > window.innerHeight / 2 && bar.top - height - 4 >= 0;
+        const top = above ? bar.top - height - 4 : bar.bottom + 4;
+        shiftPanel.style.top = `${Math.round(Math.max(4, top))}px`;
         shiftPanel.style.left = `${Math.round(Math.max(4, Math.min(left, window.innerWidth - shiftPanel.offsetWidth - 4)))}px`;
     }
 
