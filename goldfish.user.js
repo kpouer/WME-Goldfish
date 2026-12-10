@@ -198,6 +198,8 @@
             planApply: 'Appliquer',
             planApplying: 'Goldfish : application en cours…',
             planMergedNote: 'Les segments issus des fusions seront aussi simplifiés.',
+            planActions: 'Actions à appliquer :',
+            planActionNothing: 'Rien à faire pour cette action',
             tableTitle: (n, saved) => `${n} segment(s) modifié(s), dont ${saved} enregistré(s) :`,
             tableHeaders: ['Segment', 'Id', 'Longueur', 'Changements (avant → après)'],
             tableNew: 'nouveau',
@@ -370,6 +372,8 @@
             planApply: 'Apply',
             planApplying: 'Goldfish: applying…',
             planMergedNote: 'The segments created by the merges will also be simplified.',
+            planActions: 'Actions to apply:',
+            planActionNothing: 'Nothing to do for this action',
             tableTitle: (n, saved) => `${n} segment(s) modified, ${saved} of them saved:`,
             tableHeaders: ['Segment', 'Id', 'Length', 'Changes (before → after)'],
             tableNew: 'new',
@@ -2430,14 +2434,16 @@
 
     /**
      * Fills the panel below the bar: a title, the per-segment table (a click on a row selects the segment),
-     * notes ({ text, color }) and buttons ({ label, onClick, primary }).
+     * notes ({ text, color }) and buttons ({ label, onClick, primary }). `header` (optional element) goes
+     * between the title and the table.
      */
-    function showPanel(titleText, rows, emptyText, notes, buttons) {
+    function showPanel(titleText, rows, emptyText, notes, buttons, header = null) {
         reportPanel.replaceChildren();
         const title = document.createElement('div');
         title.textContent = titleText;
         Object.assign(title.style, { fontWeight: 'bold', marginBottom: '4px' });
         reportPanel.appendChild(title);
+        if (header) reportPanel.appendChild(header);
 
         if (rows.length) {
             reportPanel.appendChild(segmentsTable(rows));
@@ -2536,6 +2542,45 @@
         }
     }
 
+    /**
+     * Checkboxes of the summary, one per action requested by the fish (`plan.requested`): unchecking one
+     * recomputes the summary without it (later steps depend on earlier ones, so the plan is rebuilt, not filtered).
+     * A checked action with nothing planned is disabled. Null when a single action was requested.
+     */
+    function planActionsBar(plan) {
+        const requested = ACTIONS.filter((key) => plan.requested?.has(key));
+        if (requested.length < 2) return null;
+        const bar = document.createElement('div');
+        Object.assign(bar.style, { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 10px', marginBottom: '4px' });
+        const heading = document.createElement('span');
+        heading.textContent = t('planActions');
+        bar.appendChild(heading);
+        const boxes = new Map();
+        const planned = (key) => (key === 'geometry' ? plan.steps.has('geometry') || plan.steps.has('merge') : plan.steps.has(key));
+        for (const key of requested) {
+            const label = document.createElement('label');
+            Object.assign(label.style, { display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer' });
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.checked = plan.keys.has(key);
+            if (box.checked && !planned(key)) {
+                box.disabled = true;
+                label.style.cursor = 'default';
+                label.style.color = 'var(--gf-muted)';
+                label.title = t('planActionNothing');
+            }
+            box.addEventListener('change', () => {
+                const keys = new Set(requested.filter((k) => boxes.get(k).checked));
+                for (const b of boxes.values()) b.disabled = true;
+                runClean(keys, true, plan.requested);
+            });
+            boxes.set(key, box);
+            label.append(box, document.createTextNode(actionLabel(key)));
+            bar.appendChild(label);
+        }
+        return bar;
+    }
+
     /** Summary before applying (charter §3.3): changes segment by segment, estimated edits against the hourly cap. */
     function showPlan(plan) {
         const rows = plan.rows ?? [];
@@ -2555,7 +2600,7 @@
         const buttons = [];
         if (rows.length) buttons.push({ label: t('planApply'), onClick: () => applyPlan(plan), primary: true });
         buttons.push({ label: t('close'), onClick: hideReport });
-        showPanel(t('planTitle'), rows, t('planNone'), notes, buttons);
+        showPanel(t('planTitle'), rows, t('planNone'), notes, buttons, planActionsBar(plan));
         // Segments that may be modified: highlighted on the map while the summary is open.
         drawHalo(rows.map((row) => row.id));
     }
@@ -4133,14 +4178,17 @@
 
     /**
      * Clean button (checked actions) or action button (`keys` = that action): computes the changes
-     * without writing anything, then shows the summary.
+     * without writing anything, then shows the summary. `requested` is the set of actions offered as
+     * checkboxes in the summary (`keys` is the subset still checked there).
      */
-    async function runClean(keys = new Set(ACTIONS.filter(actionChecked)), keepPanel = false) {
+    async function runClean(keys = new Set(ACTIONS.filter(actionChecked)), keepPanel = false, requested = keys) {
         hideShiftPanel();
         setBusy(true);
         if (!keepPanel) hideReport();
         try {
-            showPlan(await buildPlan(keys));
+            const plan = await buildPlan(keys);
+            plan.requested = requested;
+            showPlan(plan);
         } catch (e) {
             console.error(`[${SCRIPT_ID}] erreur du résumé`, e);
         } finally {
@@ -4645,7 +4693,7 @@
             showToast(t('planStale'), 4000);
             setBusy(false);
             const direct = DIRECT_ACTIONS.find((k) => plan.keys.has(k));
-            return direct ? runDirect(direct, plan.options) : runClean(plan.keys, true);
+            return direct ? runDirect(direct, plan.options) : runClean(plan.keys, true, plan.requested);
         }
         quotaBlocked = false;
         cleanRunning = true;
