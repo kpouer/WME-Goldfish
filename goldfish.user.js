@@ -1886,12 +1886,15 @@
             zIndex: 10001,
             background: 'var(--gf-backdrop)',
         });
-        for (const type of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel']) {
+        for (const type of ['mouseup', 'click', 'dblclick', 'contextmenu']) {
             reportBackdrop.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
         }
+        // The map stays navigable (drag to pan, wheel to zoom) without letting clicks edit anything.
+        reportBackdrop.addEventListener('mousedown', startBackdropPan, { passive: false });
+        reportBackdrop.addEventListener('wheel', zoomFromBackdrop, { passive: false });
         // A click outside the summary closes it and cancels everything (same as Escape; not during a run).
         reportBackdrop.addEventListener('click', () => {
-            if (!busyNow && reportPanel?.style.display === 'block') hideReport();
+            if (!busyNow && !backdropDragged && reportPanel?.style.display === 'block') hideReport();
         });
         document.body.appendChild(reportBackdrop);
 
@@ -2427,6 +2430,74 @@
         if (reportPanel) reportPanel.style.display = 'none';
         clearHalo();
         updateModal();
+    }
+
+    /** True while a pan drag is ending: the click that follows must not close the panel. */
+    let backdropDragged = false;
+    const mercatorY = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+    const inverseMercatorY = (y) => (2 * Math.atan(Math.exp(y)) - Math.PI / 2) * 180 / Math.PI;
+
+    /** Drag on the backdrop pans the map (the backdrop blocks the map's own handlers). Not during a run. */
+    async function startBackdropPan(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.button !== 0 || busyNow) return;
+        const startX = e.clientX;
+        const startY = e.clientY;
+        let target = null;
+        let extent;
+        let center;
+        try {
+            [extent, center] = await Promise.all([sdk.Map.getMapExtent(), sdk.Map.getMapCenter()]);
+        } catch (err) {
+            return;
+        }
+        const el = document.getElementById('map') || document.documentElement;
+        const rect = el.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const lonPerPx = (extent[2] - extent[0]) / rect.width;
+        const yMin = mercatorY(extent[1]);
+        const yPerPx = (mercatorY(extent[3]) - yMin) / rect.height;
+        let pending = false;
+        const apply = async () => {
+            if (pending || !target) return;
+            pending = true;
+            const { dx, dy } = target;
+            target = null;
+            try {
+                const lat = inverseMercatorY(mercatorY(center.lat) + dy * yPerPx);
+                await sdk.Map.setMapCenter({ lonLat: { lon: center.lon - dx * lonPerPx, lat } });
+            } catch (err) {
+                // ignored: the next move retries
+            }
+            pending = false;
+            if (target) apply();
+        };
+        const onMove = (ev) => {
+            if (Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) > 3) backdropDragged = true;
+            target = { dx: ev.clientX - startX, dy: ev.clientY - startY };
+            apply();
+        };
+        const onUp = () => {
+            setTimeout(() => { backdropDragged = false; }, 0);
+            window.removeEventListener('mousemove', onMove, true);
+            window.removeEventListener('mouseup', onUp, true);
+        };
+        window.addEventListener('mousemove', onMove, true);
+        window.addEventListener('mouseup', onUp, true);
+    }
+
+    /** Wheel on the backdrop zooms the map. */
+    function zoomFromBackdrop(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (busyNow) return;
+        try {
+            const zoom = sdk.Map.getZoomLevel();
+            sdk.Map.setZoomLevel({ zoomLevel: zoom + (e.deltaY < 0 ? 1 : -1) });
+        } catch (err) {
+            // ignored: zoom is a convenience
+        }
     }
 
     /** Modal while the panel is shown or a summary/run is in progress. */
