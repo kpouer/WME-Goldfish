@@ -149,6 +149,8 @@
     /** Collapse button: hides the actions, keeps the fish and the counters. */
     let collapseButton;
     let collapsed = false;
+    /** Position (px from the top-left corner) where the reset button floats the toolbar. */
+    const RESET_POSITION_PX = 60;
     let floating = false;
     let grip;
     let refreshTimer = null;
@@ -230,6 +232,7 @@
             settingsHalo: 'Couleur du halo des segments à modifier',
             settingsHaloReset: 'Couleur par défaut',
             settingsOrientation: 'Orientation de la barre',
+            resetPosition: 'Remettre la barre en vue',
             orientationHorizontal: 'Horizontale',
             orientationVertical: 'Verticale',
             settingsDebug: 'Mode debug : expliquer dans la console pourquoi les segments sélectionnés sont modifiés, fusionnés ou non',
@@ -399,6 +402,7 @@
             settingsHalo: 'Halo color of the segments to be modified',
             settingsHaloReset: 'Default color',
             settingsOrientation: 'Toolbar orientation',
+            resetPosition: 'Bring the toolbar back into view',
             orientationHorizontal: 'Horizontal',
             orientationVertical: 'Vertical',
             settingsDebug: 'Debug mode: explain in the console why the selected segments are changed, merged or not',
@@ -719,6 +723,16 @@
         return row;
     }
 
+    /** Settings of the "Scripts" tab: button that puts the toolbar back inside the window. */
+    function createResetPositionSetting() {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = t('resetPosition');
+        button.style.margin = '6px 0';
+        button.addEventListener('click', () => toolbar && floatAt(RESET_POSITION_PX, RESET_POSITION_PX));
+        return button;
+    }
+
     /** Settings of the "Scripts" tab: debug mode checkbox. */
     function createDebugSetting() {
         const row = document.createElement('label');
@@ -909,7 +923,7 @@
             const shortcutsTitle = document.createElement('h5');
             shortcutsTitle.textContent = t('shortcutsTitle');
             for (const heading of [title, actionsTitle, shortcutsTitle]) heading.style.fontSize = '1.1em';
-            tabPane.append(title, actionsTitle, ...ACTIONS.map(createActionSetting), createHaloSetting(), createOrientationSetting(), createDebugSetting(), shortcutsTitle,
+            tabPane.append(title, actionsTitle, ...ACTIONS.map(createActionSetting), createHaloSetting(), createOrientationSetting(), createResetPositionSetting(), createDebugSetting(), shortcutsTitle,
                 ...Object.keys(SHORTCUTS).map(createShortcutSetting));
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] impossible d'enregistrer l'onglet Scripts`, e);
