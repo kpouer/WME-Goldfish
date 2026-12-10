@@ -35,6 +35,8 @@
     const LAYER_NAME = 'goldfish-short-segments';
     const UNCONNECTED_LAYER_NAME = 'goldfish-unconnected-segments';
     const HALO_LAYER_NAME = 'goldfish-planned-segments';
+    const HOVER_LAYER_NAME = 'goldfish-hovered-segment';
+    const HOVER_HALO_COLOR = '#ff0000'; // halo of the summary row under the mouse
     const GOOGLE_SUGGESTION_LAYER_NAME = 'goldfish-google-suggestions';
     const GOOGLE_SUGGESTION_COLOR = '#00c853'; // green halo of the Google segment suggestions above Street
     const GOOGLE_ACCOUNT_PATTERN = /google/i;   // author account of the suggestions to highlight
@@ -207,7 +209,7 @@
             tableHeaders: ['Segment', 'Id', 'Longueur', 'Changements (avant → après)'],
             tableNew: 'nouveau',
             savedNoName: '(sans nom)',
-            savedSelect: 'Cliquer pour sélectionner ce segment',
+            savedSelect: 'Cliquer pour centrer la carte sur ce segment et le sélectionner',
             change: {
                 delete: () => `Supprimé (segment non enregistré < ${MAX_LENGTH_M} m)`,
                 clean: (before) => `Rue et ville : ${before} → Aucune / Aucune`,
@@ -384,7 +386,7 @@
             tableHeaders: ['Segment', 'Id', 'Length', 'Changes (before → after)'],
             tableNew: 'new',
             savedNoName: '(no name)',
-            savedSelect: 'Click to select this segment',
+            savedSelect: 'Click to center the map on this segment and select it',
             change: {
                 delete: () => `Deleted (unsaved segment < ${MAX_LENGTH_M} m)`,
                 clean: (before) => `Street and city: ${before} → None / None`,
@@ -580,6 +582,7 @@
         });
         // Added before the circles so that the red circles are drawn above the halo.
         await addHaloLayer();
+        await addHoverLayer();
         await sdk.Map.addLayer({
             layerName: LAYER_NAME,
             styleRules: [{
@@ -643,6 +646,23 @@
                     strokeColor: haloColor(),
                     strokeOpacity: 0.6,
                     strokeWidth: 14,
+                    strokeLinecap: 'round',
+                    fillOpacity: 0,
+                    pointRadius: 0,
+                },
+            }],
+        });
+    }
+
+    /** Layer of the red halo around the segment whose summary row is under the mouse (above the planned halo). */
+    function addHoverLayer() {
+        return sdk.Map.addLayer({
+            layerName: HOVER_LAYER_NAME,
+            styleRules: [{
+                style: {
+                    strokeColor: HOVER_HALO_COLOR,
+                    strokeOpacity: 0.8,
+                    strokeWidth: 18,
                     strokeLinecap: 'round',
                     fillOpacity: 0,
                     pointRadius: 0,
@@ -2463,7 +2483,47 @@
         }
     }
 
+    /** Segment under the mouse in the summary table (null when none); incremented generation as for the halo. */
+    let hoverId = null;
+    let hoverGeneration = 0;
+
+    /** Red halo around one segment of the summary (the row under the mouse); null clears it. */
+    async function showHoverHalo(id) {
+        if (id === hoverId) return;
+        hoverId = id;
+        const generation = ++hoverGeneration;
+        try {
+            await sdk.Map.removeAllFeaturesFromLayer({ layerName: HOVER_LAYER_NAME });
+            if (id == null) return;
+            const segment = await sdk.DataModel.Segments.getById({ segmentId: id });
+            if (!segment || generation !== hoverGeneration) return;
+            await sdk.Map.addFeatureToLayer({
+                layerName: HOVER_LAYER_NAME,
+                feature: { type: 'Feature', id: `goldfish-hover-${id}`, geometry: segment.geometry, properties: { segmentId: id } },
+            });
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] halo de survol impossible`, e);
+        }
+    }
+
+    /** Centers the map on a segment (middle of its bounding box), zoom unchanged. */
+    async function centerOnSegment(id) {
+        try {
+            const segment = await sdk.DataModel.Segments.getById({ segmentId: id });
+            if (!segment) return;
+            const coords = segment.geometry.coordinates;
+            const lons = coords.map((c) => c[0]);
+            const lats = coords.map((c) => c[1]);
+            sdk.Map.setMapCenter({
+                lonLat: { lon: (Math.min(...lons) + Math.max(...lons)) / 2, lat: (Math.min(...lats) + Math.max(...lats)) / 2 },
+            });
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] centrage impossible sur le segment ${id}`, e);
+        }
+    }
+
     function clearHalo() {
+        showHoverHalo(null);
         if (haloIds.length === 0) return;
         haloIds = [];
         haloGeneration++;
@@ -2476,6 +2536,9 @@
         try {
             await sdk.Map.removeLayer({ layerName: HALO_LAYER_NAME });
             await addHaloLayer();
+            // Recreated after it so that the hover halo stays above the planned one.
+            await sdk.Map.removeLayer({ layerName: HOVER_LAYER_NAME });
+            await addHoverLayer();
             if (haloIds.length) await drawHalo(haloIds);
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] changement de couleur du halo impossible`, e);
@@ -2503,6 +2566,7 @@
      */
     function showPanel(titleText, rows, emptyText, notes, buttons, header = null) {
         reportPanel.replaceChildren();
+        showHoverHalo(null); // the hovered row is gone (no mouseleave)
         const title = reportHeader(titleText);
         reportPanel.appendChild(title);
         if (header) reportPanel.appendChild(header);
@@ -2571,9 +2635,18 @@
             const row = tbody.insertRow();
             row.title = `${t('savedSelect')} (${id})`;
             row.style.cursor = 'pointer';
-            row.addEventListener('click', () => selectSegments([id]));
-            row.addEventListener('mouseenter', () => { row.style.background = 'var(--gf-row-hover)'; });
-            row.addEventListener('mouseleave', () => { row.style.background = ''; });
+            row.addEventListener('click', () => {
+                centerOnSegment(id);
+                selectSegments([id]);
+            });
+            row.addEventListener('mouseenter', () => {
+                row.style.background = 'var(--gf-row-hover)';
+                showHoverHalo(id);
+            });
+            row.addEventListener('mouseleave', () => {
+                row.style.background = '';
+                showHoverHalo(null);
+            });
             const values = [name, id >= 0 ? String(id) : t('tableNew'), formatLength(length)];
             values.forEach((text, i) => {
                 const cell = row.insertCell();
