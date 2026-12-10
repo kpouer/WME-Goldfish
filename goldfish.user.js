@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.28.4
+// @version      0.29.0
 // @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
@@ -60,6 +60,27 @@
     const CLONE_OFFSET_M = 5;      // clone: copies placed this far to the east (vertical selection) or to the south
     const CLONE_NODE_CLEARANCE_M = 0.5; // clone: refused when a copy's end lands closer than this to an existing node
     const CLONE_EXTENSION_M = 1;   // clone: a chain ending at a junction is extended this far to cross the other one (then trimmed)
+    // GPS traces alignment: WME's GPS layer tiles (arrows whose hue is their heading) read at this zoom.
+    const TRACE_TILE_ZOOM = 18;    // about 0.2 m per pixel at mid latitudes
+    const TRACE_TILE_PX = 512;     // size of a GPS tile
+    const TRACE_MAX_TILES = 64;    // refused past this many tiles for one segment (segment too long)
+    const TRACE_CACHE_MS = 10 * 60 * 1000; // tiles read are kept this long
+    const TRACE_CACHE_TILES = 256; // ...and at most this many
+    const WEB_MERCATOR_RADIUS_M = 6378137;
+    const TRACE_SAMPLE_M = 5;      // one measure every 5 m along the segment
+    const TRACE_WINDOW_M = 10;     // each measure reads the traces within 10 m before and after it
+    const TRACE_SEARCH_M = 15;     // ...and up to 15 m on each side of the segment
+    const TRACE_BIN_M = 0.5;       // cross-track histogram bins
+    const TRACE_SMOOTH_M = 1.5;    // smoothing of the histogram before looking for its peak
+    const TRACE_PEAK_M = 3;        // the offset is the mean of the pixels within this distance of the peak
+    const TRACE_HUE_TOLERANCE_DEG = 30; // a trace counts when its heading is this close to the segment's direction
+    const TRACE_MIN_PIXELS = 40;   // trace pixels needed for a measure (per direction)
+    const TRACE_MIN_SHARE = 0.35;  // share of them that must lie around the peak (else too scattered)
+    const TRACE_MIN_COVERAGE = 0.6; // share of the measures needed to align a segment
+    const TRACE_TOLERANCE_M = 2;   // a segment (or node) closer than this to the traces is aligned (traces are noisy)
+    const TRACE_SMOOTH_SAMPLES = 2; // offsets averaged over this many samples on each side (a single noisy sample does not bend the segment)
+    const TRACE_PEAK_RATIO = 0.5;  // a local peak at least this high (relative to the highest) can be the road: the nearest one wins
+    const TRACE_MIN_LENGTH_M = 10; // shorter segments are not measured
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
     const DOGLEG_REMOVE_M = 5;     // shape point closer than this to an end node: tiny dogleg, removed (before the protection below)
@@ -157,7 +178,7 @@
     // ------------------------------------------------------------- i18n
     const MESSAGES = {
         fr: {
-            tabDesc: () => `Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de ${MAX_LENGTH_M} m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de ${DP_EPSILON_M} m de la ligne, doglegs de moins de ${DOGLEG_REMOVE_M} m près des nœuds supprimés, micro-doglegs plus grands conservés). Des boutons à part rendent rectilignes, alignent ou clonent (copie décalée de ${CLONE_OFFSET_M} m, non connectée aux segments existants) les segments sélectionnés ; au survol du poisson, quatre flèches décalent la sélection d'une distance réglable. Seules la simplification, le redressement et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route de lui-même (une fusion ne fait que remplacer des segments par un seul ; seul le bouton de clonage crée des copies, à la demande) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).`,
+            tabDesc: () => `Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de ${MAX_LENGTH_M} m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de ${DP_EPSILON_M} m de la ligne, doglegs de moins de ${DOGLEG_REMOVE_M} m près des nœuds supprimés, micro-doglegs plus grands conservés). Des boutons à part rendent rectilignes, alignent (sur une droite ou sur les traces GPS) ou clonent (copie décalée de ${CLONE_OFFSET_M} m, non connectée aux segments existants) les segments sélectionnés ; au survol du poisson, quatre flèches décalent la sélection d'une distance réglable. Seuls la simplification, le redressement, les alignements et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route de lui-même (une fusion ne fait que remplacer des segments par un seul ; seul le bouton de clonage crée des copies, à la demande) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).`,
             grip: 'Déplacer (double-clic : réinitialiser)',
             optHide: 'Masquer les options',
             optShow: 'Options',
@@ -186,6 +207,8 @@
                 straighten: (before, after) => `Rendu rectiligne : ${before} → ${after} points`,
                 align: (before, after) => `Rendu rectiligne et aligné : ${before} → ${after} points`,
                 alignNode: (nodeId, m) => `Nœud ${nodeId} déplacé de ${m} m sur la ligne`,
+                trace: (mean, max, before, after) => `Recalé sur les traces GPS (écart moyen ${mean} m, max ${max} m) : ${before} → ${after} points`,
+                traceNode: (nodeId, m) => `Nœud ${nodeId} déplacé de ${m} m sur les traces GPS`,
                 shift: (m, dir) => `Déplacé de ${m} m vers ${dir}`,
                 followNode: (nodeId) => `Extrémité suivant le nœud ${nodeId} déplacé`,
                 rotate: (deg, dir) => `Rond-point tourné de ${deg}° vers ${dir}`,
@@ -208,6 +231,7 @@
             shortcut_clean: 'Lancer le poisson (résumé des actions cochées)',
             shortcut_straighten: 'Rendre rectilignes les segments sélectionnés',
             shortcut_align: 'Rendre rectilignes et aligner les segments sélectionnés',
+            shortcut_trace: 'Aligner les segments sélectionnés sur les traces GPS',
             shortcutNone: 'Aucun',
             shortcutPress: 'Appuyez…',
             shortcutHelp: 'Cliquer puis appuyer sur la combinaison de touches (Échap : annuler, Retour arrière : retirer)',
@@ -234,6 +258,20 @@
             align: 'Rendre rectilignes et aligner les segments sélectionnés',
             alignDesc: `Les segments sélectionnés doivent former une seule chaîne. Ses deux nœuds d'extrémité ne bougent pas ; les nœuds intermédiaires sont déplacés perpendiculairement sur la droite qui les relie (les segments non sélectionnés qui y sont reliés suivent), puis chaque segment perd ses points de forme. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais. Rien n'est fait si un nœud déplacé ou un segment touché n'est pas visible à l'écran ou modifiable avec votre rang et votre zone d'édition.`,
             alignNoSelection: 'Goldfish : sélectionnez les segments à aligner',
+            trace: 'Aligner les segments sélectionnés sur les traces GPS',
+            traceDesc: `Lit le calque des traces GPS de WME (les flèches dont la direction correspond au sens du segment ; un double sens est centré entre ses deux sens) et mesure tous les ${TRACE_SAMPLE_M} m l'écart entre chaque segment sélectionné et les traces. Un segment à plus de ${TRACE_TOLERANCE_M} m des traces est redessiné sur elles (géométrie simplifiée à ${DP_EPSILON_M} m) et ses nœuds d'extrémité sont déplacés (les segments non sélectionnés qui y sont reliés suivent) ; un segment sans assez de traces ou de rond-point n'est pas modifié. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais. Rien n'est fait si un nœud déplacé ou un segment touché n'est pas visible à l'écran ou modifiable avec votre rang et votre zone d'édition.`,
+            traceNoSelection: 'Goldfish : sélectionnez les segments à aligner sur les traces GPS',
+            traceNothing: 'Goldfish : aucun segment sélectionné à aligner sur les traces GPS',
+            traceAligned: (m) => `Goldfish : segments sélectionnés alignés sur les traces GPS (écart max ${m} m)`,
+            traceRefused: (why) => `Goldfish : alignement sur les traces GPS impossible (${why})`,
+            traceWhy: {
+                noLayer: 'calque des traces GPS introuvable',
+                tooManyTiles: 'segment trop long, sélectionnez-en une partie',
+                fetchFailed: 'lecture des traces GPS impossible',
+                noTraces: `pas assez de traces GPS sur les segments sélectionnés (au moins ${TRACE_MIN_LENGTH_M} m, hors rond-point)`,
+                shortSegment: `un segment ferait moins de ${MAX_LENGTH_M} m`,
+                locked: (kind, id) => `${kind === 'node' ? 'le nœud' : 'le segment'} ${id} n'est pas visible à l'écran ou pas modifiable`,
+            },
             clone: `Cloner les segments sélectionnés à ${CLONE_OFFSET_M} m`,
             cloneDesc: `Crée une copie de chaque segment sélectionné (type, sens, nom et ville, niveau, options et limites de vitesse), décalée de ${CLONE_OFFSET_M} m vers la droite si la sélection est plutôt verticale, vers le bas sinon. Les copies peuvent être connectées entre elles, jamais aux segments existants : rien n'est fait si une extrémité de copie tombe à moins de ${CLONE_NODE_CLEARANCE_M} m d'un nœud existant. Bouton visible seulement avec des segments sélectionnés, hors rond-point. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais.`,
             cloneNoSelection: 'Goldfish : sélectionnez les segments à cloner',
@@ -307,7 +345,7 @@
             quotaReached: (name, limit) => `Goldfish : plafond de ${limit} éditions scriptées par heure atteint (${name}), actions interrompues`,
         },
         en: {
-            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, doglegs under ${DOGLEG_REMOVE_M} m near nodes removed, larger micro-doglegs kept). Separate buttons straighten the selected segments, straighten them and align them on a single straight line, or clone them (copy shifted ${CLONE_OFFSET_M} m, not connected to existing segments); hovering the fish shows four arrows that shift the selection by an adjustable distance. Only the simplification, the straightening and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road on its own (a merge only replaces segments with one; only the clone button creates copies, on request) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
+            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, doglegs under ${DOGLEG_REMOVE_M} m near nodes removed, larger micro-doglegs kept). Separate buttons straighten the selected segments, straighten them and align them on a single straight line, align them on the GPS traces, or clone them (copy shifted ${CLONE_OFFSET_M} m, not connected to existing segments); hovering the fish shows four arrows that shift the selection by an adjustable distance. Only the simplification, the straightening, the alignments and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road on its own (a merge only replaces segments with one; only the clone button creates copies, on request) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
             grip: 'Move (double-click: reset)',
             optHide: 'Hide options',
             optShow: 'Options',
@@ -336,6 +374,8 @@
                 straighten: (before, after) => `Straightened: ${before} → ${after} points`,
                 align: (before, after) => `Straightened and aligned: ${before} → ${after} points`,
                 alignNode: (nodeId, m) => `Node ${nodeId} moved ${m} m onto the line`,
+                trace: (mean, max, before, after) => `Moved onto the GPS traces (mean offset ${mean} m, max ${max} m): ${before} → ${after} points`,
+                traceNode: (nodeId, m) => `Node ${nodeId} moved ${m} m onto the GPS traces`,
                 shift: (m, dir) => `Shifted ${m} m ${dir}`,
                 followNode: (nodeId) => `End following moved node ${nodeId}`,
                 rotate: (deg, dir) => `Roundabout rotated ${deg}° ${dir}`,
@@ -358,6 +398,7 @@
             shortcut_clean: 'Run the fish (summary of the checked actions)',
             shortcut_straighten: 'Straighten the selected segments',
             shortcut_align: 'Straighten and align the selected segments',
+            shortcut_trace: 'Align the selected segments on the GPS traces',
             shortcutNone: 'None',
             shortcutPress: 'Press keys…',
             shortcutHelp: 'Click, then press the key combination (Escape: cancel, Backspace: remove)',
@@ -384,6 +425,20 @@
             align: 'Straighten and align the selected segments',
             alignDesc: 'The selected segments must form a single chain. Its two end nodes do not move; the intermediate nodes are moved perpendicularly onto the straight line joining them (unselected segments connected to them follow), then every segment loses its shape points. Standalone action, applied directly without a summary: the fish never runs it. Nothing is done if a moved node or a touched segment is not visible on screen or not editable with your rank and editing area.',
             alignNoSelection: 'Goldfish: select the segments to align',
+            trace: 'Align the selected segments on the GPS traces',
+            traceDesc: `Reads WME's GPS traces layer (the arrows heading the segment's way; a two-way road is centered between its two directions) and measures every ${TRACE_SAMPLE_M} m the offset between each selected segment and the traces. A segment more than ${TRACE_TOLERANCE_M} m away is redrawn onto them (geometry simplified to ${DP_EPSILON_M} m) and its end nodes are moved (unselected segments connected to them follow); a segment without enough traces, or a roundabout one, is not changed. Standalone action, applied directly without a summary: the fish never runs it. Nothing is done if a moved node or a touched segment is not visible on screen or not editable with your rank and editing area.`,
+            traceNoSelection: 'Goldfish: select the segments to align on the GPS traces',
+            traceNothing: 'Goldfish: no selected segment to align on the GPS traces',
+            traceAligned: (m) => `Goldfish: the selected segments are aligned on the GPS traces (max offset ${m} m)`,
+            traceRefused: (why) => `Goldfish: cannot align on the GPS traces (${why})`,
+            traceWhy: {
+                noLayer: 'GPS traces layer not found',
+                tooManyTiles: 'segment too long, select part of it',
+                fetchFailed: 'cannot read the GPS traces',
+                noTraces: `not enough GPS traces on the selected segments (at least ${TRACE_MIN_LENGTH_M} m long, roundabouts excluded)`,
+                shortSegment: `a segment would be shorter than ${MAX_LENGTH_M} m`,
+                locked: (kind, id) => `${kind === 'node' ? 'node' : 'segment'} ${id} is not visible on screen or not editable`,
+            },
             clone: `Clone the selected segments ${CLONE_OFFSET_M} m away`,
             cloneDesc: `Creates a copy of each selected segment (road type, direction, street and city, elevation, flags and speed limits), shifted ${CLONE_OFFSET_M} m to the right when the selection is rather vertical, down otherwise. The copies may be connected to each other, never to existing segments: nothing is done when a copy's end lands within ${CLONE_NODE_CLEARANCE_M} m of an existing node. Button shown only with selected segments, roundabouts excluded. Standalone action, applied directly without a summary: the fish never runs it.`,
             cloneNoSelection: 'Goldfish: select the segments to clone',
@@ -621,6 +676,7 @@
         clean: { defaultKeys: '1', run: () => runClean() },
         straighten: { defaultKeys: '2', run: () => runDirect('straighten') },
         align: { defaultKeys: '3', run: () => runDirect('align') },
+        trace: { defaultKeys: '4', run: () => runDirect('trace') },
     };
     /** Keys currently registered by this script: shortcut key -> SDK keys (null if none). */
     const shortcutKeys = {};
@@ -1265,7 +1321,7 @@
     /** Actions, in the order they are applied (checkboxes and toolbar buttons). */
     const ACTIONS = ['delete', 'clean', 'roadType', 'unpaved', 'twoWay', 'geometry'];
     /** Standalone actions: a toolbar button each, no checkbox, never run by the fish (Clean). */
-    const STANDALONE_ACTIONS = ['straighten', 'align', 'clone'];
+    const STANDALONE_ACTIONS = ['straighten', 'align', 'trace', 'clone'];
     /** Actions applied by runDirect (no summary): the standalone buttons and the shift panel below the fish. */
     const DIRECT_ACTIONS = [...STANDALONE_ACTIONS, 'shift', 'rotate', 'resize', 'nodeMove'];
     /** Direct actions that move nodes and rewrite segments (planned by planMove, written by moveSegments). */
@@ -1286,6 +1342,7 @@
         straighten: { d: 'M4 18L20 6', dots: [[4, 18, 1.8], [20, 6, 1.8]] },
         align: { d: 'M3.5 18.5L20.5 5.5M5.5 5.5l3.5 3.5M9 6v3H6', dots: [[3.5, 18.5, 1.8], [12, 12, 1.8], [20.5, 5.5, 1.8]] },
         clone: { d: 'M3 14L14 3M10 21L21 10M15.5 15.5l3 3M18.5 15.5v3h-3' },
+        trace: { d: 'M3 19L21 5', dots: [[4.5, 13.5, 1.1], [8, 15.5, 1.1], [9.5, 9.5, 1.1], [13.5, 12.5, 1.1], [15, 6.5, 1.1], [19, 9.5, 1.1]] },
         rollback: { d: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
         options: { d: 'M4 6h8M16 6h4M4 12h2M10 12h10M4 18h11M19 18h1', dots: [[14, 6, 2], [8, 12, 2], [17, 18, 2]] },
         collapse: { d: 'M11 7l-5 5 5 5M18 7l-5 5 5 5' },
@@ -2744,6 +2801,404 @@
         console.log(`[${SCRIPT_ID}] alignement : ${moves.length} nœud(s) déplacé(s), ${done} segment(s) réécrit(s)`);
     }
 
+    // ------------------------------------------------------- GPS traces
+
+    /** GPS tiles already read: `x/y` -> { time, data } (RGBA pixels, null for a tile without traces). */
+    const gpsTileCache = new Map();
+    const TRACE_WORLD_PX = TRACE_TILE_PX * 2 ** TRACE_TILE_ZOOM;
+
+    /** URL template of WME's own GPS traces layer (`gps_points`, `${z}/${x}/${y}`), or null when it cannot be found. */
+    function gpsTileUrlTemplate() {
+        try {
+            const layer = pageWindow.W?.map?.getLayers?.().find((l) => l.name === 'gps_points');
+            const url = Array.isArray(layer?.url) ? layer.url[0] : layer?.url;
+            return typeof url === 'string' && url.includes('${z}') ? url : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /** Web Mercator pixel of a position at TRACE_TILE_ZOOM (tiles of TRACE_TILE_PX pixels, y from the top). */
+    function toWorldPixel([lon, lat]) {
+        const r = lat * Math.PI / 180;
+        return [(lon + 180) / 360 * TRACE_WORLD_PX, (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * TRACE_WORLD_PX];
+    }
+
+    /**
+     * Pixels (RGBA) of a GPS tile, null when the server has none there (no trace). Cached for TRACE_CACHE_MS.
+     * The tiles come from WME's own server (same origin), so their pixels can be read. Throws on a network error.
+     */
+    async function gpsTile(template, x, y) {
+        const key = `${x}/${y}`;
+        const hit = gpsTileCache.get(key);
+        if (hit && Date.now() - hit.time < TRACE_CACHE_MS) return hit.data;
+        const url = template.replace('${z}', TRACE_TILE_ZOOM).replace('${x}', x).replace('${y}', y);
+        const res = await fetch(url, { credentials: 'include' });
+        let data = null;
+        if (res.ok && res.status !== 204) {
+            const bitmap = await createImageBitmap(await res.blob());
+            const canvas = document.createElement('canvas');
+            canvas.width = TRACE_TILE_PX;
+            canvas.height = TRACE_TILE_PX;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(bitmap, 0, 0, TRACE_TILE_PX, TRACE_TILE_PX);
+            data = ctx.getImageData(0, 0, TRACE_TILE_PX, TRACE_TILE_PX).data;
+            bitmap.close?.();
+        } else if (res.status !== 404) {
+            throw new Error(`HTTP ${res.status} (${url})`);
+        }
+        gpsTileCache.delete(key);
+        gpsTileCache.set(key, { time: Date.now(), data });
+        while (gpsTileCache.size > TRACE_CACHE_TILES) gpsTileCache.delete(gpsTileCache.keys().next().value);
+        return data;
+    }
+
+    /** Hue in degrees of a saturated pixel, -1 for a greyish one. On the GPS layer the hue is the heading (0 = north, 90 = east). */
+    function pixelHue(r, g, b) {
+        const max = Math.max(r, g, b);
+        const d = max - Math.min(r, g, b);
+        if (d < 100) return -1;
+        const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+        return (h * 60 + 360) % 360;
+    }
+
+    /** Smallest gap in degrees between two headings. */
+    function headingGap(a, b) {
+        return Math.abs((((a - b) % 360) + 540) % 360 - 180);
+    }
+
+    /**
+     * Peak of a cross-track histogram (bins of TRACE_BIN_M from -TRACE_SEARCH_M): among the local maxima of the
+     * histogram smoothed by TRACE_SMOOTH_M (Gaussian) at least TRACE_PEAK_RATIO of the highest one, the nearest to the
+     * segment (a busier parallel road a few meters away must not win), refined by the mean of the pixels within
+     * TRACE_PEAK_M of it. Null offset when there are
+     * too few pixels, when they are too scattered (less than TRACE_MIN_SHARE around the peak) or when the peak lies at
+     * the edge of the search band (probably another road).
+     */
+    function tracePeak(hist) {
+        const total = hist.reduce((a, b) => a + b, 0);
+        if (total < TRACE_MIN_PIXELS) return { offset: null, pixels: total, share: 0 };
+        const sigma = TRACE_SMOOTH_M / TRACE_BIN_M;
+        const reach = Math.ceil(3 * sigma);
+        const smooth = hist.map((_, i) => {
+            let v = 0;
+            for (let d = -reach; d <= reach; d++) {
+                const j = i + d;
+                if (j >= 0 && j < hist.length) v += hist[j] * Math.exp(-(d * d) / (2 * sigma * sigma));
+            }
+            return v;
+        });
+        const highest = Math.max(...smooth);
+        const center = (hist.length - 1) / 2;
+        let best = -1;
+        for (let i = 0; i < smooth.length; i++) {
+            const peak = smooth[i] >= TRACE_PEAK_RATIO * highest && (i === 0 || smooth[i] >= smooth[i - 1])
+                && (i === smooth.length - 1 || smooth[i] >= smooth[i + 1]);
+            if (peak && (best < 0 || Math.abs(i - center) < Math.abs(best - center))) best = i;
+        }
+        const half = Math.round(TRACE_PEAK_M / TRACE_BIN_M);
+        let weight = 0;
+        let sum = 0;
+        for (let j = Math.max(0, best - half); j <= Math.min(hist.length - 1, best + half); j++) {
+            weight += hist[j];
+            sum += hist[j] * (j * TRACE_BIN_M - TRACE_SEARCH_M);
+        }
+        const share = weight / total;
+        const offset = sum / weight;
+        if (share < TRACE_MIN_SHARE || Math.abs(offset) > TRACE_SEARCH_M - TRACE_PEAK_M) return { offset: null, pixels: total, share };
+        return { offset, pixels: total, share };
+    }
+
+    /**
+     * Measures how far the GPS traces lie from the polyline `coords` (A to B), read from WME's GPS layer tiles
+     * (arrows whose hue is their heading). Samples every TRACE_SAMPLE_M; at each one, the pixels within
+     * TRACE_WINDOW_M along the line and TRACE_SEARCH_M across it whose heading is within TRACE_HUE_TOLERANCE_DEG of
+     * an allowed direction (`headings`: 0 = A to B, 180 = B to A, relative to the local bearing) make one
+     * cross-track histogram per direction. The sample's offset (meters, positive to the left of A to B) is the
+     * mean of the directions' peaks, null unless every direction has one (a two-way road is centered between its
+     * lanes, never moved onto one of them). Local equirectangular projection around the first point.
+     * Returns { samples: [{ xy, normal, offset, lanes }], toLonLat }. Throws { traceRefusal } past TRACE_MAX_TILES,
+     * and network errors.
+     */
+    async function measureTraces(coords, headings, template) {
+        const rad = Math.PI / 180;
+        const [lon0, lat0] = coords[0];
+        const kx = rad * Math.cos(lat0 * rad) * EARTH_RADIUS_M;
+        const ky = rad * EARTH_RADIUS_M;
+        const toXY = ([lon, lat]) => [(lon - lon0) * kx, (lat - lat0) * ky];
+        const toLonLat = ([x, y]) => [lon0 + x / kx, lat0 + y / ky];
+        const pts = [];
+        for (const c of coords.map(toXY)) {
+            const last = pts[pts.length - 1];
+            if (!last || Math.hypot(c[0] - last[0], c[1] - last[1]) > 1e-6) pts.push(c);
+        }
+        const cum = [0];
+        for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+        const length = cum[cum.length - 1];
+        const n = Math.max(1, Math.ceil(length / TRACE_SAMPLE_M));
+        const samples = [];
+        let piece = 1;
+        for (let i = 0; i <= n; i++) {
+            const at = (length * i) / n;
+            while (piece < pts.length - 1 && cum[piece] < at) piece++;
+            const [a, b] = [pts[piece - 1], pts[piece]];
+            const len = cum[piece] - cum[piece - 1];
+            const k = Math.min(1, Math.max(0, (at - cum[piece - 1]) / len));
+            const tangent = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+            const xy = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+            const lonLat = toLonLat(xy);
+            const mpp = Math.cos(lonLat[1] * rad) * 2 * Math.PI * WEB_MERCATOR_RADIUS_M / TRACE_WORLD_PX;
+            samples.push({ xy, tangent, normal: [-tangent[1], tangent[0]], pixel: toWorldPixel(lonLat), mpp });
+        }
+
+        // Tiles covering every sample's window, all read before measuring.
+        const tileKeys = new Set();
+        for (const s of samples) {
+            const r = Math.hypot(TRACE_WINDOW_M, TRACE_SEARCH_M) / s.mpp + 1;
+            for (let ty = Math.floor((s.pixel[1] - r) / TRACE_TILE_PX); ty <= Math.floor((s.pixel[1] + r) / TRACE_TILE_PX); ty++) {
+                for (let tx = Math.floor((s.pixel[0] - r) / TRACE_TILE_PX); tx <= Math.floor((s.pixel[0] + r) / TRACE_TILE_PX); tx++) tileKeys.add(`${tx}/${ty}`);
+            }
+        }
+        if (tileKeys.size > TRACE_MAX_TILES) throw { traceRefusal: 'tooManyTiles' };
+        const tiles = new Map(await Promise.all([...tileKeys].map(async (key) => {
+            const [tx, ty] = key.split('/').map(Number);
+            return [key, await gpsTile(template, tx, ty)];
+        })));
+
+        const bins = Math.round((2 * TRACE_SEARCH_M) / TRACE_BIN_M) + 1;
+        for (const s of samples) {
+            const bearing = (Math.atan2(s.tangent[0], s.tangent[1]) / rad + 360) % 360;
+            const hist = headings.map(() => new Float64Array(bins));
+            const [px, py] = s.pixel;
+            const r = Math.ceil(Math.hypot(TRACE_WINDOW_M, TRACE_SEARCH_M) / s.mpp);
+            for (let y = Math.floor(py - r); y <= Math.ceil(py + r); y++) {
+                const ty = Math.floor(y / TRACE_TILE_PX);
+                for (let x = Math.floor(px - r); x <= Math.ceil(px + r); x++) {
+                    const east = (x + 0.5 - px) * s.mpp;
+                    const north = (py - y - 0.5) * s.mpp;
+                    if (Math.abs(east * s.tangent[0] + north * s.tangent[1]) > TRACE_WINDOW_M) continue;
+                    const across = east * s.normal[0] + north * s.normal[1];
+                    if (Math.abs(across) > TRACE_SEARCH_M) continue;
+                    const tx = Math.floor(x / TRACE_TILE_PX);
+                    const data = tiles.get(`${tx}/${ty}`);
+                    if (!data) continue;
+                    const o = ((y - ty * TRACE_TILE_PX) * TRACE_TILE_PX + (x - tx * TRACE_TILE_PX)) * 4;
+                    if (data[o + 3] < 128) continue;
+                    const hue = pixelHue(data[o], data[o + 1], data[o + 2]);
+                    if (hue < 0) continue;
+                    headings.forEach((h, j) => {
+                        if (headingGap(hue, bearing + h) <= TRACE_HUE_TOLERANCE_DEG) hist[j][Math.round((across + TRACE_SEARCH_M) / TRACE_BIN_M)]++;
+                    });
+                }
+            }
+            s.lanes = hist.map(tracePeak);
+            s.offset = s.lanes.every((l) => l.offset != null) ? s.lanes.reduce((sum, l) => sum + l.offset, 0) / s.lanes.length : null;
+        }
+        return { samples, toLonLat };
+    }
+
+    /**
+     * Offsets of every sample: the missing ones interpolated between their measured neighbours (the nearest one past
+     * the ends), then a moving average over TRACE_SMOOTH_SAMPLES samples on each side so that a single noisy sample
+     * does not bend the segment.
+     */
+    function fillTraceOffsets(raw) {
+        const known = raw.map((v, i) => (v == null ? -1 : i)).filter((i) => i >= 0);
+        const filled = raw.map((v, i) => {
+            if (v != null) return v;
+            const before = known.filter((k) => k < i).pop();
+            const after = known.find((k) => k > i);
+            if (before == null) return raw[after];
+            if (after == null) return raw[before];
+            return raw[before] + (raw[after] - raw[before]) * (i - before) / (after - before);
+        });
+        return filled.map((v, i) => {
+            const window = filled.slice(Math.max(0, i - TRACE_SMOOTH_SAMPLES), i + TRACE_SMOOTH_SAMPLES + 1);
+            return window.reduce((a, b) => a + b, 0) / window.length;
+        });
+    }
+
+    /**
+     * Plans the alignment of the selected segments on the GPS traces (read-only). Each selected segment (never a
+     * roundabout one, at least TRACE_MIN_LENGTH_M long) is measured by measureTraces in its allowed directions; a
+     * segment with traces on less than TRACE_MIN_COVERAGE of its samples is left alone. A measured segment whose
+     * offset stays within TRACE_TOLERANCE_M everywhere is already aligned. The others are rebuilt from their shifted
+     * samples, then simplified (douglasPeucker, DP_EPSILON_M). Their end nodes move by the mean of the offsets
+     * measured at that end by every measured selected segment (not a node of a roundabout, not under
+     * TRACE_TOLERANCE_M); unselected segments connected to a moved node follow by that end. All-or-nothing like the
+     * alignment: every moved node and every touched segment editable (saved ones visible), none shorter than
+     * MAX_LENGTH_M. Returns { ids, moves, geoms: id -> { from, to }, stats: id -> { mean, max, coverage, before,
+     * after }, maxOffset, log }, or { refusal (translated), why (English) }.
+     */
+    async function planTrace(sim, deleted) {
+        const refuse = (key, ...args) => {
+            const text = (messages) => {
+                const v = messages.traceWhy[key];
+                return typeof v === 'function' ? v(...args) : v;
+            };
+            return { refusal: text(MESSAGES[lang] ?? MESSAGES.en), why: text(MESSAGES.en) };
+        };
+        const result = { ids: [], moves: [], geoms: new Map(), stats: new Map(), maxOffset: null, log: [] };
+        const selected = (await selectedSegmentIds()).filter((id) => !deleted.has(id));
+        if (!selected.length) return result;
+        const template = gpsTileUrlTemplate();
+        if (!template) return refuse('noLayer');
+
+        const measured = new Map();
+        for (const id of selected) {
+            const seg = sim.get(id);
+            const skip = (why) => result.log.push(`segment ${id}: ignored (${why})`);
+            if (!seg || seg.fromNodeId == null || seg.toNodeId == null) { skip('unknown segment or missing node'); continue; }
+            if (seg.junctionId != null) { skip('roundabout segment'); continue; }
+            const length = lineLength(seg.geometry);
+            if (length < TRACE_MIN_LENGTH_M) { skip(`${length.toFixed(1)} m, too short to measure (< ${TRACE_MIN_LENGTH_M} m)`); continue; }
+            const headings = seg.isTwoWay || (!seg.isAtoB && !seg.isBtoA) ? [0, 180] : seg.isAtoB ? [0] : [180];
+            let m;
+            try {
+                m = await measureTraces(seg.geometry.coordinates, headings, template);
+            } catch (e) {
+                if (e?.traceRefusal) return refuse(e.traceRefusal);
+                console.warn(`[${SCRIPT_ID}] lecture des traces GPS impossible`, e);
+                return refuse('fetchFailed');
+            }
+            const raw = m.samples.map((s) => s.offset);
+            const coverage = raw.filter((v) => v != null).length / raw.length;
+            const directions = headings.length === 2 ? 'both directions' : 'its direction';
+            if (coverage < TRACE_MIN_COVERAGE) {
+                skip(`not enough GPS traces in ${directions}: ${Math.round(coverage * 100)}% of the ${raw.length} samples, ${Math.round(TRACE_MIN_COVERAGE * 100)}% needed`);
+                continue;
+            }
+            const offsets = fillTraceOffsets(raw);
+            const mean = offsets.reduce((a, b) => a + Math.abs(b), 0) / offsets.length;
+            const max = Math.max(...offsets.map(Math.abs));
+            measured.set(id, { seg, m, offsets, mean, max, coverage });
+            result.maxOffset = Math.max(result.maxOffset ?? 0, max);
+            result.log.push(`segment ${id}: traces in ${directions} on ${Math.round(coverage * 100)}% of ${raw.length} samples, offset mean ${mean.toFixed(2)} m, max ${max.toFixed(2)} m`
+                + (max > TRACE_TOLERANCE_M ? ', to be moved onto the traces' : `, aligned (<= ${TRACE_TOLERANCE_M} m)`));
+        }
+        if (!measured.size) return refuse('noTraces');
+        const corrected = [...measured.values()].filter((v) => v.max > TRACE_TOLERANCE_M);
+        if (!corrected.length) return result;
+
+        // End nodes: mean of the offsets every measured segment found at that end.
+        const votes = new Map();
+        const vote = (nodeId, sample, offset) => {
+            if (!votes.has(nodeId)) votes.set(nodeId, []);
+            votes.get(nodeId).push([sample.normal[0] * offset, sample.normal[1] * offset]);
+        };
+        for (const { seg, m, offsets } of measured.values()) {
+            vote(seg.fromNodeId, m.samples[0], offsets[0]);
+            vote(seg.toNodeId, m.samples[m.samples.length - 1], offsets[offsets.length - 1]);
+        }
+        const rad = Math.PI / 180;
+        const targets = new Map();
+        const touched = new Set(corrected.map((v) => v.seg.id));
+        for (const nodeId of new Set(corrected.flatMap((v) => [v.seg.fromNodeId, v.seg.toNodeId]))) {
+            const node = await nodeById(nodeId);
+            if (!node) return refuse('locked', 'node', nodeId);
+            const segmentIds = [...(node.connectedSegmentIds ?? [])];
+            if (segmentIds.some((id) => sim.get(id)?.junctionId != null)) {
+                result.log.push(`node ${nodeId}: not moved (roundabout node)`);
+                continue;
+            }
+            const list = votes.get(nodeId);
+            const east = list.reduce((a, v) => a + v[0], 0) / list.length;
+            const north = list.reduce((a, v) => a + v[1], 0) / list.length;
+            const distance = Math.hypot(east, north);
+            if (distance <= TRACE_TOLERANCE_M) {
+                result.log.push(`node ${nodeId}: not moved (${distance.toFixed(2)} m from the traces, <= ${TRACE_TOLERANCE_M} m)`);
+                continue;
+            }
+            const [lon, lat] = node.geometry.coordinates;
+            const to = [lon + east / (rad * Math.cos(lat * rad) * EARTH_RADIUS_M), lat + north / (rad * EARTH_RADIUS_M)];
+            targets.set(nodeId, to);
+            result.moves.push({ nodeId, from: node.geometry.coordinates, to, distance, segmentIds });
+            for (const id of segmentIds) touched.add(id);
+            result.log.push(`node ${nodeId}: moved ${distance.toFixed(2)} m onto the traces (segments [${segmentIds.join(', ')}] follow)`);
+        }
+
+        // New geometries: corrected segments rebuilt from their shifted samples, the others follow their moved nodes.
+        const correctedById = new Map(corrected.map((v) => [v.seg.id, v]));
+        for (const id of touched) {
+            const seg = sim.get(id) ?? await segmentById(id);
+            if (!seg) return refuse('locked', 'segment', id);
+            const c = seg.geometry.coordinates;
+            const start = targets.get(seg.fromNodeId) ?? c[0];
+            const end = targets.get(seg.toNodeId) ?? c[c.length - 1];
+            const v = correctedById.get(id);
+            let to;
+            if (v) {
+                const inner = v.m.samples.slice(1, -1).map((s, i) => v.m.toLonLat([s.xy[0] + s.normal[0] * v.offsets[i + 1], s.xy[1] + s.normal[1] * v.offsets[i + 1]]));
+                to = douglasPeucker([start, ...inner, end], DP_EPSILON_M);
+                result.stats.set(id, { mean: v.mean, max: v.max, coverage: v.coverage, before: c.length, after: to.length });
+            } else {
+                to = [start, ...c.slice(1, -1), end];
+            }
+            if (lineLength({ coordinates: to }) < MAX_LENGTH_M) return refuse('shortSegment');
+            result.geoms.set(id, { from: c, to });
+        }
+
+        const blocker = await nodeMoveBlocker(sim, touched, result.moves);
+        if (blocker) return refuse('locked', blocker.kind, blocker.id);
+        result.ids = [...touched];
+        return result;
+    }
+
+    /**
+     * Writes the planned GPS alignment: segments and nodes must be unchanged since the plan and still editable; every
+     * touched segment and moved node is reserved at once before the first write. Moves the nodes (each move verified
+     * by re-reading the node), then rewrites every touched segment with its planned geometry, its ends on the
+     * re-read nodes.
+     */
+    async function traceSegments({ ids, moves, geoms }) {
+        const stop = (why) => console.warn(`[${SCRIPT_ID}] alignement sur les traces GPS abandonné : ${why}`);
+        for (const id of ids) {
+            const seg = await segmentById(id);
+            if (await geometryRefusal(seg, null)) return stop(`segment ${id} absent ou non modifiable`);
+            const c = seg.geometry.coordinates;
+            const planned = geoms.get(id).from;
+            if (c.length !== planned.length || c.some((p, i) => haversine(p, planned[i]) > 0.01)) return stop(`segment ${id} modifié depuis le plan`);
+        }
+        for (const { nodeId, from } of moves) {
+            const node = await nodeById(nodeId);
+            if (!node || haversine(node.geometry.coordinates, from) > 0.01) return stop(`nœud ${nodeId} absent ou déplacé depuis le plan`);
+            if (!(await canMoveNode(nodeId))) return stop(`nœud ${nodeId} non modifiable`);
+        }
+        if (!reserveEdits([...ids.map((id) => `s${id}`), ...moves.map(({ nodeId }) => `n${nodeId}`)])) return;
+
+        for (const { nodeId, to } of moves) {
+            try {
+                await sdk.DataModel.Nodes.moveNode({ id: nodeId, geometry: { type: 'Point', coordinates: to } });
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] déplacement impossible du nœud ${nodeId}`, e);
+                return;
+            }
+            const node = await nodeById(nodeId);
+            if (!node || haversine(node.geometry.coordinates, to) > 0.05) return stop(`nœud ${nodeId} non déplacé`);
+            logChange('traceNode', [nodeId]);
+        }
+
+        let done = 0;
+        for (const id of ids) {
+            const seg = await segmentById(id);
+            if (!seg) continue;
+            const planned = geoms.get(id).to;
+            const from = (await nodeById(seg.fromNodeId))?.geometry?.coordinates ?? planned[0];
+            const to = (await nodeById(seg.toNodeId))?.geometry?.coordinates ?? planned[planned.length - 1];
+            const coords = [from, ...planned.slice(1, -1), to];
+            const c = seg.geometry.coordinates;
+            if (coords.length === c.length && coords.every((p, i) => haversine(p, c[i]) < 0.01)) continue;
+            try {
+                await sdk.DataModel.Segments.updateSegment({ segmentId: id, geometry: { type: 'LineString', coordinates: coords } });
+                logChange('trace', [id]);
+                done++;
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] alignement sur les traces GPS impossible du segment ${id}`, e);
+            }
+        }
+        console.log(`[${SCRIPT_ID}] traces GPS : ${moves.length} nœud(s) déplacé(s), ${done} segment(s) réécrit(s)`);
+    }
+
     /**
      * Ids of every segment of the roundabout `junctionId`: from `Junctions.getById` when the SDK has it (null if one
      * of them is not loaded, so that a roundabout is never moved in part), otherwise the loaded segments carrying
@@ -3530,7 +3985,7 @@
             return;
         }
         if (!plan.steps.has(key)) {
-            showToast(t((await selectedSegmentIds()).length ? `${key}Nothing` : `${key}NoSelection`), 4000);
+            showToast(plan.nothing ?? t((await selectedSegmentIds()).length ? `${key}Nothing` : `${key}NoSelection`), 4000);
             return;
         }
         await applyPlan(plan);
@@ -3651,6 +4106,14 @@
                 Object.assign(plan.steps.get('align'), { moves: result.moves, perId: result.perId, chain: result.chain });
             }
         }
+        if (checked('trace')) {
+            const result = await planTrace(sim, deleted);
+            if (result.refusal) plan.refusal = result.refusal;
+            else if (result.ids.length) {
+                add('trace', result.ids, result.moves.length);
+                Object.assign(plan.steps.get('trace'), { moves: result.moves, geoms: result.geoms, stats: result.stats });
+            } else if (result.maxOffset != null) plan.nothing = t('traceAligned', result.maxOffset.toFixed(1));
+        }
         if (checked('clone')) {
             const result = await planClone(sim, deleted);
             if (result.refusal) plan.refusal = result.refusal;
@@ -3713,6 +4176,14 @@
                 console.log(`${tag} align: chain [${result.chain.join(', ')}], end nodes ${result.ends.join(' and ')} kept`);
                 for (const line of result.log) console.log(`${tag} align: ${line}`);
                 if (!result.ids.length) console.log(`${tag} align: nothing to do, already straight and aligned`);
+            }
+        }
+        if (actions.has('trace')) {
+            const result = await planTrace(sim, deleted);
+            if (result.refusal) console.log(`${tag} trace: refused (${result.why})`);
+            else {
+                for (const line of result.log) console.log(`${tag} trace: ${line}`);
+                if (!result.ids.length) console.log(`${tag} trace: nothing to do`);
             }
         }
         if (actions.has('clone')) {
@@ -3884,6 +4355,16 @@
                 }
                 continue;
             }
+            if (kind === 'trace') {
+                for (const id of step.ids) {
+                    const stats = step.stats.get(id);
+                    if (stats) push(id, describe.trace(stats.mean.toFixed(1), stats.max.toFixed(1), stats.before, stats.after));
+                }
+                for (const { nodeId, distance, segmentIds } of step.moves) {
+                    for (const id of segmentIds) push(id, describe.traceNode(nodeId, distance.toFixed(1)));
+                }
+                continue;
+            }
             if (kind === 'clone') {
                 for (const id of step.ids) push(id, describe.clone(step.offset.distance, t('shiftArrow')[step.offset.dir]));
                 continue;
@@ -3954,6 +4435,7 @@
             ...Object.keys(ATTRIBUTE_ACTIONS).map((key) => [key, (step) => applyAttributeAction(key, step)]),
             ['straighten', straightenSegments],
             ['align', alignSegments],
+            ['trace', traceSegments],
             ['clone', cloneSegments],
             ['shift', moveSegments],
             ['rotate', moveSegments],
