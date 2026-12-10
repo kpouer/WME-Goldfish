@@ -195,6 +195,9 @@
             cleanTitleCount: (n) => `Clean : résumé des actions cochées, puis application (${n} segment${n > 1 ? 's' : ''} < ${MAX_LENGTH_M} m)`,
             planTitle: 'Goldfish : changements prévus',
             planNone: 'Aucun changement à faire',
+            planNoneToast: 'Goldfish : aucun changement à faire',
+            panelMinimize: 'Réduire',
+            panelRestore: 'Agrandir',
             planApply: 'Appliquer',
             planApplying: 'Goldfish : application en cours…',
             planMergedNote: 'Les segments issus des fusions seront aussi simplifiés.',
@@ -369,6 +372,9 @@
             cleanTitleCount: (n) => `Clean: summary of the checked actions, then apply (${n} segment${n > 1 ? 's' : ''} < ${MAX_LENGTH_M} m)`,
             planTitle: 'Goldfish: planned changes',
             planNone: 'Nothing to change',
+            planNoneToast: 'Goldfish: nothing to change',
+            panelMinimize: 'Minimize',
+            panelRestore: 'Restore',
             planApply: 'Apply',
             planApplying: 'Goldfish: applying…',
             planMergedNote: 'The segments created by the merges will also be simplified.',
@@ -2292,13 +2298,64 @@
     /** Summary panel: centered in the window (moved up as needed), never taller than the window (the table scrolls, buttons stay reachable). */
     function positionReportPanel() {
         Object.assign(reportPanel.style, {
-            top: '50%',
-            left: '50%',
-            transform: 'translate(-50%, -50%)',
             maxHeight: 'calc(100vh - 16px)',
             overflowY: 'auto',
             boxSizing: 'border-box',
         });
+        if (reportPos) {
+            const left = Math.min(reportPos.left, window.innerWidth - reportPanel.offsetWidth - 4);
+            const top = Math.min(reportPos.top, window.innerHeight - 30);
+            Object.assign(reportPanel.style, { transform: 'none', left: `${Math.max(4, left)}px`, top: `${Math.max(4, top)}px` });
+        } else {
+            Object.assign(reportPanel.style, { top: '50%', left: '50%', transform: 'translate(-50%, -50%)' });
+        }
+    }
+
+    /** Title bar of the summary: drag handle plus a button reducing the window to that bar. */
+    function reportHeader(titleText) {
+        const bar = document.createElement('div');
+        Object.assign(bar.style, { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', cursor: 'move', userSelect: 'none', touchAction: 'none' });
+        reportTitle = document.createElement('span');
+        reportTitle.textContent = titleText;
+        Object.assign(reportTitle.style, { fontWeight: 'bold', flex: '1' });
+        const toggle = document.createElement('button');
+        Object.assign(toggle.style, BTN_STYLE, { height: '20px', width: '22px', padding: '0', border: '1px solid var(--gf-border-strong)', borderRadius: '4px', cursor: 'pointer' });
+        toggle.dataset.gfKeep = '1';
+        const sync = () => {
+            toggle.textContent = reportMinimized ? '▢' : '–';
+            toggle.title = reportMinimized ? t('panelRestore') : t('panelMinimize');
+            for (const child of reportPanel.children) if (child !== bar) child.style.display = reportMinimized ? 'none' : '';
+            bar.style.marginBottom = reportMinimized ? '0' : '4px';
+        };
+        toggle.addEventListener('click', () => {
+            reportMinimized = !reportMinimized;
+            sync();
+            positionReportPanel();
+        });
+        bar.append(reportTitle, toggle);
+        bar.syncMinimized = sync;
+        bar.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 || e.target === toggle) return;
+            const r = reportPanel.getBoundingClientRect();
+            const dx = e.clientX - r.left;
+            const dy = e.clientY - r.top;
+            reportPos = { left: r.left, top: r.top };
+            positionReportPanel();
+            bar.setPointerCapture(e.pointerId);
+            const onMove = (ev) => {
+                reportPos = { left: ev.clientX - dx, top: ev.clientY - dy };
+                positionReportPanel();
+            };
+            const onUp = () => {
+                bar.removeEventListener('pointermove', onMove);
+                bar.removeEventListener('pointerup', onUp);
+                bar.removeEventListener('pointercancel', onUp);
+            };
+            bar.addEventListener('pointermove', onMove);
+            bar.addEventListener('pointerup', onUp);
+            bar.addEventListener('pointercancel', onUp);
+        });
+        return bar;
     }
 
     function positionOptions() {
@@ -2341,7 +2398,14 @@
         runLog.set(kind, entry);
     }
 
+    /** Dragged position of the summary window ({ left, top } in px, null = centered) and its reduced state. */
+    let reportPos = null;
+    let reportMinimized = false;
+    let reportTitle = null;
+
     function hideReport() {
+        reportPos = null;
+        reportMinimized = false;
         if (reportPanel) reportPanel.style.display = 'none';
         clearHalo();
         updateModal();
@@ -2439,9 +2503,7 @@
      */
     function showPanel(titleText, rows, emptyText, notes, buttons, header = null) {
         reportPanel.replaceChildren();
-        const title = document.createElement('div');
-        title.textContent = titleText;
-        Object.assign(title.style, { fontWeight: 'bold', marginBottom: '4px' });
+        const title = reportHeader(titleText);
         reportPanel.appendChild(title);
         if (header) reportPanel.appendChild(header);
 
@@ -2474,6 +2536,7 @@
         }
         reportPanel.appendChild(row);
 
+        title.syncMinimized();
         reportPanel.style.display = 'block';
         positionReportPanel();
         updateModal();
@@ -2535,8 +2598,8 @@
     /** Keeps the panel open while the plan is applied: same window, title changed, buttons disabled. */
     function markPanelApplying() {
         if (reportPanel?.style.display !== 'block') return;
-        if (reportPanel.firstChild) reportPanel.firstChild.textContent = t('planApplying');
-        for (const b of reportPanel.querySelectorAll('button')) {
+        if (reportTitle) reportTitle.textContent = t('planApplying');
+        for (const b of reportPanel.querySelectorAll('button:not([data-gf-keep])')) {
             b.disabled = true;
             b.style.opacity = '0.5';
         }
@@ -4188,7 +4251,9 @@
         try {
             const plan = await buildPlan(keys);
             plan.requested = requested;
-            showPlan(plan);
+            // Nothing to apply on a fresh run: a toast is enough (the window stays for a recheck after unchecking).
+            if (!keepPanel && !(plan.rows?.length) && !(plan.notes?.length)) showToast(t('planNoneToast'), 3000);
+            else showPlan(plan);
         } catch (e) {
             console.error(`[${SCRIPT_ID}] erreur du résumé`, e);
         } finally {
