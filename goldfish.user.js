@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.29.1
+// @version      0.29.2
 // @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les segments reliés par un nœud inutile et simplifie la géométrie (tolérance 1 m, doglegs de moins de 5 m retirés). Segments enregistrés modifiés seulement si visibles et permis par votre rang et zone. Signale les nœuds non connectés. Résumé avant application, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street type and two-way, removes unpaved. Merges segments joined by a useless node and simplifies geometry (1 m tolerance, doglegs under 5 m removed). Saved segments are only touched when visible and allowed by your rank and area. Flags unconnected nodes. Every change is shown in a summary before applying; never saves, max 500 scripted edits per hour.
@@ -68,7 +68,15 @@
     const TRACE_CACHE_TILES = 256; // ...and at most this many
     const WEB_MERCATOR_RADIUS_M = 6378137;
     const TRACE_SAMPLE_M = 5;      // one measure every 5 m along the segment
-    const TRACE_WINDOW_M = 10;     // each measure reads the traces within 10 m before and after it
+    const TRACE_WINDOW_M = 10;     // each measure reads the traces within 10 m before and after it (on a straight line)
+    const TRACE_WINDOW_MIN_M = 4;  // ...shortened in curves down to this, so that the curve does not smear the measure
+    const TRACE_CURVE_BLUR_M = 0.5; // window shortened so that the curve drifts at most this much from its tangent
+    const TRACE_PASSES = 5;        // fit repeated along the corrected line (curves), at most this many times
+    const TRACE_CONVERGED_M = 0.5; // ...until the remaining offset is under this
+    const TRACE_JUMP_M = 4;        // two consecutive measures this far apart: the traces jump between roads
+    const TRACE_MAX_JUMPS = 0.1;   // ...on more than this share of the measures, the segment is left alone (stacked roads)
+    const TRACE_MAX_SHIFT_M = 12;  // a fitted line never strays further than this from the original one (another road)
+    const TRACE_DP_EPSILON_M = 0.5; // Douglas-Peucker tolerance of a line rebuilt on the traces (keeps the curves)
     const TRACE_SEARCH_M = 15;     // ...and up to 15 m on each side of the segment
     const TRACE_BIN_M = 0.5;       // cross-track histogram bins
     const TRACE_SMOOTH_M = 1.5;    // smoothing of the histogram before looking for its peak
@@ -82,6 +90,7 @@
     const TRACE_PEAK_RATIO = 0.5;  // a local peak at least this high (relative to the highest) can be the road: the nearest one wins
     const TRACE_MIN_LENGTH_M = 10; // shorter segments are not measured
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
+    const MIN_SHAPE_ANGLE_DEG = 20; // a recomputed geometry never keeps a shape point whose two pieces meet at a sharper angle (spike)
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
     const DOGLEG_REMOVE_M = 5;     // shape point closer than this to an end node: tiny dogleg, removed (before the protection below)
     const DOGLEG_MIN_DEVIATION_DEG = 5; // ...and only if the line turns at it by at least this much (else almost aligned: no dogleg)
@@ -250,7 +259,7 @@
             roadTypeDesc: 'Passe les segments non enregistrés en type Street.',
             unpavedDesc: 'Décoche l\'option « non bitumé » des segments non enregistrés.',
             twoWayDesc: 'Passe les segments non enregistrés en double sens.',
-            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse et qu'ils forment au nœud un angle d'au moins ${MIN_MERGE_ANGLE_DEG}° (jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les points de forme à moins de ${DOGLEG_REMOVE_M} m d'un nœud d'extrémité sont supprimés ; les extrémités sont gardées, ainsi que le premier et le dernier point de forme s'ils sont à moins de ${DOGLEG_PROTECT_M} m de leur nœud et que la ligne y tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}° : micro-doglegs).`,
+            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse et qu'ils forment au nœud un angle d'au moins ${MIN_MERGE_ANGLE_DEG}° (jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les points de forme à moins de ${DOGLEG_REMOVE_M} m d'un nœud d'extrémité sont supprimés ; les extrémités sont gardées, ainsi que le premier et le dernier point de forme s'ils sont à moins de ${DOGLEG_PROTECT_M} m de leur nœud et que la ligne y tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}° : micro-doglegs). Un point de forme où la ligne forme un angle de moins de ${MIN_SHAPE_ANGLE_DEG}° (pointe) est toujours retiré.`,
             straighten: 'Rendre rectilignes les segments sélectionnés',
             straightenDesc: 'Retire tous les points de forme des segments sélectionnés : chacun devient une ligne droite entre ses deux nœuds, qui ne bougent pas. Action indépendante, appliquée directement sans résumé : le poisson ne l\'exécute jamais. Un segment enregistré doit être visible à l\'écran et modifiable avec votre rang et votre zone d\'édition.',
             straightenNoSelection: 'Goldfish : sélectionnez les segments à rendre rectilignes',
@@ -259,7 +268,7 @@
             alignDesc: `Les segments sélectionnés doivent former une seule chaîne. Ses deux nœuds d'extrémité ne bougent pas ; les nœuds intermédiaires sont déplacés perpendiculairement sur la droite qui les relie (les segments non sélectionnés qui y sont reliés suivent), puis chaque segment perd ses points de forme. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais. Rien n'est fait si un nœud déplacé ou un segment touché n'est pas visible à l'écran ou modifiable avec votre rang et votre zone d'édition.`,
             alignNoSelection: 'Goldfish : sélectionnez les segments à aligner',
             trace: 'Aligner les segments sélectionnés sur les traces GPS',
-            traceDesc: `Lit le calque des traces GPS de WME (les flèches dont la direction correspond au sens du segment ; un double sens est centré entre ses deux sens) et mesure tous les ${TRACE_SAMPLE_M} m l'écart entre chaque segment sélectionné et les traces. Un segment à plus de ${TRACE_TOLERANCE_M} m des traces est redessiné sur elles (géométrie simplifiée à ${DP_EPSILON_M} m) et ses nœuds d'extrémité sont déplacés (les segments non sélectionnés qui y sont reliés suivent) ; un segment sans assez de traces ou de rond-point n'est pas modifié. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais. Rien n'est fait si un nœud déplacé ou un segment touché n'est pas visible à l'écran ou modifiable avec votre rang et votre zone d'édition.`,
+            traceDesc: `Lit le calque des traces GPS de WME (les flèches dont la direction correspond au sens du segment ; un double sens est centré entre ses deux sens) et mesure tous les ${TRACE_SAMPLE_M} m l'écart entre chaque segment sélectionné et les traces. Un segment à plus de ${TRACE_TOLERANCE_M} m des traces est redessiné sur elles, virages compris (mesure répétée le long de la ligne corrigée, géométrie simplifiée à ${TRACE_DP_EPSILON_M} m, jamais d'angle de moins de ${MIN_SHAPE_ANGLE_DEG}°) et ses nœuds d'extrémité sont déplacés (les segments non sélectionnés qui y sont reliés suivent) ; un segment sans assez de traces, de rond-point, en tunnel ou souterrain, ou dont les traces sautent d'une route à l'autre (routes empilées) n'est pas modifié. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais. Rien n'est fait si un nœud déplacé ou un segment touché n'est pas visible à l'écran ou modifiable avec votre rang et votre zone d'édition.`,
             traceNoSelection: 'Goldfish : sélectionnez les segments à aligner sur les traces GPS',
             traceNothing: 'Goldfish : aucun segment sélectionné à aligner sur les traces GPS',
             traceProgress: (i, n, pct) => `Goldfish : lecture des traces GPS, segment ${i}/${n} (${pct} %)…`,
@@ -269,7 +278,7 @@
                 noLayer: 'calque des traces GPS introuvable',
                 tooManyTiles: 'segment trop long, sélectionnez-en une partie',
                 fetchFailed: 'lecture des traces GPS impossible',
-                noTraces: `pas assez de traces GPS sur les segments sélectionnés (au moins ${TRACE_MIN_LENGTH_M} m, hors rond-point)`,
+                noTraces: `pas assez de traces GPS fiables sur les segments sélectionnés (au moins ${TRACE_MIN_LENGTH_M} m, hors rond-point, tunnel et niveau souterrain, sans route empilée ou parallèle trop proche)`,
                 shortSegment: `un segment ferait moins de ${MAX_LENGTH_M} m`,
                 locked: (kind, id) => `${kind === 'node' ? 'le nœud' : 'le segment'} ${id} n'est pas visible à l'écran ou pas modifiable`,
             },
@@ -418,7 +427,7 @@
             roadTypeDesc: 'Sets unsaved segments to the Street road type.',
             unpavedDesc: 'Unchecks the "unpaved" option of unsaved segments.',
             twoWayDesc: 'Sets unsaved segments to two-way.',
-            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits and meet at the node at an angle of at least ${MIN_MERGE_ANGLE_DEG}° (never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (shape points within ${DOGLEG_REMOVE_M} m of an end node are removed; end points are kept, as are the first and last shape points when they lie within ${DOGLEG_PROTECT_M} m of their node and the line turns there by at least ${DOGLEG_MIN_DEVIATION_DEG}°: micro-doglegs).`,
+            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits and meet at the node at an angle of at least ${MIN_MERGE_ANGLE_DEG}° (never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (shape points within ${DOGLEG_REMOVE_M} m of an end node are removed; end points are kept, as are the first and last shape points when they lie within ${DOGLEG_PROTECT_M} m of their node and the line turns there by at least ${DOGLEG_MIN_DEVIATION_DEG}°: micro-doglegs). A shape point where the line makes an angle sharper than ${MIN_SHAPE_ANGLE_DEG}° (spike) is always removed.`,
             straighten: 'Straighten the selected segments',
             straightenDesc: 'Removes every shape point of the selected segments: each one becomes a straight line between its two nodes, which do not move. Standalone action, applied directly without a summary: the fish never runs it. A saved segment must be visible on screen and editable with your rank and editing area.',
             straightenNoSelection: 'Goldfish: select the segments to straighten',
@@ -427,7 +436,7 @@
             alignDesc: 'The selected segments must form a single chain. Its two end nodes do not move; the intermediate nodes are moved perpendicularly onto the straight line joining them (unselected segments connected to them follow), then every segment loses its shape points. Standalone action, applied directly without a summary: the fish never runs it. Nothing is done if a moved node or a touched segment is not visible on screen or not editable with your rank and editing area.',
             alignNoSelection: 'Goldfish: select the segments to align',
             trace: 'Align the selected segments on the GPS traces',
-            traceDesc: `Reads WME's GPS traces layer (the arrows heading the segment's way; a two-way road is centered between its two directions) and measures every ${TRACE_SAMPLE_M} m the offset between each selected segment and the traces. A segment more than ${TRACE_TOLERANCE_M} m away is redrawn onto them (geometry simplified to ${DP_EPSILON_M} m) and its end nodes are moved (unselected segments connected to them follow); a segment without enough traces, or a roundabout one, is not changed. Standalone action, applied directly without a summary: the fish never runs it. Nothing is done if a moved node or a touched segment is not visible on screen or not editable with your rank and editing area.`,
+            traceDesc: `Reads WME's GPS traces layer (the arrows heading the segment's way; a two-way road is centered between its two directions) and measures every ${TRACE_SAMPLE_M} m the offset between each selected segment and the traces. A segment more than ${TRACE_TOLERANCE_M} m away is redrawn onto them, curves included (measure repeated along the corrected line, geometry simplified to ${TRACE_DP_EPSILON_M} m, never an angle sharper than ${MIN_SHAPE_ANGLE_DEG}°) and its end nodes are moved (unselected segments connected to them follow); a segment without enough traces, a roundabout, tunnel or underground one, or one whose traces jump from one road to another (stacked roads) is not changed. Standalone action, applied directly without a summary: the fish never runs it. Nothing is done if a moved node or a touched segment is not visible on screen or not editable with your rank and editing area.`,
             traceNoSelection: 'Goldfish: select the segments to align on the GPS traces',
             traceNothing: 'Goldfish: no selected segment to align on the GPS traces',
             traceProgress: (i, n, pct) => `Goldfish: reading the GPS traces, segment ${i}/${n} (${pct}%)…`,
@@ -437,7 +446,7 @@
                 noLayer: 'GPS traces layer not found',
                 tooManyTiles: 'segment too long, select part of it',
                 fetchFailed: 'cannot read the GPS traces',
-                noTraces: `not enough GPS traces on the selected segments (at least ${TRACE_MIN_LENGTH_M} m long, roundabouts excluded)`,
+                noTraces: `not enough reliable GPS traces on the selected segments (at least ${TRACE_MIN_LENGTH_M} m long, no roundabout, tunnel or underground level, no stacked or close parallel road)`,
                 shortSegment: `a segment would be shorter than ${MAX_LENGTH_M} m`,
                 locked: (kind, id) => `${kind === 'node' ? 'node' : 'segment'} ${id} is not visible on screen or not editable`,
             },
@@ -2877,9 +2886,9 @@
      * too few pixels, when they are too scattered (less than TRACE_MIN_SHARE around the peak) or when the peak lies at
      * the edge of the search band (probably another road).
      */
-    function tracePeak(hist) {
+    function tracePeak(hist, minPixels = TRACE_MIN_PIXELS) {
         const total = hist.reduce((a, b) => a + b, 0);
-        if (total < TRACE_MIN_PIXELS) return { offset: null, pixels: total, share: 0 };
+        if (total < minPixels) return { offset: null, pixels: total, share: 0 };
         const sigma = TRACE_SMOOTH_M / TRACE_BIN_M;
         const reach = Math.ceil(3 * sigma);
         const smooth = hist.map((_, i) => {
@@ -2913,8 +2922,10 @@
 
     /**
      * Measures how far the GPS traces lie from the polyline `coords` (A to B), read from WME's GPS layer tiles
-     * (arrows whose hue is their heading). Samples every TRACE_SAMPLE_M; at each one, the pixels within
-     * TRACE_WINDOW_M along the line and TRACE_SEARCH_M across it whose heading is within TRACE_HUE_TOLERANCE_DEG of
+     * (arrows whose hue is their heading). Samples every TRACE_SAMPLE_M, the tangent taken between the neighbouring
+     * samples; at each one, the pixels within the window along the line (TRACE_WINDOW_M, shortened in curves down to
+     * TRACE_WINDOW_MIN_M so that the curve drifts at most TRACE_CURVE_BLUR_M from the tangent) and TRACE_SEARCH_M
+     * across it whose heading is within TRACE_HUE_TOLERANCE_DEG (plus the turn along the window) of
      * an allowed direction (`headings`: 0 = A to B, 180 = B to A, relative to the local bearing) make one
      * cross-track histogram per direction. The sample's offset (meters, positive to the left of A to B) is the
      * mean of the directions' peaks, null unless every direction has one (a two-way road is centered between its
@@ -2940,20 +2951,38 @@
         for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
         const length = cum[cum.length - 1];
         const n = Math.max(1, Math.ceil(length / TRACE_SAMPLE_M));
-        const samples = [];
+        const positions = [];
         let piece = 1;
         for (let i = 0; i <= n; i++) {
             const at = (length * i) / n;
             while (piece < pts.length - 1 && cum[piece] < at) piece++;
             const [a, b] = [pts[piece - 1], pts[piece]];
-            const len = cum[piece] - cum[piece - 1];
-            const k = Math.min(1, Math.max(0, (at - cum[piece - 1]) / len));
-            const tangent = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
-            const xy = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+            const k = Math.min(1, Math.max(0, (at - cum[piece - 1]) / (cum[piece] - cum[piece - 1])));
+            positions.push([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]);
+        }
+        // Tangent from the neighbouring samples (no jump at a shape point); curvature from the turn between them.
+        const direction = (a, b) => {
+            const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            return [(b[0] - a[0]) / d, (b[1] - a[1]) / d];
+        };
+        const turn = positions.map((p, i) => {
+            if (i === 0 || i === n) return 0;
+            const [u, v] = [direction(positions[i - 1], p), direction(p, positions[i + 1])];
+            return Math.acos(Math.min(1, Math.max(-1, u[0] * v[0] + u[1] * v[1]))) / (length / n);
+        });
+        const samples = positions.map((xy, i) => {
+            const tangent = direction(positions[Math.max(0, i - 1)], positions[Math.min(n, i + 1)]);
+            const curvature = Math.max(turn[Math.max(0, i - 1)], turn[i], turn[Math.min(n, i + 1)]);
+            const window = curvature > 0
+                ? Math.min(TRACE_WINDOW_M, Math.max(TRACE_WINDOW_MIN_M, Math.sqrt((2 * TRACE_CURVE_BLUR_M) / curvature)))
+                : TRACE_WINDOW_M;
             const lonLat = toLonLat(xy);
             const mpp = Math.cos(lonLat[1] * rad) * 2 * Math.PI * WEB_MERCATOR_RADIUS_M / TRACE_WORLD_PX;
-            samples.push({ xy, tangent, normal: [-tangent[1], tangent[0]], pixel: toWorldPixel(lonLat), mpp });
-        }
+            return {
+                xy, tangent, normal: [-tangent[1], tangent[0]], pixel: toWorldPixel(lonLat), mpp, window,
+                hueTolerance: TRACE_HUE_TOLERANCE_DEG + (curvature * window) / rad,
+            };
+        });
 
         // Tiles covering every sample's window, all read before measuring.
         const tileKeys = new Set();
@@ -2981,13 +3010,13 @@
             const bearing = (Math.atan2(s.tangent[0], s.tangent[1]) / rad + 360) % 360;
             const hist = headings.map(() => new Float64Array(bins));
             const [px, py] = s.pixel;
-            const r = Math.ceil(Math.hypot(TRACE_WINDOW_M, TRACE_SEARCH_M) / s.mpp);
+            const r = Math.ceil(Math.hypot(s.window, TRACE_SEARCH_M) / s.mpp);
             for (let y = Math.floor(py - r); y <= Math.ceil(py + r); y++) {
                 const ty = Math.floor(y / TRACE_TILE_PX);
                 for (let x = Math.floor(px - r); x <= Math.ceil(px + r); x++) {
                     const east = (x + 0.5 - px) * s.mpp;
                     const north = (py - y - 0.5) * s.mpp;
-                    if (Math.abs(east * s.tangent[0] + north * s.tangent[1]) > TRACE_WINDOW_M) continue;
+                    if (Math.abs(east * s.tangent[0] + north * s.tangent[1]) > s.window) continue;
                     const across = east * s.normal[0] + north * s.normal[1];
                     if (Math.abs(across) > TRACE_SEARCH_M) continue;
                     const tx = Math.floor(x / TRACE_TILE_PX);
@@ -2998,11 +3027,11 @@
                     const hue = pixelHue(data[o], data[o + 1], data[o + 2]);
                     if (hue < 0) continue;
                     headings.forEach((h, j) => {
-                        if (headingGap(hue, bearing + h) <= TRACE_HUE_TOLERANCE_DEG) hist[j][Math.round((across + TRACE_SEARCH_M) / TRACE_BIN_M)]++;
+                        if (headingGap(hue, bearing + h) <= s.hueTolerance) hist[j][Math.round((across + TRACE_SEARCH_M) / TRACE_BIN_M)]++;
                     });
                 }
             }
-            s.lanes = hist.map(tracePeak);
+            s.lanes = hist.map((h) => tracePeak(h, (TRACE_MIN_PIXELS * s.window) / TRACE_WINDOW_M));
             s.offset = s.lanes.every((l) => l.offset != null) ? s.lanes.reduce((sum, l) => sum + l.offset, 0) / s.lanes.length : null;
         }
         return { samples, toLonLat };
@@ -3030,12 +3059,79 @@
     }
 
     /**
+     * Fits the polyline `coords` on the GPS traces: measures (measureTraces), moves every sample by its offset
+     * (fillTraceOffsets), then measures again along the moved line, up to TRACE_PASSES times or until the remaining
+     * offset is under TRACE_CONVERGED_M: a segment cutting a curve gets its tangents and normals right from the second
+     * pass on (checked in WME on curves shifted 4 m: mean gap to the traces ~1.5 m after one pass, ~0.5 m after three).
+     * The first pass is refused (null max, `jumps`) when its measures jump by more than TRACE_JUMP_M between neighbours
+     * on more than TRACE_MAX_JUMPS of them (seen under the stacked ramps of an interchange).
+     * The previous line is kept when a later pass has too few traces, does not reduce the remaining offset, or would
+     * move a point further than TRACE_MAX_SHIFT_M from the original line (drifting toward another road). Returns { coverage, mean, max } of the first
+     * pass (null mean/max when it has too few traces) and `line` (dense, one point per sample; null when the first
+     * pass is within TRACE_TOLERANCE_M: already aligned). `onProgress(fraction)` follows the passes.
+     */
+    async function fitTraces(coords, headings, template, onProgress = () => {}) {
+        let line = coords;
+        let first = null;
+        let previous = Infinity;
+        for (let pass = 0; pass < TRACE_PASSES; pass++) {
+            const m = await measureTraces(line, headings, template, (f) => onProgress((pass + f) / TRACE_PASSES));
+            const raw = m.samples.map((s) => s.offset);
+            const coverage = raw.filter((v) => v != null).length / raw.length;
+            if (coverage < TRACE_MIN_COVERAGE) {
+                if (!first) return { coverage, mean: null, max: null, samples: raw.length, line: null };
+                break;
+            }
+            if (!first) {
+                // Measures jumping from one road to another (stacked or parallel ramps): no reliable line.
+                const known = raw.filter((v) => v != null);
+                const jumps = known.filter((v, i) => i > 0 && Math.abs(v - known[i - 1]) > TRACE_JUMP_M).length;
+                if (jumps > TRACE_MAX_JUMPS * known.length) return { coverage, mean: null, max: null, samples: raw.length, line: null, jumps };
+            }
+            const offsets = fillTraceOffsets(raw);
+            const max = Math.max(...offsets.map(Math.abs));
+            if (!first) {
+                first = { coverage, mean: offsets.reduce((a, b) => a + Math.abs(b), 0) / offsets.length, max, samples: raw.length, passes: 1 };
+                if (max <= TRACE_TOLERANCE_M) return { ...first, line: null };
+            } else if (max >= previous) break;
+            const next = m.samples.map((s, i) => m.toLonLat([s.xy[0] + s.normal[0] * offsets[i], s.xy[1] + s.normal[1] * offsets[i]]));
+            if (next.some((p) => distanceToLine(p, coords) > TRACE_MAX_SHIFT_M)) break;
+            line = next;
+            previous = max;
+            first.passes = pass + 1;
+            if (max <= TRACE_CONVERGED_M) break;
+        }
+        onProgress(1);
+        // Every pass refused (first one included): nothing reliable to move the segment onto.
+        if (line === coords) return { ...first, line: null, drifted: true };
+        return { ...first, line };
+    }
+
+    /** Distance in meters from a position to a polyline (local equirectangular projection around the position). */
+    function distanceToLine(p, line) {
+        const rad = Math.PI / 180;
+        const kx = rad * Math.cos(p[1] * rad) * EARTH_RADIUS_M;
+        const ky = rad * EARTH_RADIUS_M;
+        const xy = ([lon, lat]) => [(lon - p[0]) * kx, (lat - p[1]) * ky];
+        let best = Infinity;
+        for (let i = 1; i < line.length; i++) {
+            const [a, b] = [xy(line[i - 1]), xy(line[i])];
+            const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+            const len2 = dx * dx + dy * dy;
+            const t = len2 ? Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / len2)) : 0;
+            best = Math.min(best, Math.hypot(a[0] + t * dx, a[1] + t * dy));
+        }
+        return best;
+    }
+
+    /**
      * Plans the alignment of the selected segments on the GPS traces (read-only). Each selected segment (never a
      * roundabout one, at least TRACE_MIN_LENGTH_M long) is measured by measureTraces in its allowed directions; a
      * segment with traces on less than TRACE_MIN_COVERAGE of its samples is left alone. A measured segment whose
-     * offset stays within TRACE_TOLERANCE_M everywhere is already aligned. The others are rebuilt from their shifted
-     * samples, then simplified (douglasPeucker, DP_EPSILON_M). Their end nodes move by the mean of the offsets
-     * measured at that end by every measured selected segment (not a node of a roundabout, not under
+     * offset stays within TRACE_TOLERANCE_M everywhere is already aligned. The others are rebuilt from the line fitted
+     * on the traces (fitTraces, several passes for the curves), then simplified (douglasPeucker, TRACE_DP_EPSILON_M).
+     * Their end nodes move by the mean of the moves wanted at that end by every measured selected segment (none for
+     * an aligned one) (not a node of a roundabout, not under
      * TRACE_TOLERANCE_M); unselected segments connected to a moved node follow by that end. All-or-nothing like the
      * alignment: every moved node and every touched segment editable (saved ones visible), none shorter than
      * MAX_LENGTH_M. Returns { ids, moves, geoms: id -> { from, to }, stats: id -> { mean, max, coverage, before,
@@ -3073,47 +3169,55 @@
             const skip = (why) => result.log.push(`segment ${id}: ignored (${why})`);
             if (!seg || seg.fromNodeId == null || seg.toNodeId == null) { skip('unknown segment or missing node'); continue; }
             if (seg.junctionId != null) { skip('roundabout segment'); continue; }
+            if (seg.flagAttributes?.tunnel) { skip('tunnel, no GPS signal: the traces nearby belong to other roads'); continue; }
+            if (seg.elevationLevel < 0) { skip(`elevation ${seg.elevationLevel}, below ground: the traces nearby belong to other roads`); continue; }
             const length = lineLength(seg.geometry);
             if (length < TRACE_MIN_LENGTH_M) { skip(`${length.toFixed(1)} m, too short to measure (< ${TRACE_MIN_LENGTH_M} m)`); continue; }
             const headings = seg.isTwoWay || (!seg.isAtoB && !seg.isBtoA) ? [0, 180] : seg.isAtoB ? [0] : [180];
-            let m;
+            let fit;
             try {
-                m = await measureTraces(seg.geometry.coordinates, headings, template, (fraction) => onProgress(index, fraction));
+                fit = await fitTraces(seg.geometry.coordinates, headings, template, (fraction) => onProgress(index, fraction));
             } catch (e) {
                 if (e?.traceRefusal) return refuse(e.traceRefusal);
                 console.warn(`[${SCRIPT_ID}] lecture des traces GPS impossible`, e);
                 return refuse('fetchFailed');
             }
-            const raw = m.samples.map((s) => s.offset);
-            const coverage = raw.filter((v) => v != null).length / raw.length;
+            const { coverage, mean, max, samples, line, passes } = fit;
             const directions = headings.length === 2 ? 'both directions' : 'its direction';
-            if (coverage < TRACE_MIN_COVERAGE) {
-                skip(`not enough GPS traces in ${directions}: ${Math.round(coverage * 100)}% of the ${raw.length} samples, ${Math.round(TRACE_MIN_COVERAGE * 100)}% needed`);
+            if (fit.jumps != null) {
+                skip(`the traces jump between roads (${fit.jumps} jumps over ${TRACE_JUMP_M} m in ${samples} samples): stacked or parallel roads`);
                 continue;
             }
-            const offsets = fillTraceOffsets(raw);
-            const mean = offsets.reduce((a, b) => a + Math.abs(b), 0) / offsets.length;
-            const max = Math.max(...offsets.map(Math.abs));
-            measured.set(id, { seg, m, offsets, mean, max, coverage });
+            if (max == null) {
+                skip(`not enough GPS traces in ${directions}: ${Math.round(coverage * 100)}% of the ${samples} samples, ${Math.round(TRACE_MIN_COVERAGE * 100)}% needed`);
+                continue;
+            }
+            if (fit.drifted) {
+                skip(`the traces lead more than ${TRACE_MAX_SHIFT_M} m away from the segment (another road?)`);
+                continue;
+            }
+            measured.set(id, { seg, line, mean, max, coverage });
             result.maxOffset = Math.max(result.maxOffset ?? 0, max);
-            result.log.push(`segment ${id}: traces in ${directions} on ${Math.round(coverage * 100)}% of ${raw.length} samples, offset mean ${mean.toFixed(2)} m, max ${max.toFixed(2)} m`
-                + (max > TRACE_TOLERANCE_M ? ', to be moved onto the traces' : `, aligned (<= ${TRACE_TOLERANCE_M} m)`));
+            result.log.push(`segment ${id}: traces in ${directions} on ${Math.round(coverage * 100)}% of ${samples} samples, offset mean ${mean.toFixed(2)} m, max ${max.toFixed(2)} m`
+                + (line ? `, to be moved onto the traces (${passes} pass(es))` : `, aligned (<= ${TRACE_TOLERANCE_M} m)`));
         }
         if (!measured.size) return refuse('noTraces');
-        const corrected = [...measured.values()].filter((v) => v.max > TRACE_TOLERANCE_M);
+        const corrected = [...measured.values()].filter((v) => v.line);
         if (!corrected.length) return result;
 
-        // End nodes: mean of the offsets every measured segment found at that end.
-        const votes = new Map();
-        const vote = (nodeId, sample, offset) => {
-            if (!votes.has(nodeId)) votes.set(nodeId, []);
-            votes.get(nodeId).push([sample.normal[0] * offset, sample.normal[1] * offset]);
-        };
-        for (const { seg, m, offsets } of measured.values()) {
-            vote(seg.fromNodeId, m.samples[0], offsets[0]);
-            vote(seg.toNodeId, m.samples[m.samples.length - 1], offsets[offsets.length - 1]);
-        }
+        // End nodes: mean of the moves every measured segment wants at that end (none for an aligned segment).
         const rad = Math.PI / 180;
+        const shiftMeters = ([lon1, lat1], [lon2, lat2]) => [(lon2 - lon1) * rad * Math.cos(lat1 * rad) * EARTH_RADIUS_M, (lat2 - lat1) * rad * EARTH_RADIUS_M];
+        const votes = new Map();
+        const vote = (nodeId, shift) => {
+            if (!votes.has(nodeId)) votes.set(nodeId, []);
+            votes.get(nodeId).push(shift);
+        };
+        for (const { seg, line } of measured.values()) {
+            const c = seg.geometry.coordinates;
+            vote(seg.fromNodeId, line ? shiftMeters(c[0], line[0]) : [0, 0]);
+            vote(seg.toNodeId, line ? shiftMeters(c[c.length - 1], line[line.length - 1]) : [0, 0]);
+        }
         const targets = new Map();
         const touched = new Set(corrected.map((v) => v.seg.id));
         for (const nodeId of new Set(corrected.flatMap((v) => [v.seg.fromNodeId, v.seg.toNodeId]))) {
@@ -3151,8 +3255,7 @@
             const v = correctedById.get(id);
             let to;
             if (v) {
-                const inner = v.m.samples.slice(1, -1).map((s, i) => v.m.toLonLat([s.xy[0] + s.normal[0] * v.offsets[i + 1], s.xy[1] + s.normal[1] * v.offsets[i + 1]]));
-                to = douglasPeucker([start, ...inner, end], DP_EPSILON_M);
+                to = douglasPeucker([start, ...v.line.slice(1, -1), end], TRACE_DP_EPSILON_M);
                 result.stats.set(id, { mean: v.mean, max: v.max, coverage: v.coverage, before: c.length, after: to.length });
             } else {
                 to = [start, ...c.slice(1, -1), end];
@@ -4581,17 +4684,47 @@
      * Distances are computed in meters (local equirectangular projection);
      * the end points are always kept, and so are the first and last shape points distinct from their node when they lie within
      * DOGLEG_PROTECT_M of their node and the line turns there by at least DOGLEG_MIN_DEVIATION_DEG (micro-doglegs set the junction angle, hence the turn instruction).
-     * Points superimposed on a neighbour are always removed (dropCoincidentPoints), dogleg or not.
+     * Points superimposed on a neighbour are always removed (dropCoincidentPoints), dogleg or not, and so are the shape
+     * points where the line folds back sharper than MIN_SHAPE_ANGLE_DEG (dropSharpAngles).
      */
     function douglasPeucker(coords, epsilonM) {
         // A single pass is not idempotent (chords change once points are removed):
         // repeat until a fixed point so that applying it again changes nothing.
-        let current = dropShortDoglegs(dropCoincidentPoints(coords));
+        let current = dropSharpAngles(dropShortDoglegs(dropCoincidentPoints(coords)));
         for (;;) {
             const next = douglasPeuckerPass(current, epsilonM);
-            const trimmed = dropShortDoglegs(next);
+            const trimmed = dropSharpAngles(dropShortDoglegs(next));
             if (trimmed.length === current.length) return current;
             current = trimmed;
+        }
+    }
+
+    /**
+     * Removes the shape points where the line folds back on itself: while a shape point's two pieces meet at an angle
+     * sharper than MIN_SHAPE_ANGLE_DEG (0 = U-turn, 180 = straight), the sharpest one is removed (removing it can
+     * sharpen its neighbours, hence the loop). The end points are always kept. Local equirectangular projection.
+     */
+    function dropSharpAngles(coords) {
+        const rad = Math.PI / 180;
+        let out = coords;
+        for (;;) {
+            let sharpest = -1;
+            let sharpestAngle = MIN_SHAPE_ANGLE_DEG;
+            for (let i = 1; i < out.length - 1; i++) {
+                const [lon, lat] = out[i];
+                const kx = Math.cos(lat * rad);
+                const u = [(out[i - 1][0] - lon) * kx, out[i - 1][1] - lat];
+                const v = [(out[i + 1][0] - lon) * kx, out[i + 1][1] - lat];
+                const norm = Math.hypot(...u) * Math.hypot(...v);
+                if (!norm) continue;
+                const angle = Math.acos(Math.min(1, Math.max(-1, (u[0] * v[0] + u[1] * v[1]) / norm))) / rad;
+                if (angle < sharpestAngle) {
+                    sharpestAngle = angle;
+                    sharpest = i;
+                }
+            }
+            if (sharpest < 0) return out;
+            out = out.filter((_, i) => i !== sharpest);
         }
     }
 
