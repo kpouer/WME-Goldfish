@@ -1780,6 +1780,10 @@
         for (const type of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel']) {
             reportBackdrop.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
         }
+        // A click outside the summary closes it and cancels everything (same as Escape; not during a run).
+        reportBackdrop.addEventListener('click', () => {
+            if (!busyNow && reportPanel?.style.display === 'block') hideReport();
+        });
         document.body.appendChild(reportBackdrop);
 
         // Summary panel (planned changes, Apply).
@@ -2186,10 +2190,22 @@
         panel.style.left = `${Math.max(4, Math.round(left))}px`;
     }
 
+    /** Summary panel: centered in the window (moved up as needed), never taller than the window (the table scrolls, buttons stay reachable). */
+    function positionReportPanel() {
+        Object.assign(reportPanel.style, {
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            maxHeight: 'calc(100vh - 16px)',
+            overflowY: 'auto',
+            boxSizing: 'border-box',
+        });
+    }
+
     function positionOptions() {
         positionShiftPanel();
         positionBelowToolbar(body);
-        if (reportPanel?.style.display === 'block') positionBelowToolbar(reportPanel);
+        if (reportPanel?.style.display === 'block') positionReportPanel();
     }
 
     function setExpanded(value) {
@@ -2370,7 +2386,7 @@
         reportPanel.appendChild(row);
 
         reportPanel.style.display = 'block';
-        positionBelowToolbar(reportPanel);
+        positionReportPanel();
         updateModal();
         // Focus in the panel (primary button, otherwise the last one): leaves the map, keyboard usable.
         const buttonsEls = [...row.querySelectorAll('button')];
@@ -2387,7 +2403,7 @@
         const heading = document.createElement('div');
         heading.textContent = t('tableTitle', rows.length, rows.filter((r) => r.id >= 0).length);
         const scroller = document.createElement('div');
-        Object.assign(scroller.style, { maxHeight: '50vh', overflowY: 'auto', marginTop: '2px', border: '1px solid var(--gf-table-border)' });
+        Object.assign(scroller.style, { maxHeight: 'max(120px, calc(100vh - 190px))', overflowY: 'auto', marginTop: '2px', border: '1px solid var(--gf-table-border)' });
         const table = document.createElement('table');
         Object.assign(table.style, { width: '100%', borderCollapse: 'collapse', font: '12px sans-serif' });
         const cellStyle = { padding: '2px 6px', borderBottom: '1px solid var(--gf-row-border)', textAlign: 'left', verticalAlign: 'top' };
