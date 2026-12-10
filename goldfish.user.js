@@ -4887,15 +4887,6 @@
         return [...(selection.ids ?? [])];
     }
 
-    /** Selects the given segments (a failure is only logged). */
-    async function selectSegments(ids) {
-        try {
-            await sdk.Editing.setSelection({ selection: { ids, objectType: 'segment' } });
-        } catch (e) {
-            console.warn(`[${SCRIPT_ID}] selection not set`, e);
-        }
-    }
-
     /**
      * Restores the selection after a run: the selected segments that still exist, plus the segments created by the
      * merges (negative id, absent before the run). With a selection, the steps only touch it, so every new segment
