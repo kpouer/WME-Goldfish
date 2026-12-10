@@ -229,6 +229,9 @@
             updateButton: (latest) => `Mettre à jour vers la v${latest} (ouvre l'installation depuis Greasy Fork)`,
             settingsHalo: 'Couleur du halo des segments à modifier',
             settingsHaloReset: 'Couleur par défaut',
+            settingsOrientation: 'Orientation de la barre',
+            orientationHorizontal: 'Horizontale',
+            orientationVertical: 'Verticale',
             settingsDebug: 'Mode debug : expliquer dans la console pourquoi les segments sélectionnés sont modifiés, fusionnés ou non',
             shortcutsTitle: 'Raccourcis clavier',
             shortcut_clean: 'Lancer le poisson (résumé des actions cochées)',
@@ -395,6 +398,9 @@
             updateButton: (latest) => `Update to v${latest} (opens the install from Greasy Fork)`,
             settingsHalo: 'Halo color of the segments to be modified',
             settingsHaloReset: 'Default color',
+            settingsOrientation: 'Toolbar orientation',
+            orientationHorizontal: 'Horizontal',
+            orientationVertical: 'Vertical',
             settingsDebug: 'Debug mode: explain in the console why the selected segments are changed, merged or not',
             shortcutsTitle: 'Keyboard shortcuts',
             shortcut_clean: 'Run the fish (summary of the checked actions)',
@@ -680,6 +686,39 @@
         return loadPrefs().debug === true;
     }
 
+    /** True when the toolbar is laid out vertically (pref `vertical`). */
+    function isVertical() {
+        return loadPrefs().vertical === true;
+    }
+
+    /** Applies the orientation to the toolbar and keeps it inside the window. */
+    function applyOrientation() {
+        if (!toolbar) return;
+        toolbar.classList.toggle('gf-vertical', isVertical());
+        if (floating) floatAt(toolbar.offsetLeft, toolbar.offsetTop, false);
+        else positionOptions();
+    }
+
+    /** Settings of the "Scripts" tab: toolbar orientation (horizontal or vertical). */
+    function createOrientationSetting() {
+        const row = document.createElement('label');
+        Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: '6px', margin: '6px 0' });
+        const select = document.createElement('select');
+        for (const [value, key] of [['horizontal', 'orientationHorizontal'], ['vertical', 'orientationVertical']]) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = t(key);
+            select.appendChild(option);
+        }
+        select.value = isVertical() ? 'vertical' : 'horizontal';
+        select.addEventListener('change', () => {
+            savePrefs({ ...loadPrefs(), vertical: select.value === 'vertical' });
+            applyOrientation();
+        });
+        row.append(document.createTextNode(t('settingsOrientation')), select);
+        return row;
+    }
+
     /** Settings of the "Scripts" tab: debug mode checkbox. */
     function createDebugSetting() {
         const row = document.createElement('label');
@@ -870,7 +909,7 @@
             const shortcutsTitle = document.createElement('h5');
             shortcutsTitle.textContent = t('shortcutsTitle');
             for (const heading of [title, actionsTitle, shortcutsTitle]) heading.style.fontSize = '1.1em';
-            tabPane.append(title, actionsTitle, ...ACTIONS.map(createActionSetting), createHaloSetting(), createDebugSetting(), shortcutsTitle,
+            tabPane.append(title, actionsTitle, ...ACTIONS.map(createActionSetting), createHaloSetting(), createOrientationSetting(), createDebugSetting(), shortcutsTitle,
                 ...Object.keys(SHORTCUTS).map(createShortcutSetting));
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] impossible d'enregistrer l'onglet Scripts`, e);
@@ -1481,6 +1520,11 @@
 #${SCRIPT_ID}-toolbar.gf-version-ahead { border: 2px solid var(--gf-version-ahead); box-shadow: inset 0 0 6px var(--gf-version-ahead); }
 #${SCRIPT_ID}-toolbar .gf-update { display: none; color: var(--gf-version-outdated); }
 #${SCRIPT_ID}-toolbar.gf-version-outdated .gf-update { display: inline-flex; }
+#${SCRIPT_ID}-toolbar.gf-vertical { flex-direction: column; height: auto; margin: 4px 0; padding: 2px 0; }
+#${SCRIPT_ID}-toolbar.gf-vertical .gf-actions { flex-direction: column; }
+#${SCRIPT_ID}-toolbar.gf-vertical .gf-btn { margin: 1px 0; }
+#${SCRIPT_ID}-toolbar.gf-vertical .gf-clean { flex-direction: column; height: auto; padding: 2px 4px; gap: 2px; }
+#${SCRIPT_ID}-toolbar.gf-vertical .gf-sep { width: 18px; height: 1px; margin: 3px 0; }
 #${SCRIPT_ID}-toolbar .gf-grip:hover { color: var(--gf-grip-hover); background: var(--gf-chip-bg); }
 #${SCRIPT_ID}-shift {
     display: none; position: fixed; z-index: 10002; padding: 4px; gap: 4px; align-items: stretch;
@@ -1800,6 +1844,7 @@
         } else {
             mountToolbar();
         }
+        toolbar.classList.toggle('gf-vertical', isVertical());
         setCollapsed(!!loadPrefs().collapsed, false);
         window.addEventListener('resize', () => floating && floatAt(toolbar.offsetLeft, toolbar.offsetTop, false));
     }
@@ -1997,9 +2042,19 @@
         if (!shiftPanelOpen()) return;
         const bar = toolbar.getBoundingClientRect();
         const fish = cleanButton.getBoundingClientRect();
+        const height = shiftPanel.offsetHeight;
+        if (isVertical()) {
+            // Vertical bar: open the panel beside it (left of it when the bar is in the right half).
+            const width = shiftPanel.offsetWidth;
+            const leftSide = bar.left + bar.width / 2 > window.innerWidth / 2 && bar.left - width - 4 >= 0;
+            const x = leftSide ? bar.left - width - 4 : bar.right + 4;
+            const y = fish.top + fish.height / 2 - height / 2;
+            shiftPanel.style.left = `${Math.round(Math.max(4, Math.min(x, window.innerWidth - width - 4)))}px`;
+            shiftPanel.style.top = `${Math.round(Math.max(4, Math.min(y, window.innerHeight - height - 4)))}px`;
+            return;
+        }
         const left = fish.left + fish.width / 2 - shiftPanel.offsetWidth / 2;
         // Toolbar in the lower half of the window (or no room below): open the panel above it.
-        const height = shiftPanel.offsetHeight;
         const above = bar.top + bar.height / 2 > window.innerHeight / 2 && bar.top - height - 4 >= 0;
         const top = above ? bar.top - height - 4 : bar.bottom + 4;
         shiftPanel.style.top = `${Math.round(Math.max(4, top))}px`;
