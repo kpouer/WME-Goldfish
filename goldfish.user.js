@@ -337,12 +337,12 @@
                 tooSmall: `le diamètre ne peut pas descendre sous ${ROUNDABOUT_MIN_DIAMETER_M} m`,
                 locked: (kind, id) => `${kind === 'node' ? 'le nœud' : 'le segment'} ${id} n'est pas visible à l'écran ou pas modifiable`,
             },
-            rollbackTitle: "Annuler toutes les modifications non enregistrées d'un coup (l'annulation de WME répétée jusqu'au début ; rétablissables avec le rétablissement de WME)",
-            rollbackConfirm: (n) => `Annuler toutes les modifications non enregistrées (${n}) ?`,
-            rollbackNothing: 'Goldfish : aucune modification à annuler',
+            rollbackTitle: "Annuler les modifications faites par le script (l'annulation de WME répétée tant que la dernière action vient de Goldfish ; rétablissables avec le rétablissement de WME)",
+            rollbackConfirm: (n) => `Annuler les actions de Goldfish (${n}) ?`,
+            rollbackNothing: 'Goldfish : aucune action de Goldfish à annuler',
             rollbackUnavailable: "Goldfish : annulation de WME introuvable",
             rollbackDone: (n) => `Goldfish : ${n} action(s) annulée(s)`,
-            rollbackPartial: (n, left) => `Goldfish : ${n} action(s) annulée(s), il reste ${left} modification(s) non enregistrée(s)`,
+            rollbackPartial: (n, left) => `Goldfish : ${n} action(s) annulée(s), il reste ${left} modification(s) non enregistrée(s) (hors Goldfish)`,
             rollbackFailed: (msg) => `Goldfish : annulation interrompue (${msg})`,
             alignNothing: 'Goldfish : segments sélectionnés déjà droits et alignés',
             alignRefused: (why) => `Goldfish : alignement impossible (${why})`,
@@ -513,12 +513,12 @@
                 tooSmall: `the diameter cannot go below ${ROUNDABOUT_MIN_DIAMETER_M} m`,
                 locked: (kind, id) => `${kind} ${id} is not visible on screen or not editable`,
             },
-            rollbackTitle: 'Undo every unsaved change at once (WME undo repeated back to the start; can be redone with WME redo)',
-            rollbackConfirm: (n) => `Undo every unsaved change (${n})?`,
-            rollbackNothing: 'Goldfish: no change to undo',
+            rollbackTitle: 'Undo the changes made by the script (WME undo repeated while the latest action comes from Goldfish; can be redone with WME redo)',
+            rollbackConfirm: (n) => `Undo Goldfish's actions (${n})?`,
+            rollbackNothing: 'Goldfish: no Goldfish action to undo',
             rollbackUnavailable: 'Goldfish: WME undo not found',
             rollbackDone: (n) => `Goldfish: ${n} action(s) undone`,
-            rollbackPartial: (n, left) => `Goldfish: ${n} action(s) undone, ${left} unsaved change(s) left`,
+            rollbackPartial: (n, left) => `Goldfish: ${n} action(s) undone, ${left} unsaved change(s) left (not from Goldfish)`,
             rollbackFailed: (msg) => `Goldfish: undo interrupted (${msg})`,
             alignNothing: 'Goldfish: the selected segments are already straight and aligned',
             alignRefused: (why) => `Goldfish: cannot align (${why})`,
@@ -562,6 +562,7 @@
     });
 
     async function init() {
+        trackUndoStack();
         detectLang();
         await refreshUserInfo();
         // Added first so that the other highlights are drawn above it.
@@ -4384,10 +4385,48 @@
     }
 
     /**
-     * Rollback button: undoes every unsaved change at once, through WME's own undo manager
+     * Rollback button: undoes the script's own changes (the top of the undo stack, up to the first user action), through WME's own undo manager
      * (`W.model.actionManager`, the SDK has no undo), so WME redo can restore them. Writes nothing itself:
      * no quota reservation; the pending reservations are dropped by refresh once nothing is left unsaved.
      */
+    /**
+     * Mirror of WME's undo stack telling which actions were added by the script (flag true) and which by the
+     * user. `manager.add` is wrapped: an action added while a run is in progress (`runLog` set) is the script's.
+     * `undo`/`redo` move `undoIndex`; an empty undo stack (after a save) resets the mirror.
+     */
+    const undoFlags = [];
+    let undoIndex = 0;
+    let undoTracked = false;
+
+    function trackUndoStack() {
+        const manager = pageWindow.W?.model?.actionManager;
+        if (undoTracked || typeof manager?.add !== 'function' || typeof manager.undo !== 'function') return;
+        undoTracked = true;
+        const wrap = (name, after) => {
+            const original = manager[name];
+            if (typeof original !== 'function') return;
+            manager[name] = function (...args) {
+                if (typeof manager.canUndo === 'function' && !manager.canUndo()) { undoFlags.length = 0; undoIndex = 0; }
+                const before = typeof manager.canUndo === 'function' ? manager.canUndo() : true;
+                const result = original.apply(this, args);
+                after(before);
+                return result;
+            };
+        };
+        wrap('add', () => { undoFlags.length = undoIndex; undoFlags.push(runLog !== null); undoIndex++; });
+        wrap('undo', (before) => { if (before && undoIndex > 0) undoIndex--; });
+        wrap('redo', () => { if (undoIndex < undoFlags.length) undoIndex++; });
+    }
+
+    /** Number of script actions on top of WME's undo stack (stops at the first user action). */
+    function scriptUndoCount() {
+        const manager = pageWindow.W?.model?.actionManager;
+        if (!manager?.canUndo?.()) return 0;
+        let n = 0;
+        while (n < undoIndex && undoFlags[undoIndex - 1 - n]) n++;
+        return n;
+    }
+
     async function runRollback() {
         if (isModal()) return;
         const manager = pageWindow.W?.model?.actionManager;
@@ -4395,8 +4434,8 @@
             showToast(t('rollbackUnavailable'), 4000);
             return;
         }
-        const count = await sdk.Editing.getUnsavedChangesCount();
-        if (!manager.canUndo()) {
+        const count = scriptUndoCount();
+        if (!count) {
             showToast(t('rollbackNothing'), 3000);
             return;
         }
@@ -4406,7 +4445,7 @@
         let undone = 0;
         try {
             // One undo per WME action; bounded in case undo stops making progress.
-            for (let guard = 0; manager.canUndo() && guard < ROLLBACK_MAX_UNDOS; guard++) {
+            for (let guard = 0; undone < count && manager.canUndo() && guard < ROLLBACK_MAX_UNDOS; guard++) {
                 manager.undo();
                 undone++;
             }
