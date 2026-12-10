@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Goldfish is a single-file Tampermonkey/Greasemonkey userscript for the Waze Map Editor (WME): `goldfish.user.js`. There is no build system, package manager, linter or test suite. To try a change, install or reload the file in a userscript manager and open `https://www.waze.com/editor` (or the beta editor). The metadata block at the top sets `@version`, so bump it when releasing. Code comments and this file are written in English; keep that convention. UI strings are translated (French and English) in the `MESSAGES` table; the language comes from `sdk.Settings.getLocale()` (English by default). Add new strings to both languages and use `t(key)`.
+Goldfish is a single-file Tampermonkey/Greasemonkey userscript for the Waze Map Editor (WME): `goldfish.user.js`. Published on Greasy Fork: https://greasyfork.org/fr/scripts/609887-wme-goldfish There is no build system, package manager, linter or test suite. To try a change, install or reload the file in a userscript manager and open `https://www.waze.com/editor` (or the beta editor). The metadata block at the top sets `@version`, so bump it when releasing. Code comments and this file are written in English; keep that convention. UI strings are translated (French and English) in the `MESSAGES` table; the language comes from `sdk.Settings.getLocale()` (English by default). Add new strings to both languages and use `t(key)`.
 
 ## Architecture
 

@@ -27,7 +27,7 @@ The toolbar sits in WME's edit bar (it can also be dragged to float freely). Fro
 - **options**: which cleanup actions the fish runs;
 - **«** collapses the bar down to the fish and its counters (**»** expands it again).
 
-A halo around the bar compares your version with the one published on [Greasy Fork](https://greasyfork.org/scripts/609887-wme-goldfish): green when up to date, red when a newer version is available (an update button then appears next to the fish), orange when yours is newer.
+A halo around the bar compares your version with the one published on [Greasy Fork](https://greasyfork.org/fr/scripts/609887-wme-goldfish): green when up to date, red when a newer version is available (an update button then appears next to the fish), orange when yours is newer.
 
 ### 3. Cleanup actions
 
@@ -131,7 +131,7 @@ Configuring a country (top of `goldfish.user.js`, by WME country code or country
 ## Installation
 
 1. Install a userscript manager: [Tampermonkey](https://www.tampermonkey.net/) or Greasemonkey.
-2. Install the script from [Greasy Fork](https://greasyfork.org/scripts/609887-wme-goldfish), or open `goldfish.user.js` and install it in the manager (or paste its contents into a new script).
+2. Install the script from [Greasy Fork](https://greasyfork.org/fr/scripts/609887-wme-goldfish), or open `goldfish.user.js` and install it in the manager (or paste its contents into a new script).
 3. Open <https://www.waze.com/editor> (or the beta editor). The Goldfish toolbar appears in the edit bar.
 
 ## Usage
