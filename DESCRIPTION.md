@@ -2,7 +2,7 @@
 
 **Goldfish, a fish to help you manage Koifish.**
 
-Goldfish is a userscript for the **Waze Map Editor**, mainly meant to handle **Koifish**, the code name of Waze's project to integrate Google Maps data into WME. It helps clean up the segments imported this way (or drawn in the editor): tiny segments, dangling nodes, leftover names, overly detailed geometry. Every change is shown in a summary first and only applied after you confirm it.
+Goldfish is a userscript for the **Waze Map Editor**, mainly meant to handle **Koifish**, the code name of Waze's project to integrate Google Maps data into WME. It helps clean up the segments imported this way (or drawn in the editor): tiny segments, dangling nodes, leftover names, overly detailed geometry. It can also **realign the selected segments on the GPS traces**. Every cleanup change is shown in a summary first and only applied after you confirm it.
 
 The interface follows the WME language (English and French).
 
@@ -13,7 +13,7 @@ The interface follows the WME language (English and French).
 Goldfish draws markers on the map and updates them automatically while you edit:
 
 - **Segments that are too short**: unsaved segments shorter than 1 m are circled in red, and a badge on the button shows how many there are. Saved segments are never reported.
-- **Unconnected nodes**: a dangling node is marked when another segment is closer than 10 m (at any distance for Primary Street, Minor/Major Highway, Freeway and Ramp).
+- **Unconnected nodes**: a dangling node is marked when another segment is closer than 5 m (at any distance for Primary Street, Minor/Major Highway, Freeway and Ramp).
 
 ### Cleanup actions
 
@@ -33,14 +33,18 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 
 **Simplify geometry** does two things:
 
-1. It merges segments joined by a useless node (exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits, meeting at the node at an angle of at least 90°, and never when the merged segment would join the same two nodes as another segment). By default, and always in France, only unsaved segments are merged.
+1. It merges segments joined by a useless node (exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits, meeting at the node at an angle of at least 120°, and never when the merged segment would join the same two nodes as another segment). By default, and always in France, only unsaved segments are merged.
 2. It removes useless shape points (Douglas-Peucker, 1 m tolerance). End points are kept, and so are the first and last shape points when they lie within 10 m of their node: these micro-doglegs set the junction angle, and therefore the turn instruction.
 
-Saved segments are only touched by this action, only when they are visible on screen, and only when your rank (lock level) and editing area allow it.
+Saved segments are only touched when they are visible on screen and when your rank (lock level) and editing area allow it.
+
+### Realign on the GPS traces
+
+Select segments and click the **GPS traces** button: Goldfish reads WME's GPS traces layer (only the traces running the segment's way; a two-way road is centered between its two directions) and measures every 5 m how far the segment lies from them. A segment more than 2 m away is redrawn onto the traces, curves included, and its end nodes follow; otherwise you are told it is already aligned. Tunnels, underground segments, roundabouts, little-used roads and stacked interchanges are left alone. Like the other standalone buttons (straighten, align, clone), it applies at once; WME's undo reverts it.
 
 ### Summary before applying
 
-No button writes anything directly. You first get a **summary**: a table listing each segment that will change, with its name, id, length and every change as "before → after", plus an estimate of the scripted edits against the hourly cap. The planned segments are highlighted with a halo on the map (its color can be set in the WME *Scripts* tab), and clicking a row selects the segment.
+The cleanup actions never write anything directly. You first get a **summary**: a table listing each segment that will change, with its name, id, length and every change as "before → after", plus an estimate of the scripted edits against the hourly cap. The planned segments are highlighted with a halo on the map (its color can be set in the WME *Scripts* tab), and clicking a row selects the segment.
 
 Nothing changes until you click **Apply**. While the summary is open, the map, the Save button and WME keyboard shortcuts are blocked, so the map cannot change under your feet. If it did change anyway, the summary is recomputed.
 
@@ -66,6 +70,7 @@ After the run, a message gives the number of changes applied. Everything can be 
 ## Limitations
 
 - Connecting two overlapping nodes is not possible: the WME SDK has no method that really merges two nodes.
+- GPS traces realignment depends on the traffic recorded by Waze, and the traces are only precise to a meter or two.
 
 ## Links
 
@@ -78,7 +83,7 @@ After the run, a message gives the number of changes applied. Everything can be 
 
 **Goldfish, un poisson pour vous aider à gérer Koifish.**
 
-Goldfish est un script pour le **Waze Map Editor**, principalement destiné à gérer **Koifish**, le nom de code du projet Waze d'intégration des données Google Maps dans WME. Il aide à nettoyer les segments importés de cette façon (ou dessinés dans l'éditeur) : segments minuscules, nœuds non connectés, noms résiduels, géométrie trop détaillée. Chaque modification est d'abord présentée dans un résumé et n'est appliquée qu'après validation.
+Goldfish est un script pour le **Waze Map Editor**, principalement destiné à gérer **Koifish**, le nom de code du projet Waze d'intégration des données Google Maps dans WME. Il aide à nettoyer les segments importés de cette façon (ou dessinés dans l'éditeur) : segments minuscules, nœuds non connectés, noms résiduels, géométrie trop détaillée. Il peut aussi **réaligner les segments sélectionnés sur les traces GPS**. Chaque modification de nettoyage est d'abord présentée dans un résumé et n'est appliquée qu'après validation.
 
 L'interface suit la langue de WME (français et anglais).
 
@@ -89,7 +94,7 @@ L'interface suit la langue de WME (français et anglais).
 Goldfish place des repères sur la carte et les met à jour automatiquement pendant l'édition :
 
 - **Segments trop courts** : les segments non enregistrés de moins de 1 m sont entourés en rouge, et un badge sur le bouton en indique le nombre. Les segments enregistrés ne sont jamais signalés.
-- **Nœuds non connectés** : un nœud en bout de segment est signalé quand un autre segment est à moins de 10 m (à toute distance pour Primary Street, Minor/Major Highway, Freeway et Ramp).
+- **Nœuds non connectés** : un nœud en bout de segment est signalé quand un autre segment est à moins de 5 m (à toute distance pour Primary Street, Minor/Major Highway, Freeway et Ramp).
 
 ### Actions de nettoyage
 
@@ -109,14 +114,18 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 
 **Simplifier la géométrie** fait deux choses :
 
-1. Elle fusionne les segments reliés par un nœud inutile (exactement deux segments de même type de route, même rue, même sens, même option *non bitumé*, mêmes restrictions et mêmes limitations de vitesse, formant au nœud un angle d'au moins 90°, et jamais si le segment fusionné relierait les mêmes deux nœuds qu'un autre segment). Par défaut, et toujours en France, seuls les segments non enregistrés sont fusionnés.
+1. Elle fusionne les segments reliés par un nœud inutile (exactement deux segments de même type de route, même rue, même sens, même option *non bitumé*, mêmes restrictions et mêmes limitations de vitesse, formant au nœud un angle d'au moins 120°, et jamais si le segment fusionné relierait les mêmes deux nœuds qu'un autre segment). Par défaut, et toujours en France, seuls les segments non enregistrés sont fusionnés.
 2. Elle retire les points de forme inutiles (Douglas-Peucker, tolérance 1 m). Les extrémités sont conservées, ainsi que le premier et le dernier point de forme lorsqu'ils sont à moins de 10 m de leur nœud : ces micro-doglegs fixent l'angle de l'intersection, et donc l'instruction de navigation.
 
-Les segments enregistrés ne sont touchés que par cette action, uniquement s'ils sont visibles à l'écran et si votre rang (niveau de verrouillage) et votre zone d'édition le permettent.
+Les segments enregistrés ne sont touchés que s'ils sont visibles à l'écran et si votre rang (niveau de verrouillage) et votre zone d'édition le permettent.
+
+### Réaligner sur les traces GPS
+
+Sélectionnez des segments et cliquez sur le bouton **traces GPS** : Goldfish lit le calque des traces GPS de WME (seulement les traces dans le sens du segment ; un double sens est centré entre ses deux sens) et mesure tous les 5 m l'écart entre le segment et les traces. Un segment à plus de 2 m est redessiné sur les traces, virages compris, et ses nœuds d'extrémité suivent ; sinon, un message indique qu'il est déjà aligné. Les tunnels, segments souterrains, ronds-points, routes peu fréquentées et échangeurs empilés ne sont pas modifiés. Comme les autres boutons indépendants (rendre rectiligne, aligner, cloner), il s'applique directement ; l'annulation de WME le défait.
 
 ### Résumé avant application
 
-Aucun bouton n'écrit directement. Vous obtenez d'abord un **résumé** : un tableau listant chaque segment qui va changer, avec son nom, son id, sa longueur et chaque changement « avant → après », ainsi qu'une estimation des éditions scriptées par rapport au plafond horaire. Les segments prévus sont entourés d'un halo sur la carte (couleur réglable dans l'onglet *Scripts* de WME), et un clic sur une ligne sélectionne le segment.
+Les actions de nettoyage n'écrivent jamais directement. Vous obtenez d'abord un **résumé** : un tableau listant chaque segment qui va changer, avec son nom, son id, sa longueur et chaque changement « avant → après », ainsi qu'une estimation des éditions scriptées par rapport au plafond horaire. Les segments prévus sont entourés d'un halo sur la carte (couleur réglable dans l'onglet *Scripts* de WME), et un clic sur une ligne sélectionne le segment.
 
 Rien n'est modifié avant de cliquer sur **Appliquer**. Tant que le résumé est ouvert, la carte, le bouton Enregistrer et les raccourcis clavier de WME sont bloqués, pour que la carte ne change pas sous vos pieds. Si elle a changé malgré tout, le résumé est recalculé.
 
@@ -142,6 +151,7 @@ Rien n'est modifié avant de cliquer sur **Appliquer**. Tant que le résumé est
 ## Limitations
 
 - Il est impossible de connecter deux nœuds superposés : le SDK WME n'a aucune méthode qui fusionne réellement deux nœuds.
+- Le réalignement sur les traces GPS dépend du trafic enregistré par Waze, et les traces ne sont précises qu'à un ou deux mètres.
 
 ## Liens
 
