@@ -127,18 +127,14 @@
     /** @type {import('wme-sdk-typings').WmeSDK} */
     let sdk;
     let toolbar;
-    let body;
     let countLabel;
     let cleanButton;
     /** One toolbar button per action: key -> button (runs the summary of that action only). */
     const actionButtons = {};
-    const checkboxes = {};
     /** Text nodes of the checkbox labels (some change depending on the country). */
     const optionLabels = {};
-    /** Checkbox rows of the options panel (their tooltip carries the description). */
+    /** Checkbox rows of the settings tab (their tooltip carries the description). */
     const optionRows = {};
-    let toggleButton;
-    let expanded = false;
     /** Shift panel shown below the fish on hover (only with selected segments): 4 arrows and the distance. */
     let shiftPanel;
     let shiftInput;
@@ -150,7 +146,7 @@
     const roundaboutButtons = {};
     /** Incremented on each opening request: an older one still reading the selection gives up. */
     let shiftOpenToken = 0;
-    /** Collapse button: hides the actions and the options, keeps the fish and the counters. */
+    /** Collapse button: hides the actions, keeps the fish and the counters. */
     let collapseButton;
     let collapsed = false;
     let floating = false;
@@ -187,10 +183,8 @@
     // ------------------------------------------------------------- i18n
     const MESSAGES = {
         fr: {
-            tabDesc: () => `Goldfish, un poisson pour vous aider à gérer Koifish. Il aide à l'édition des segments, de leur géométrie et de leurs intersections. Sur les segments non enregistrés, il peut supprimer ceux de moins de ${MAX_LENGTH_M} m, leur retirer nom et ville, les passer en type Street et en double sens, et retirer l'option « non bitumé ». Il fusionne les segments reliés par un nœud inutile (en France et par défaut, uniquement les segments non enregistrés) et simplifie la géométrie (points de forme à moins de ${DP_EPSILON_M} m de la ligne, doglegs de moins de ${DOGLEG_REMOVE_M} m près des nœuds supprimés, micro-doglegs plus grands conservés). Des boutons à part rendent rectilignes, alignent (sur une droite ou sur les traces GPS) ou clonent (copie décalée de ${CLONE_OFFSET_M} m, non connectée aux segments existants) les segments sélectionnés ; au survol du poisson, quatre flèches décalent la sélection d'une distance réglable. Seuls la simplification, le redressement, les alignements et, dans les quelques pays qui l'autorisent, la fusion peuvent toucher des segments enregistrés : uniquement ceux visibles à l'écran et que votre rang et votre zone d'édition permettent de modifier. Il signale aussi les nœuds non connectés. Chaque modification est listée dans un résumé et n'est appliquée qu'après validation. Le script n'enregistre jamais, n'ajoute aucune route de lui-même (une fusion ne fait que remplacer des segments par un seul ; seul le bouton de clonage crée des copies, à la demande) et respecte un plafond de 500 éditions scriptées par heure (règle française, appliquée par défaut).`,
             grip: 'Déplacer (double-clic : réinitialiser)',
-            optHide: 'Masquer les options',
-            optShow: 'Options',
+            settingsActions: 'Actions exécutées par le poisson',
             collapse: 'Réduire la barre',
             expand: 'Afficher toutes les actions',
             cleanTitle: 'Clean : résumé des actions cochées, puis application',
@@ -355,10 +349,8 @@
             quotaReached: (name, limit) => `Goldfish : plafond de ${limit} éditions scriptées par heure atteint (${name}), actions interrompues`,
         },
         en: {
-            tabDesc: () => `Goldfish, a fish to help you manage Koifish. It helps editing segments, their geometry and intersections. On unsaved segments, it can delete those shorter than ${MAX_LENGTH_M} m, remove their name and city, set them to Street type and two-way, and remove the "unpaved" option. It merges segments joined by a useless node (in France and by default, unsaved segments only) and simplifies the geometry (shape points less than ${DP_EPSILON_M} m off the line, doglegs under ${DOGLEG_REMOVE_M} m near nodes removed, larger micro-doglegs kept). Separate buttons straighten the selected segments, straighten them and align them on a single straight line, align them on the GPS traces, or clone them (copy shifted ${CLONE_OFFSET_M} m, not connected to existing segments); hovering the fish shows four arrows that shift the selection by an adjustable distance. Only the simplification, the straightening, the alignments and, in the few countries that allow it, the merge can affect saved segments: only those visible on screen that your rank and editing area allow you to edit. It also flags unconnected nodes. Every change is listed in a summary and applied only after confirmation. The script never saves, never adds any road on its own (a merge only replaces segments with one; only the clone button creates copies, on request) and enforces a cap of 500 scripted edits per hour (French rule, applied by default).`,
             grip: 'Move (double-click: reset)',
-            optHide: 'Hide options',
-            optShow: 'Options',
+            settingsActions: 'Actions run by the fish',
             collapse: 'Collapse the bar',
             expand: 'Show all actions',
             cleanTitle: 'Clean: summary of the checked actions, then apply',
@@ -661,6 +653,28 @@
         return row;
     }
 
+    /** True when the action is checked in the settings (run by the fish); every action by default. */
+    function actionChecked(key) {
+        return loadPrefs().checked?.[key] ?? true;
+    }
+
+    /** Settings of the "Scripts" tab: one checkbox per action run by the fish. */
+    function createActionSetting(key) {
+        const label = document.createElement('label');
+        Object.assign(label.style, { display: 'flex', alignItems: 'center', gap: '6px', margin: '3px 0', cursor: 'pointer' });
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = actionChecked(key);
+        box.addEventListener('change', () => {
+            savePrefs({ ...loadPrefs(), checked: { ...loadPrefs().checked, [key]: box.checked } });
+        });
+        optionLabels[key] = document.createTextNode(actionLabel(key));
+        label.title = actionTooltip(key);
+        label.append(box, optionLabels[key]);
+        optionRows[key] = label;
+        return label;
+    }
+
     /** True when the debug mode is on (pref `debug`): the summary explains its decisions for the selected segments. */
     function debugEnabled() {
         return loadPrefs().debug === true;
@@ -847,13 +861,16 @@
             Object.assign(tabIcon.style, { width: '16px', height: '16px', verticalAlign: 'middle', marginRight: '4px' });
             tabLabel.append(tabIcon, SCRIPT_NAME);
             tabLabel.title = `${SCRIPT_NAME} v${SCRIPT_VERSION}`;
+            // Compact text: the sidebar is narrow (headings follow the pane size).
+            tabPane.style.fontSize = '12px';
             const title = document.createElement('h4');
             title.textContent = `${SCRIPT_NAME} v${SCRIPT_VERSION}`;
-            const desc = document.createElement('p');
-            desc.textContent = t('tabDesc', MAX_LENGTH_M);
+            const actionsTitle = document.createElement('h5');
+            actionsTitle.textContent = t('settingsActions');
             const shortcutsTitle = document.createElement('h5');
             shortcutsTitle.textContent = t('shortcutsTitle');
-            tabPane.append(title, desc, createHaloSetting(), createDebugSetting(), shortcutsTitle,
+            for (const heading of [title, actionsTitle, shortcutsTitle]) heading.style.fontSize = '1.1em';
+            tabPane.append(title, actionsTitle, ...ACTIONS.map(createActionSetting), createHaloSetting(), createDebugSetting(), shortcutsTitle,
                 ...Object.keys(SHORTCUTS).map(createShortcutSetting));
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] impossible d'enregistrer l'onglet Scripts`, e);
@@ -1355,7 +1372,6 @@
         clone: { d: 'M3 14L14 3M10 21L21 10M15.5 15.5l3 3M18.5 15.5v3h-3' },
         trace: { d: 'M3 19L21 5', dots: [[4.5, 13.5, 1.1], [8, 15.5, 1.1], [9.5, 9.5, 1.1], [13.5, 12.5, 1.1], [15, 6.5, 1.1], [19, 9.5, 1.1]] },
         rollback: { d: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
-        options: { d: 'M4 6h8M16 6h4M4 12h2M10 12h10M4 18h11M19 18h1', dots: [[14, 6, 2], [8, 12, 2], [17, 18, 2]] },
         collapse: { d: 'M11 7l-5 5 5 5M18 7l-5 5 5 5' },
         expand: { d: 'M13 7l5 5-5 5M6 7l5 5-5 5' },
         update: { d: 'M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14' },
@@ -1392,7 +1408,7 @@
             c.setAttribute('cx', cx);
             c.setAttribute('cy', cy);
             c.setAttribute('r', r);
-            const hollow = name === 'options' || name === 'geometry' || name === 'straighten' || name === 'align';
+            const hollow = name === 'geometry' || name === 'straighten' || name === 'align';
             c.setAttribute('fill', hollow ? 'var(--gf-bg)' : 'currentColor');
             if (hollow) {
                 c.setAttribute('stroke', 'currentColor');
@@ -1693,12 +1709,6 @@
             runRollback();
         });
 
-        toggleButton = toolbarButton('options');
-        toggleButton.addEventListener('click', (e) => {
-            e.stopPropagation();
-            setExpanded(!expanded);
-        });
-
         // Collapse: only the fish and the counters stay visible.
         collapseButton = toolbarButton(null);
         collapseButton.addEventListener('click', (e) => {
@@ -1718,53 +1728,15 @@
         actionsGroup.className = 'gf-actions';
         // The standalone actions come right after the fish, then the fish's own actions.
         actionsGroup.append(separator(), ...STANDALONE_ACTIONS.map((key) => actionButtons[key]),
-            separator(), ...ACTIONS.map((key) => actionButtons[key]), separator(), rollbackButton, separator(), toggleButton);
+            separator(), ...ACTIONS.map((key) => actionButtons[key]), separator(), rollbackButton);
 
         toolbar.append(grip, cleanButton, updateButton, actionsGroup, collapseButton);
-
-        // Options panel (added to body so the toolbar does not clip it).
-        body = document.createElement('div');
-        body.id = `${SCRIPT_ID}-options`;
-        Object.assign(body.style, {
-            display: 'none',
-            position: 'fixed',
-            zIndex: 10000,
-            padding: '6px 10px',
-            background: 'var(--gf-bg)',
-            border: '1px solid var(--gf-border-strong)',
-            borderRadius: '6px',
-            boxShadow: '0 2px 8px var(--gf-shadow)',
-            font: '13px sans-serif',
-            color: 'var(--gf-fg)',
-        });
-        body.addEventListener('click', (e) => e.stopPropagation());
-
-        const prefs = loadPrefs();
-        for (const key of ACTIONS) {
-            const label = document.createElement('label');
-            Object.assign(label.style, { display: 'flex', alignItems: 'center', gap: '6px', margin: '3px 0', cursor: 'pointer' });
-            const box = document.createElement('input');
-            box.type = 'checkbox';
-            box.checked = prefs.checked?.[key] ?? true;
-            box.addEventListener('change', () => {
-                savePrefs({ ...loadPrefs(), checked: Object.fromEntries(Object.entries(checkboxes).map(([k, b]) => [k, b.checked])) });
-            });
-            checkboxes[key] = box;
-            optionLabels[key] = document.createTextNode(actionLabel(key));
-            label.title = actionTooltip(key);
-            label.append(box, optionLabels[key]);
-            optionRows[key] = label;
-            body.appendChild(label);
-        }
-        document.body.appendChild(body);
 
         // Shift panel: opened when the mouse is over the fish and segments are selected.
         createShiftPanel();
         cleanButton.addEventListener('mouseenter', openShiftPanel);
         cleanButton.addEventListener('mouseleave', scheduleHideShift);
 
-        // Click elsewhere: close the options.
-        document.addEventListener('click', () => setExpanded(false));
         window.addEventListener('resize', positionOptions);
 
         // Modal backdrop below the panel: blocks clicks on the map, the toolbar and WME's Save button.
@@ -1828,7 +1800,6 @@
         } else {
             mountToolbar();
         }
-        setExpanded(false);
         setCollapsed(!!loadPrefs().collapsed, false);
         window.addEventListener('resize', () => floating && floatAt(toolbar.offsetLeft, toolbar.offsetTop, false));
     }
@@ -2015,7 +1986,6 @@
             return;
         }
         if (!cleanButton.matches(':hover') && !shiftPanel.matches(':hover')) return;
-        if (expanded) setExpanded(false);
         shiftInput.value = String(shiftDistance());
         rotateInput.value = String(rotateDegrees());
         shiftPanel.classList.add('gf-open');
@@ -2208,23 +2178,12 @@
 
     function positionOptions() {
         positionShiftPanel();
-        positionBelowToolbar(body);
         if (reportPanel?.style.display === 'block') positionReportPanel();
-    }
-
-    function setExpanded(value) {
-        expanded = value;
-        if (expanded) hideReport();
-        body.style.display = expanded ? 'block' : 'none';
-        toggleButton.classList.toggle('gf-on', expanded);
-        toggleButton.title = expanded ? t('optHide') : t('optShow');
-        if (expanded) positionOptions();
     }
 
     /** Collapses the bar to the fish and the counters (state kept in the prefs). */
     function setCollapsed(value, persist = true) {
         collapsed = value;
-        if (collapsed && expanded) setExpanded(false);
         toolbar.classList.toggle('gf-collapsed', collapsed);
         collapseButton.replaceChildren(svgIcon(collapsed ? 'expand' : 'collapse', 16));
         collapseButton.title = collapsed ? t('expand') : t('collapse');
@@ -2353,7 +2312,6 @@
      * notes ({ text, color }) and buttons ({ label, onClick, primary }).
      */
     function showPanel(titleText, rows, emptyText, notes, buttons) {
-        setExpanded(false);
         reportPanel.replaceChildren();
         const title = document.createElement('div');
         title.textContent = titleText;
@@ -4056,7 +4014,7 @@
      * Clean button (checked actions) or action button (`keys` = that action): computes the changes
      * without writing anything, then shows the summary.
      */
-    async function runClean(keys = new Set(ACTIONS.filter((k) => checkboxes[k].checked)), keepPanel = false) {
+    async function runClean(keys = new Set(ACTIONS.filter(actionChecked)), keepPanel = false) {
         hideShiftPanel();
         setBusy(true);
         if (!keepPanel) hideReport();

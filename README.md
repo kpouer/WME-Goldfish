@@ -24,7 +24,6 @@ The toolbar sits in WME's edit bar (it can also be dragged to float freely). Fro
 - the **standalone buttons**: straighten, align, GPS traces, clone (see §4). They act on the selection and apply at once, without a summary; the fish never runs them;
 - one button per **cleanup action** (runs that action alone, with its summary);
 - **rollback**: undoes every unsaved change at once (WME's undo repeated back to the start, after a confirmation; WME's redo restores them);
-- **options**: which cleanup actions the fish runs;
 - **«** collapses the bar down to the fish and its counters (**»** expands it again).
 
 A halo around the bar compares your version with the one published on [Greasy Fork](https://greasyfork.org/fr/scripts/609887-wme-goldfish): green when up to date, red when a newer version is available (an update button then appears next to the fish), orange when yours is newer.
@@ -137,7 +136,7 @@ Configuring a country (top of `goldfish.user.js`, by WME country code or country
 ## Usage
 
 1. Draw or import segments, or select the ones to process.
-2. Open the **options** button to choose the actions run by the fish, or click a single action button.
+2. Choose the actions run by the fish in the WME **Scripts** tab, or click a single action button.
 3. Check the summary, then click **Apply** (the standalone buttons and the shift panel apply at once).
 4. Check the result (WME undo reverts it), then save in WME as usual. Goldfish never saves anything by itself.
 
