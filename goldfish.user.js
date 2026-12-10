@@ -187,6 +187,8 @@
         fr: {
             grip: 'Déplacer (double-clic : réinitialiser)',
             settingsActions: 'Actions exécutées par le poisson',
+            settingsButtons: 'Boutons affichés dans la barre',
+            rollback: 'Tout annuler',
             collapse: 'Réduire la barre',
             expand: 'Afficher toutes les actions',
             cleanTitle: 'Clean : résumé des actions cochées, puis application',
@@ -357,6 +359,8 @@
         en: {
             grip: 'Move (double-click: reset)',
             settingsActions: 'Actions run by the fish',
+            settingsButtons: 'Buttons shown in the toolbar',
+            rollback: 'Undo all',
             collapse: 'Collapse the bar',
             expand: 'Show all actions',
             cleanTitle: 'Clean: summary of the checked actions, then apply',
@@ -685,6 +689,41 @@
         return label;
     }
 
+    /** Buttons of the bar that can be hidden in the settings, in toolbar order. */
+    const toolbarButtonKeys = () => [...STANDALONE_ACTIONS, ...ACTIONS, 'rollback'];
+
+    /** True unless the button was disabled in the settings (pref `hiddenButtons`). */
+    function buttonEnabled(key) {
+        return loadPrefs().hiddenButtons?.[key] !== true;
+    }
+
+    /** Hides the disabled buttons, and a group whose buttons are all disabled (separator included). */
+    function applyButtonVisibility() {
+        if (!toolbar) return;
+        const buttons = { ...actionButtons, rollback: rollbackButton };
+        for (const key of toolbarButtonKeys()) buttons[key]?.classList.toggle('gf-disabled', !buttonEnabled(key));
+        for (const group of toolbar.querySelectorAll('.gf-group')) {
+            group.classList.toggle('gf-empty', !group.querySelector('.gf-btn:not(.gf-disabled)'));
+        }
+    }
+
+    /** Settings of the "Scripts" tab: one checkbox per toolbar button (unchecked = hidden). */
+    function createButtonSetting(key) {
+        const label = document.createElement('label');
+        Object.assign(label.style, { display: 'flex', alignItems: 'center', gap: '6px', margin: '3px 0', cursor: 'pointer' });
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = buttonEnabled(key);
+        box.addEventListener('change', () => {
+            savePrefs({ ...loadPrefs(), hiddenButtons: { ...loadPrefs().hiddenButtons, [key]: !box.checked } });
+            applyButtonVisibility();
+            if (floating) floatAt(toolbar.offsetLeft, toolbar.offsetTop, false);
+            else positionOptions();
+        });
+        label.append(box, document.createTextNode(actionLabel(key)));
+        return label;
+    }
+
     /** True when the debug mode is on (pref `debug`): the summary explains its decisions for the selected segments. */
     function debugEnabled() {
         return loadPrefs().debug === true;
@@ -922,8 +961,10 @@
             actionsTitle.textContent = t('settingsActions');
             const shortcutsTitle = document.createElement('h5');
             shortcutsTitle.textContent = t('shortcutsTitle');
-            for (const heading of [title, actionsTitle, shortcutsTitle]) heading.style.fontSize = '1.1em';
-            tabPane.append(title, actionsTitle, ...ACTIONS.map(createActionSetting), createHaloSetting(), createOrientationSetting(), createResetPositionSetting(), createDebugSetting(), shortcutsTitle,
+            const buttonsTitle = document.createElement('h5');
+            buttonsTitle.textContent = t('settingsButtons');
+            for (const heading of [title, actionsTitle, buttonsTitle, shortcutsTitle]) heading.style.fontSize = '1.1em';
+            tabPane.append(title, actionsTitle, ...ACTIONS.map(createActionSetting), buttonsTitle, ...toolbarButtonKeys().map(createButtonSetting), createHaloSetting(), createOrientationSetting(), createResetPositionSetting(), createDebugSetting(), shortcutsTitle,
                 ...Object.keys(SHORTCUTS).map(createShortcutSetting));
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] impossible d'enregistrer l'onglet Scripts`, e);
@@ -1525,6 +1566,9 @@
 #${SCRIPT_ID}-toolbar .gf-sep { width: 1px; height: 18px; margin: 0 3px; background: var(--gf-sep); }
 #${SCRIPT_ID}-toolbar .gf-actions { display: inline-flex; align-items: center; }
 #${SCRIPT_ID}-toolbar.gf-collapsed .gf-actions { display: none; }
+#${SCRIPT_ID}-toolbar .gf-group { display: inline-flex; align-items: center; }
+#${SCRIPT_ID}-toolbar .gf-group.gf-empty, #${SCRIPT_ID}-toolbar .gf-btn.gf-disabled { display: none; }
+#${SCRIPT_ID}-toolbar.gf-vertical .gf-group { flex-direction: column; }
 #${SCRIPT_ID}-toolbar .gf-grip {
     display: inline-flex; align-items: center; height: 26px; padding: 0 1px; border-radius: 6px;
     color: var(--gf-grip); cursor: move; touch-action: none;
@@ -1784,9 +1828,16 @@
 
         const actionsGroup = document.createElement('span');
         actionsGroup.className = 'gf-actions';
-        // The standalone actions come right after the fish, then the fish's own actions.
-        actionsGroup.append(separator(), ...STANDALONE_ACTIONS.map((key) => actionButtons[key]),
-            separator(), ...ACTIONS.map((key) => actionButtons[key]), separator(), rollbackButton);
+        // The standalone actions come right after the fish, then the fish's own actions. Each group
+        // (with its separator) disappears when all its buttons are disabled in the settings.
+        const group = (...children) => {
+            const span = document.createElement('span');
+            span.className = 'gf-group';
+            span.append(separator(), ...children);
+            return span;
+        };
+        actionsGroup.append(group(...STANDALONE_ACTIONS.map((key) => actionButtons[key])),
+            group(...ACTIONS.map((key) => actionButtons[key])), group(rollbackButton));
 
         toolbar.append(grip, cleanButton, updateButton, actionsGroup, collapseButton);
 
@@ -1859,6 +1910,7 @@
             mountToolbar();
         }
         toolbar.classList.toggle('gf-vertical', isVertical());
+        applyButtonVisibility();
         setCollapsed(!!loadPrefs().collapsed, false);
         window.addEventListener('resize', () => floating && floatAt(toolbar.offsetLeft, toolbar.offsetTop, false));
     }
