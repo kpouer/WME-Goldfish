@@ -14,6 +14,7 @@ Goldfish draws markers on the map and updates them automatically while you edit:
 
 - **Segments that are too short**: unsaved segments shorter than 1 m are circled in red, and a badge on the button shows how many there are. Saved segments are never reported.
 - **Unconnected nodes**: a dangling node is marked when another segment is closer than 5 m (at any distance for Primary Street, Minor/Major Highway, Freeway and Ramp).
+- **Google suggestions**: open segment-creation suggestions from the Google account, for road types above Street, get a green halo (read-only).
 
 ### Cleanup actions
 
@@ -28,19 +29,30 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 | ⛰ | Remove the *unpaved* attribute | Unsaved segments only |
 | ⇄ | Make two-way | Unsaved segments only |
 | 〰 | Simplify geometry | Selection, otherwise the unsaved segments, otherwise the segments visible on the map |
+| | **Straighten**: keep only the two end points | Selection |
+| | **Align**: put the intermediate nodes of a chain on the line between its two ends | Selection (a single chain) |
+| | **GPS traces**: realign on the GPS traces (see below) | Selection |
+| | **Clone**: copy the selection 5 m to the east (or south), connections included | Selection (not roundabouts) |
+| ↶ | **Rollback**: undo the pending changes with WME's undo | |
 | ⚙ | Options: choose which actions **Clean** runs | |
 | « | Collapse the bar to the fish and its counters (» expands it) | |
+
+Straighten, align, GPS traces and clone are applied at once, without a summary (WME's undo reverts them). Keyboard shortcuts, editable in the WME *Scripts* tab: `1` fish, `2` straighten, `3` align, `4` GPS traces.
 
 **Simplify geometry** does two things:
 
 1. It merges segments joined by a useless node (exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits, meeting at the node at an angle of at least 120°, and never when the merged segment would join the same two nodes as another segment). By default, and always in France, only unsaved segments are merged.
-2. It removes useless shape points (Douglas-Peucker, 1 m tolerance). End points are kept, and so are the first and last shape points when they lie within 10 m of their node: these micro-doglegs set the junction angle, and therefore the turn instruction.
+2. It removes useless shape points (Douglas-Peucker, 1 m tolerance). End points are kept, and so are the first and last shape points when they lie within 10 m of their node and turn the line by at least 5°: these micro-doglegs set the junction angle, and therefore the turn instruction. Doglegs under 5 m long and shape points sharper than 20° are always removed. Roundabout segments are never touched.
 
 Saved segments are only touched when they are visible on screen and when your rank (lock level) and editing area allow it.
 
 ### Realign on the GPS traces
 
 Select segments and click the **GPS traces** button: Goldfish reads WME's GPS traces layer (only the traces running the segment's way; a two-way road is centered between its two directions) and measures every 5 m how far the segment lies from them. A segment more than 2 m away is redrawn onto the traces, curves included, and its end nodes follow; otherwise you are told it is already aligned. Tunnels, underground segments, roundabouts, little-used roads and stacked interchanges are left alone. Like the other standalone buttons (straighten, align, clone), it applies at once; WME's undo reverts it.
+
+### Move the selection
+
+Hover the fish with segments selected: a panel offers four arrows to **shift** the selection by a chosen distance (1 m by default). When the selection is a roundabout, it also offers **rotation**, **diameter** change (shrink / grow) and, for a single roundabout segment, moving each of its two nodes one shape point in or out. Moves never count toward the hourly cap.
 
 ### Summary before applying
 
@@ -59,6 +71,8 @@ After the run, a message gives the number of changes applied. Everything can be 
   - Merging is limited to unsaved segments.
   - An action your rank or editing area does not allow is never offered.
 - The country is read from the map and shown in the toolbar, with the edit counter.
+- The toolbar glows green, orange or red depending on whether your installed version is current, ahead of or behind the one published on Greasy Fork (a button then opens the update).
+- A **debug mode** (WME *Scripts* tab) logs in the console why each segment is or is not touched.
 
 ## Usage
 
@@ -95,6 +109,7 @@ Goldfish place des repères sur la carte et les met à jour automatiquement pend
 
 - **Segments trop courts** : les segments non enregistrés de moins de 1 m sont entourés en rouge, et un badge sur le bouton en indique le nombre. Les segments enregistrés ne sont jamais signalés.
 - **Nœuds non connectés** : un nœud en bout de segment est signalé quand un autre segment est à moins de 5 m (à toute distance pour Primary Street, Minor/Major Highway, Freeway et Ramp).
+- **Suggestions Google** : les suggestions de création de segment ouvertes du compte Google, pour les types de route supérieurs à Street, reçoivent un halo vert (lecture seule).
 
 ### Actions de nettoyage
 
@@ -109,19 +124,30 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 | ⛰ | Retirer l'option *non bitumé* | Non enregistrés uniquement |
 | ⇄ | Passer en double sens | Non enregistrés uniquement |
 | 〰 | Simplifier la géométrie | Sélection, sinon les segments non enregistrés, sinon les segments visibles |
+| | **Rendre rectiligne** : ne garde que les deux extrémités | Sélection |
+| | **Aligner** : place les nœuds intermédiaires d'une chaîne sur la droite entre ses deux extrémités | Sélection (une seule chaîne) |
+| | **Traces GPS** : réaligne sur les traces GPS (voir plus bas) | Sélection |
+| | **Cloner** : copie la sélection à 5 m à l'est (ou au sud), connexions comprises | Sélection (hors ronds-points) |
+| ↶ | **Annuler** : défait les modifications en attente avec l'annulation de WME | |
 | ⚙ | Options : actions lancées par **Nettoyer** | |
 | « | Réduire la barre au poisson et à ses compteurs (» la déplie) | |
+
+Rendre rectiligne, aligner, traces GPS et cloner s'appliquent directement, sans résumé (l'annulation de WME les défait). Raccourcis clavier, modifiables dans l'onglet *Scripts* de WME : `1` poisson, `2` rectiligne, `3` aligner, `4` traces GPS.
 
 **Simplifier la géométrie** fait deux choses :
 
 1. Elle fusionne les segments reliés par un nœud inutile (exactement deux segments de même type de route, même rue, même sens, même option *non bitumé*, mêmes restrictions et mêmes limitations de vitesse, formant au nœud un angle d'au moins 120°, et jamais si le segment fusionné relierait les mêmes deux nœuds qu'un autre segment). Par défaut, et toujours en France, seuls les segments non enregistrés sont fusionnés.
-2. Elle retire les points de forme inutiles (Douglas-Peucker, tolérance 1 m). Les extrémités sont conservées, ainsi que le premier et le dernier point de forme lorsqu'ils sont à moins de 10 m de leur nœud : ces micro-doglegs fixent l'angle de l'intersection, et donc l'instruction de navigation.
+2. Elle retire les points de forme inutiles (Douglas-Peucker, tolérance 1 m). Les extrémités sont conservées, ainsi que le premier et le dernier point de forme lorsqu'ils sont à moins de 10 m de leur nœud et font tourner la ligne d'au moins 5° : ces micro-doglegs fixent l'angle de l'intersection, et donc l'instruction de navigation. Les doglegs de moins de 5 m et les points de forme à angle inférieur à 20° sont toujours retirés. Les segments de rond-point ne sont jamais touchés.
 
 Les segments enregistrés ne sont touchés que s'ils sont visibles à l'écran et si votre rang (niveau de verrouillage) et votre zone d'édition le permettent.
 
 ### Réaligner sur les traces GPS
 
 Sélectionnez des segments et cliquez sur le bouton **traces GPS** : Goldfish lit le calque des traces GPS de WME (seulement les traces dans le sens du segment ; un double sens est centré entre ses deux sens) et mesure tous les 5 m l'écart entre le segment et les traces. Un segment à plus de 2 m est redessiné sur les traces, virages compris, et ses nœuds d'extrémité suivent ; sinon, un message indique qu'il est déjà aligné. Les tunnels, segments souterrains, ronds-points, routes peu fréquentées et échangeurs empilés ne sont pas modifiés. Comme les autres boutons indépendants (rendre rectiligne, aligner, cloner), il s'applique directement ; l'annulation de WME le défait.
+
+### Déplacer la sélection
+
+Survolez le poisson avec des segments sélectionnés : un panneau propose quatre flèches pour **décaler** la sélection d'une distance choisie (1 m par défaut). Si la sélection est un rond-point, il propose aussi la **rotation**, le changement de **diamètre** (réduire / agrandir) et, pour un seul segment de rond-point, le déplacement de chacun de ses deux nœuds d'un point de forme vers l'intérieur ou l'extérieur. Ces déplacements ne comptent jamais dans le plafond horaire.
 
 ### Résumé avant application
 
@@ -140,6 +166,8 @@ Rien n'est modifié avant de cliquer sur **Appliquer**. Tant que le résumé est
   - La fusion est limitée aux segments non enregistrés.
   - Une action que votre rang ou votre zone d'édition n'autorise pas n'est jamais proposée.
 - Le pays est lu sur la carte et affiché dans la barre d'outils, avec le compteur d'éditions.
+- La barre d'outils est entourée d'un halo vert, orange ou rouge selon que la version installée est à jour, en avance ou en retard sur celle publiée sur Greasy Fork (un bouton ouvre alors la mise à jour).
+- Un **mode debug** (onglet *Scripts* de WME) explique dans la console pourquoi chaque segment est ou n'est pas touché.
 
 ## Utilisation
 
