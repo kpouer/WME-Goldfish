@@ -163,6 +163,11 @@
     let currentCountry = UNKNOWN_COUNTRY;
     /** Unsaved scripted edits: country key -> Set of object keys (an object counts once). */
     const pendingEdits = new Map();
+    /**
+     * Segment created by the script (merge result, clone piece) -> edit key of the object it comes from, so that
+     * later edits on it count with that object's (an object counts once per save). Cleared with the reservations.
+     */
+    const editKeyAliases = new Map();
     /** True when the cap interrupted the current run. */
     let quotaBlocked = false;
     /** True while Clean runs: reserved edits are not all written yet. */
@@ -624,6 +629,7 @@
         // Tab closed: its reservations will never be saved, release them for the other tabs.
         window.addEventListener('pagehide', () => {
             pendingEdits.clear();
+            editKeyAliases.clear();
             publishPending();
         });
         await refresh();
@@ -1396,6 +1402,11 @@
      * Reserves edits (object keys) before writing. Returns false, reserving nothing, if the country's
      * hourly cap would be exceeded. An object already modified and awaiting save counts only once.
      */
+    /** Edit key of a segment for reserveEdits: its own (s<id>), or that of the object it was created from. */
+    function editKey(id) {
+        return editKeyAliases.get(id) ?? `s${id}`;
+    }
+
     function reserveEdits(keys) {
         if (quotaBlocked) return false;
         const pending = pendingEdits.get(currentCountry.key) ?? new Set();
@@ -1417,6 +1428,7 @@
 
     /** Drops the pending reservations (all changes undone without saving). */
     function discardPendingEdits() {
+        editKeyAliases.clear();
         if (pendingEdits.size === 0) return;
         pendingEdits.clear();
         publishPending();
@@ -1425,6 +1437,7 @@
 
     /** Pending edits go into the log only on save (the charter counts them at that point). */
     function commitPendingEdits() {
+        editKeyAliases.clear();
         if (pendingEdits.size === 0) return;
         const data = loadQuota();
         const now = Date.now();
@@ -2799,7 +2812,7 @@
         let deleted = 0;
         for (const { id } of targets) {
             // An unsaved segment (negative id) does not exist server-side: deleting it does not count.
-            if (id >= 0 && !reserveEdits([`s${id}`])) break;
+            if (id >= 0 && !reserveEdits([editKey(id)])) break;
             try {
                 await sdk.DataModel.Segments.deleteSegment({ segmentId: id });
                 logChange('delete', [id]);
@@ -2850,7 +2863,7 @@
             try {
                 const address = await readAddress(id);
                 if (!address || isEmptyAddress(address)) continue;
-                if (!reserveEdits([`s${id}`])) break;
+                if (!reserveEdits([editKey(id)])) break;
                 await sdk.DataModel.Segments.updateAddress({ segmentId: id, addressData: await noneAddressData(address) });
                 // Never count a success without checking it: re-read the address.
                 if (!isEmptyAddress(await readAddress(id))) {
@@ -2918,7 +2931,7 @@
                 const segment = await segmentById(id);
                 // updateSegment fails (InvalidStateError) when nothing changes: avoid it.
                 if (!segment || !action.needs(segment)) continue;
-                if (!reserveEdits([`s${id}`])) break;
+                if (!reserveEdits([editKey(id)])) break;
                 await action.write(id);
                 logChange(key, [id]);
                 done++;
@@ -2940,7 +2953,7 @@
             const segment = await segmentById(id);
             if (await straightenRefusal(segment, null)) continue;
             const coords = segment.geometry.coordinates;
-            if (!reserveEdits([`s${id}`])) break;
+            if (!reserveEdits([editKey(id)])) break;
             try {
                 await sdk.DataModel.Segments.updateSegment({
                     segmentId: id,
@@ -3105,7 +3118,7 @@
             if (!node || haversine(node.geometry.coordinates, from) > 0.01) return stop(`nœud ${nodeId} absent ou déplacé depuis le plan`);
             if (!(await canMoveNode(nodeId))) return stop(`nœud ${nodeId} non modifiable`);
         }
-        if (!reserveEdits([...ids.map((id) => `s${id}`), ...moves.map(({ nodeId }) => `n${nodeId}`)])) return;
+        if (!reserveEdits([...ids.map(editKey), ...moves.map(({ nodeId }) => `n${nodeId}`)])) return;
 
         for (const { nodeId, to } of moves) {
             try {
@@ -3619,7 +3632,7 @@
             if (!node || haversine(node.geometry.coordinates, from) > 0.01) return stop(`nœud ${nodeId} absent ou déplacé depuis le plan`);
             if (!(await canMoveNode(nodeId))) return stop(`nœud ${nodeId} non modifiable`);
         }
-        if (!reserveEdits([...ids.map((id) => `s${id}`), ...moves.map(({ nodeId }) => `n${nodeId}`)])) return;
+        if (!reserveEdits([...ids.map(editKey), ...moves.map(({ nodeId }) => `n${nodeId}`)])) return;
 
         for (const { nodeId, to } of moves) {
             try {
@@ -3968,6 +3981,7 @@
                 console.warn(`[${SCRIPT_ID}] clonage : la copie ${piece.id} ne correspond à aucun segment d'origine`);
                 continue;
             }
+            editKeyAliases.set(piece.id, `c${match.sourceId}`); // later edits on the copy count with it
             await copySegmentAttributes(sources.get(match.sourceId), piece, !near(ends(piece)[0], match.first));
         }
 
@@ -4641,17 +4655,17 @@
             }
         }
 
-        // Estimated scripted edits: one per object (as reserveEdits counts them); a merge also touches the
-        // segments it creates (intermediate ones and a dummy key), hence two more per merged node.
+        // Estimated scripted edits: one per object (as reserveEdits counts them). A merge result and later edits
+        // on it count with the merged segments (editKey), so a merge adds nothing.
         const pending = pendingEdits.get(plan.countryKey) ?? new Set();
         const keys = new Set();
         for (const [kind, { ids, moves }] of plan.steps) {
             if (MOVE_ACTIONS.includes(kind)) continue; // shifts and roundabout changes never count toward the cap
             // A copy is a new object: counted once per original (key c<id>), the original is not modified.
-            for (const id of ids) if (kind === 'clone') keys.add(`c${id}`); else if (kind !== 'delete' || id >= 0) keys.add(`s${id}`);
+            for (const id of ids) if (kind === 'clone') keys.add(`c${id}`); else if (kind !== 'delete' || id >= 0) keys.add(editKey(id));
             for (const { nodeId } of moves ?? []) keys.add(`n${nodeId}`);
         }
-        plan.estimate = [...keys].filter((k) => !pending.has(k)).length + 2 * (plan.steps.get('merge')?.extra ?? 0);
+        plan.estimate = [...keys].filter((k) => !pending.has(k)).length;
         return plan;
     }
 
@@ -5382,10 +5396,14 @@
 
         let merged = 0;
         for (const ids of pairs) {
-            // A merge touches the two original segments and creates a new one (dummy key: its id is unknown).
-            if (!reserveEdits([...ids.map((id) => `s${id}`), `merge-${Date.now()}-${merged}`])) break;
+            // A merge touches the two original segments; the segment it creates counts with the first one
+            // (editKey alias), so that merging again or simplifying it adds nothing.
+            const keys = ids.map(editKey);
+            if (!reserveEdits(keys)) break;
             try {
+                const before = new Set((await sdk.DataModel.Segments.getAll()).map((s) => s.id));
                 await sdk.DataModel.Segments.mergeSegments({ segmentIds: ids });
+                for (const s of await sdk.DataModel.Segments.getAll()) if (!before.has(s.id)) editKeyAliases.set(s.id, keys[0]);
                 logChange('merge', ids);
                 for (const id of ids) mergedAway.add(id);
                 merged++;
@@ -5422,7 +5440,7 @@
                 const coords = segment.geometry.coordinates;
                 const simplified = douglasPeucker(coords, DP_EPSILON_M);
                 if (simplified.length === coords.length) continue;
-                if (!reserveEdits([`s${id}`])) break;
+                if (!reserveEdits([editKey(id)])) break;
                 try {
                     await sdk.DataModel.Segments.updateSegment({
                         segmentId: id,
