@@ -168,6 +168,8 @@
      * later edits on it count with that object's (an object counts once per save). Cleared with the reservations.
      */
     const editKeyAliases = new Map();
+    /** Segment id -> junction id, for the segments of a roundabout (see primeJunctionKeys). */
+    const segmentJunctions = new Map();
     /** True when the cap interrupted the current run. */
     let quotaBlocked = false;
     /** True while Clean runs: reserved edits are not all written yet. */
@@ -1402,9 +1404,24 @@
      * Reserves edits (object keys) before writing. Returns false, reserving nothing, if the country's
      * hourly cap would be exceeded. An object already modified and awaiting save counts only once.
      */
-    /** Edit key of a segment for reserveEdits: its own (s<id>), or that of the object it was created from. */
+    /**
+     * Edit key of a segment for reserveEdits: that of the object it was created from, `j<junction id>` for a
+     * roundabout segment (a whole roundabout counts as one object), otherwise its own (s<id>).
+     */
     function editKey(id) {
-        return editKeyAliases.get(id) ?? `s${id}`;
+        const junctionId = segmentJunctions.get(id);
+        return editKeyAliases.get(id) ?? (junctionId != null ? `j${junctionId}` : `s${id}`);
+    }
+
+    /** Reads which loaded segments belong to a roundabout, so that editKey can group them. */
+    async function primeJunctionKeys() {
+        try {
+            const all = await sdk.DataModel.Segments.getAll();
+            segmentJunctions.clear();
+            for (const s of all) if (s.junctionId != null) segmentJunctions.set(s.id, s.junctionId);
+        } catch (e) {
+            // keep the previous map
+        }
     }
 
     /** Reservations made since the last WME undo-stack action; attached to the next one (see trackUndoStack). */
@@ -4622,6 +4639,7 @@
      */
     async function buildPlan(actions, options = {}, excluded = new Set()) {
         await refreshCountry();
+        await primeJunctionKeys();
         updateQuotaLabel();
         const checked = (key) => actions.has(key);
         const plan = {
@@ -5043,6 +5061,7 @@
         setBusy(true);
         markPanelApplying();
         await refreshCountry();
+        await primeJunctionKeys();
         // The map changed since the summary (other edit, other country): recompute and show it again.
         if (currentCountry.key !== plan.countryKey || await sdk.Editing.getUnsavedChangesCount() !== plan.unsavedCount) {
             showToast(t('planStale'), 4000);
