@@ -47,6 +47,9 @@
     // Road types (WME ids) whose unconnected nodes are reported at any distance: Primary Street, Freeway,
     // Ramp, Major Highway, Minor Highway.
     const UNLIMITED_NEAR_ROAD_TYPES = new Set([2, 3, 4, 6, 7]);
+    // Road types (WME ids) that are not routable: Walking Trail, Pedestrian Boardwalk, Stairway, Railroad,
+    // Runway/Taxiway. Their dangling nodes are ignored unless the pref `includeNonRoutable` is on.
+    const NON_ROUTABLE_ROAD_TYPES = new Set([5, 10, 16, 18, 19]);
     const MAX_LENGTH_M = 1;        // segments strictly shorter than 1 m
     const REFRESH_DELAY_MS = 250;  // refresh debounce
     const STREET_ROAD_TYPE = 1;    // WME id of the "Street" road type
@@ -254,6 +257,7 @@
             resetPosition: 'Remettre la barre en vue',
             orientationHorizontal: 'Horizontale',
             orientationVertical: 'Verticale',
+            settingsNonRoutable: 'Signaler aussi les nœuds non connectés des chemins non routables (sentier, piéton, escalier, voie ferrée, piste)',
             settingsDebug: 'Mode debug : expliquer dans la console pourquoi les segments sélectionnés sont modifiés, fusionnés ou non',
             shortcutsTitle: 'Raccourcis clavier',
             shortcut_clean: 'Lancer le poisson (résumé des actions cochées)',
@@ -432,6 +436,7 @@
             resetPosition: 'Bring the toolbar back into view',
             orientationHorizontal: 'Horizontal',
             orientationVertical: 'Vertical',
+            settingsNonRoutable: 'Also flag unconnected nodes of non-routable paths (trail, pedestrian, stairway, railroad, runway)',
             settingsDebug: 'Debug mode: explain in the console why the selected segments are changed, merged or not',
             shortcutsTitle: 'Keyboard shortcuts',
             shortcut_clean: 'Run the fish (summary of the checked actions)',
@@ -790,6 +795,11 @@
         return loadPrefs().debug === true;
     }
 
+    /** True when unconnected nodes of non-routable road types are reported too (pref `includeNonRoutable`, off by default). */
+    function includeNonRoutable() {
+        return loadPrefs().includeNonRoutable === true;
+    }
+
     /** True when the toolbar is laid out vertically (pref `vertical`). */
     function isVertical() {
         return loadPrefs().vertical === true;
@@ -831,6 +841,21 @@
         button.style.margin = '6px 0';
         button.addEventListener('click', () => toolbar && floatAt(RESET_POSITION_PX, RESET_POSITION_PX));
         return button;
+    }
+
+    /** Settings of the "Scripts" tab: checkbox re-enabling the detection on non-routable paths. */
+    function createNonRoutableSetting() {
+        const row = document.createElement('label');
+        Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: '6px', margin: '6px 0' });
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = includeNonRoutable();
+        input.addEventListener('change', () => {
+            savePrefs({ ...loadPrefs(), includeNonRoutable: input.checked });
+            scheduleRefresh();
+        });
+        row.append(input, document.createTextNode(t('settingsNonRoutable')));
+        return row;
     }
 
     /** Settings of the "Scripts" tab: debug mode checkbox. */
@@ -1025,7 +1050,7 @@
             const buttonsTitle = document.createElement('h5');
             buttonsTitle.textContent = t('settingsButtons');
             for (const heading of [title, actionsTitle, buttonsTitle, shortcutsTitle]) heading.style.fontSize = '1.1em';
-            tabPane.append(title, actionsTitle, ...ACTIONS.map(createActionSetting), buttonsTitle, ...toolbarButtonKeys().map(createButtonSetting), createHaloSetting(), createOrientationSetting(), createResetPositionSetting(), createDebugSetting(), shortcutsTitle,
+            tabPane.append(title, actionsTitle, ...ACTIONS.map(createActionSetting), buttonsTitle, ...toolbarButtonKeys().map(createButtonSetting), createHaloSetting(), createOrientationSetting(), createResetPositionSetting(), createNonRoutableSetting(), createDebugSetting(), shortcutsTitle,
                 ...Object.keys(SHORTCUTS).map(createShortcutSetting));
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] impossible d'enregistrer l'onglet Scripts`, e);
@@ -1086,12 +1111,15 @@
 
     /**
      * Nodes of segments (new or existing) not connected to another segment, with a segment within
-     * NEAR_DISTANCE_M (any distance when the segment's road type is in UNLIMITED_NEAR_ROAD_TYPES).
+     * NEAR_DISTANCE_M (any distance when the segment's road type is in UNLIMITED_NEAR_ROAD_TYPES). Dangling
+     * non-routable segments (NON_ROUTABLE_ROAD_TYPES) are ignored unless `includeNonRoutable` is on.
      */
     async function findUnconnectedNodes() {
         const nodes = new Map();
         const allSegments = await sdk.DataModel.Segments.getAll();
+        const skipNonRoutable = !includeNonRoutable();
         for (const segment of allSegments) {
+            if (skipNonRoutable && NON_ROUTABLE_ROAD_TYPES.has(segment.roadType)) continue;
             for (const nodeId of [segment.fromNodeId, segment.toNodeId]) {
                 if (nodeId == null || nodes.has(nodeId)) continue;
                 const node = await sdk.DataModel.Nodes.getById({ nodeId });
