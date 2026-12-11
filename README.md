@@ -45,9 +45,8 @@ A node is useless when it joins exactly two segments with the same road type, st
 
 Shape points are simplified with Douglas-Peucker (1 m tolerance, end points kept, repeated until nothing changes):
 
-- shape points closer than 5 m to an end node are removed (a dogleg that small is dropped whatever its angle);
-- the first and last remaining shape points are kept when they lie within 10 m of their node and the line turns there by at least 5° (micro-doglegs, which set the junction angle and so the turn instruction);
-- a shape point where the line makes an angle sharper than 20° (spike) is always removed. This rule applies to every geometry Goldfish recomputes, GPS traces alignment included.
+- doglegs are never simplified: the first and last shape points are kept when they lie within 10 m of their node and the line turns there by at least 5° (micro-doglegs, which set the junction angle and so the turn instruction), whatever their length or angle;
+- any other shape point where the line makes an angle sharper than 20° (spike) is always removed. This rule applies to every geometry Goldfish recomputes, GPS traces alignment included.
 
 ### 4. Standalone buttons
 

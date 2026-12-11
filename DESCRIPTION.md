@@ -14,6 +14,7 @@ Goldfish draws markers on the map and updates them automatically while you edit:
 
 - **Segments that are too short**: unsaved segments shorter than 1 m are circled in red, and a badge on the button shows how many there are. Saved segments are never reported.
 - **Unconnected nodes**: a dangling node is marked when another segment is closer than 5 m (at any distance for Primary Street, Minor/Major Highway, Freeway and Ramp).
+- **Shape point too close to a node**: a segment end lying less than 1 m from the next shape point is circled in purple (saved or unsaved segment), so you can fix that dogleg by hand.
 - **Google suggestions**: open segment-creation suggestions from the Google account, for road types above Street, get a green halo (read-only).
 
 ### Cleanup actions
@@ -42,7 +43,7 @@ Straighten, align, GPS traces and clone are applied at once, without a summary (
 **Simplify geometry** does two things:
 
 1. It merges segments joined by a useless node (exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits, meeting at the node at an angle of at least 120°, and never when the merged segment would join the same two nodes as another segment). By default, and always in France, only unsaved segments are merged.
-2. It removes useless shape points (Douglas-Peucker, 1 m tolerance). End points are kept, and so are the first and last shape points when they lie within 10 m of their node and turn the line by at least 5°: these micro-doglegs set the junction angle, and therefore the turn instruction. Doglegs under 5 m long and shape points sharper than 20° are always removed. Roundabout segments are never touched.
+2. It removes useless shape points (Douglas-Peucker, 1 m tolerance). End points are kept, and so are the first and last shape points when they lie within 10 m of their node and turn the line by at least 5°: these micro-doglegs set the junction angle, and therefore the turn instruction. Doglegs are never simplified, whatever their length; other shape points sharper than 20° are always removed. Roundabout segments are never touched.
 
 Saved segments are only touched when they are visible on screen and when your rank (lock level) and editing area allow it.
 
@@ -109,6 +110,7 @@ Goldfish place des repères sur la carte et les met à jour automatiquement pend
 
 - **Segments trop courts** : les segments non enregistrés de moins de 1 m sont entourés en rouge, et un badge sur le bouton en indique le nombre. Les segments enregistrés ne sont jamais signalés.
 - **Nœuds non connectés** : un nœud en bout de segment est signalé quand un autre segment est à moins de 5 m (à toute distance pour Primary Street, Minor/Major Highway, Freeway et Ramp).
+- **Point de forme trop proche d'un nœud** : une extrémité de segment à moins de 1 m du point de forme suivant est entourée en violet (segment enregistré ou non), pour corriger ce dogleg à la main.
 - **Suggestions Google** : les suggestions de création de segment ouvertes du compte Google, pour les types de route supérieurs à Street, reçoivent un halo vert (lecture seule).
 
 ### Actions de nettoyage
@@ -137,7 +139,7 @@ Rendre rectiligne, aligner, traces GPS et cloner s'appliquent directement, sans 
 **Simplifier la géométrie** fait deux choses :
 
 1. Elle fusionne les segments reliés par un nœud inutile (exactement deux segments de même type de route, même rue, même sens, même option *non bitumé*, mêmes restrictions et mêmes limitations de vitesse, formant au nœud un angle d'au moins 120°, et jamais si le segment fusionné relierait les mêmes deux nœuds qu'un autre segment). Par défaut, et toujours en France, seuls les segments non enregistrés sont fusionnés.
-2. Elle retire les points de forme inutiles (Douglas-Peucker, tolérance 1 m). Les extrémités sont conservées, ainsi que le premier et le dernier point de forme lorsqu'ils sont à moins de 10 m de leur nœud et font tourner la ligne d'au moins 5° : ces micro-doglegs fixent l'angle de l'intersection, et donc l'instruction de navigation. Les doglegs de moins de 5 m et les points de forme à angle inférieur à 20° sont toujours retirés. Les segments de rond-point ne sont jamais touchés.
+2. Elle retire les points de forme inutiles (Douglas-Peucker, tolérance 1 m). Les extrémités sont conservées, ainsi que le premier et le dernier point de forme lorsqu'ils sont à moins de 10 m de leur nœud et font tourner la ligne d'au moins 5° : ces micro-doglegs fixent l'angle de l'intersection, et donc l'instruction de navigation. Les doglegs ne sont jamais simplifiés, quelle que soit leur longueur ; les autres points de forme à angle inférieur à 20° sont toujours retirés. Les segments de rond-point ne sont jamais touchés.
 
 Les segments enregistrés ne sont touchés que s'ils sont visibles à l'écran et si votre rang (niveau de verrouillage) et votre zone d'édition le permettent.
 

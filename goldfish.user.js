@@ -35,6 +35,9 @@
     const GREASYFORK_PAGE_URL = 'https://greasyfork.org/scripts/609887-wme-goldfish';
     const LAYER_NAME = 'goldfish-short-segments';
     const UNCONNECTED_LAYER_NAME = 'goldfish-unconnected-segments';
+    const CLOSE_SHAPE_LAYER_NAME = 'goldfish-close-shape-points';
+    const CLOSE_SHAPE_COLOR = '#9c27b0'; // purple circle: segment end closer than CLOSE_SHAPE_M to its next shape point
+    const CLOSE_SHAPE_M = 1;
     const HALO_LAYER_NAME = 'goldfish-planned-segments';
     const HOVER_LAYER_NAME = 'goldfish-hovered-segment';
     const HOVER_NODE_LAYER_NAME = 'goldfish-hovered-node';
@@ -99,7 +102,7 @@
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
     const MIN_SHAPE_ANGLE_DEG = 20; // a recomputed geometry never keeps a shape point whose two pieces meet at a sharper angle (spike)
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
-    const DOGLEG_REMOVE_M = 5;     // shape point closer than this to an end node: tiny dogleg, removed (before the protection below)
+    const DOGLEG_REMOVE_M = 5;     // GPS traces only: shape point closer than this to an end node, removed (the simplification keeps doglegs)
     const DOGLEG_MIN_DEVIATION_DEG = 5; // ...and only if the line turns at it by at least this much (else almost aligned: no dogleg)
     const MIN_MERGE_ANGLE_DEG = 120; // a node is not merged when its two segments meet at a sharper angle (180 = straight)
     const PREFS_KEY = `${SCRIPT_ID}-prefs`;
@@ -191,6 +194,8 @@
     let shortSegments = [];
     /** Unconnected nodes of the segments */
     let unconnectedNodes = [];
+    /** Segment ends closer than CLOSE_SHAPE_M to the next shape point: [{ segmentId, end, coordinates }] */
+    let closeShapeEnds = [];
     /** Open segment-creation suggestions from a Google account, above Street: [{ id, roadType, geometry }] */
     let googleSuggestions = [];
 
@@ -282,7 +287,7 @@
             roadTypeDesc: 'Passe les segments non enregistrés en type Street.',
             unpavedDesc: 'Décoche l\'option « non bitumé » des segments non enregistrés.',
             twoWayDesc: 'Passe les segments non enregistrés en double sens.',
-            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse et qu'ils forment au nœud un angle d'au moins ${MIN_MERGE_ANGLE_DEG}° (jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les points de forme à moins de ${DOGLEG_REMOVE_M} m d'un nœud d'extrémité sont supprimés ; les extrémités sont gardées, ainsi que le premier et le dernier point de forme s'ils sont à moins de ${DOGLEG_PROTECT_M} m de leur nœud et que la ligne y tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}° : micro-doglegs). Un point de forme où la ligne forme un angle de moins de ${MIN_SHAPE_ANGLE_DEG}° (pointe) est toujours retiré.`,
+            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse et qu'ils forment au nœud un angle d'au moins ${MIN_MERGE_ANGLE_DEG}° (jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées ; les micro-doglegs, premier et dernier point de forme à moins de ${DOGLEG_PROTECT_M} m de leur nœud où la ligne tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}°, ne sont jamais touchés). Un autre point de forme où la ligne forme un angle de moins de ${MIN_SHAPE_ANGLE_DEG}° (pointe) est toujours retiré. Un rond violet signale une extrémité de segment à moins de ${CLOSE_SHAPE_M} m du point de forme suivant.`,
             straighten: 'Rendre rectilignes les segments sélectionnés',
             straightenDesc: 'Retire tous les points de forme des segments sélectionnés : chacun devient une ligne droite entre ses deux nœuds, qui ne bougent pas. Action indépendante, appliquée directement sans résumé : le poisson ne l\'exécute jamais. Un segment enregistré doit être visible à l\'écran et modifiable avec votre rang et votre zone d\'édition.',
             straightenNoSelection: 'Goldfish : sélectionnez les segments à rendre rectilignes',
@@ -461,7 +466,7 @@
             roadTypeDesc: 'Sets unsaved segments to the Street road type.',
             unpavedDesc: 'Unchecks the "unpaved" option of unsaved segments.',
             twoWayDesc: 'Sets unsaved segments to two-way.',
-            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits and meet at the node at an angle of at least ${MIN_MERGE_ANGLE_DEG}° (never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (shape points within ${DOGLEG_REMOVE_M} m of an end node are removed; end points are kept, as are the first and last shape points when they lie within ${DOGLEG_PROTECT_M} m of their node and the line turns there by at least ${DOGLEG_MIN_DEVIATION_DEG}°: micro-doglegs). A shape point where the line makes an angle sharper than ${MIN_SHAPE_ANGLE_DEG}° (spike) is always removed.`,
+            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits and meet at the node at an angle of at least ${MIN_MERGE_ANGLE_DEG}° (never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept; micro-doglegs, the first and last shape points within ${DOGLEG_PROTECT_M} m of their node where the line turns by at least ${DOGLEG_MIN_DEVIATION_DEG}°, are never touched). Any other shape point where the line makes an angle sharper than ${MIN_SHAPE_ANGLE_DEG}° (spike) is always removed. A purple circle flags a segment end less than ${CLOSE_SHAPE_M} m from the next shape point.`,
             straighten: 'Straighten the selected segments',
             straightenDesc: 'Removes every shape point of the selected segments: each one becomes a straight line between its two nodes, which do not move. Standalone action, applied directly without a summary: the fish never runs it. A saved segment must be visible on screen and editable with your rank and editing area.',
             straightenNoSelection: 'Goldfish: select the segments to straighten',
@@ -611,6 +616,19 @@
                     fillColor: '#ff0000',
                     fillOpacity: 0,
                     pointRadius: 24,
+                },
+            }],
+        });
+        await sdk.Map.addLayer({
+            layerName: CLOSE_SHAPE_LAYER_NAME,
+            styleRules: [{
+                style: {
+                    strokeColor: CLOSE_SHAPE_COLOR,
+                    strokeOpacity: 1,
+                    strokeWidth: 2,
+                    fillColor: CLOSE_SHAPE_COLOR,
+                    fillOpacity: 0,
+                    pointRadius: 12,
                 },
             }],
         });
@@ -1135,6 +1153,23 @@
         return [...nodes.values()];
     }
 
+    /**
+     * Ends of segments (saved or not) lying closer than CLOSE_SHAPE_M to the next shape point (read-only: the
+     * simplification never removes a dogleg, the editor fixes it). A 2-point segment has no shape point (the short
+     * segments have their own circle).
+     */
+    async function findCloseShapeEnds() {
+        const result = [];
+        for (const segment of await sdk.DataModel.Segments.getAll()) {
+            const c = segment.geometry?.coordinates;
+            if (!c || c.length < 3) continue;
+            const last = c.length - 1;
+            if (haversine(c[0], c[1]) < CLOSE_SHAPE_M) result.push({ segmentId: segment.id, end: 'from', coordinates: c[0] });
+            if (haversine(c[last], c[last - 1]) < CLOSE_SHAPE_M) result.push({ segmentId: segment.id, end: 'to', coordinates: c[last] });
+        }
+        return result;
+    }
+
     // ------------------------------------------------------ highlighting
 
     /** Midpoint (average of the end points) of a LineString: enough for a segment under one meter. */
@@ -1186,6 +1221,18 @@
                     id: `goldfish-suggestion-${id}`,
                     geometry,
                     properties: { suggestionId: id, roadType },
+                })),
+            });
+        }
+        await sdk.Map.removeAllFeaturesFromLayer({ layerName: CLOSE_SHAPE_LAYER_NAME });
+        if (closeShapeEnds.length) {
+            await sdk.Map.addFeaturesToLayer({
+                layerName: CLOSE_SHAPE_LAYER_NAME,
+                features: closeShapeEnds.map(({ segmentId, end, coordinates }) => ({
+                    type: 'Feature',
+                    id: `goldfish-close-${segmentId}-${end}`,
+                    geometry: { type: 'Point', coordinates },
+                    properties: { segmentId, end },
                 })),
             });
         }
@@ -4814,7 +4861,7 @@
             let points = 0;
             for (const id of targets) {
                 const coords = sim.get(id).geometry.coordinates;
-                const after = douglasPeucker(coords, DP_EPSILON_M).length;
+                const after = douglasPeucker(coords, DP_EPSILON_M, true).length;
                 const removed = coords.length - after;
                 if (removed === 0) {
                     console.log(`[${SCRIPT_ID}] geometry: segment ${id} targeted but nothing to remove (${coords.length} points)`,
@@ -4989,7 +5036,7 @@
                 if (why) log('geometry', `ignored: ${why}`);
                 else {
                     const coords = seg.geometry.coordinates;
-                    const after = douglasPeucker(coords, DP_EPSILON_M).length;
+                    const after = douglasPeucker(coords, DP_EPSILON_M, true).length;
                     if (after < coords.length) log('geometry', `simplified: ${coords.length} -> ${after} point(s)`);
                     else log('geometry', `no shape point removed (${coords.length} point(s), all further than ${DP_EPSILON_M} m from their chord, or protected near a node)`);
                 }
@@ -5303,14 +5350,19 @@
      * DOGLEG_PROTECT_M of their node and the line turns there by at least DOGLEG_MIN_DEVIATION_DEG (micro-doglegs set the junction angle, hence the turn instruction).
      * Points superimposed on a neighbour are always removed (dropCoincidentPoints), dogleg or not, and so are the shape
      * points where the line folds back sharper than MIN_SHAPE_ANGLE_DEG (dropSharpAngles).
+     * With `keepDoglegs` (segment simplification), the micro-doglegs of the original geometry (doglegPoints) are never
+     * removed: dropShortDoglegs is skipped, and neither dropSharpAngles nor Douglas-Peucker touches them.
      */
-    function douglasPeucker(coords, epsilonM) {
+    function douglasPeucker(coords, epsilonM, keepDoglegs = false) {
+        const start = dropCoincidentPoints(coords);
+        const fixed = keepDoglegs ? doglegPoints(start) : null;
+        const dropShort = keepDoglegs ? (c) => c : dropShortDoglegs;
         // A single pass is not idempotent (chords change once points are removed):
         // repeat until a fixed point so that applying it again changes nothing.
-        let current = dropSharpAngles(dropShortDoglegs(dropCoincidentPoints(coords)));
+        let current = dropSharpAngles(dropShort(start), fixed);
         for (;;) {
-            const next = douglasPeuckerPass(current, epsilonM);
-            const trimmed = dropSharpAngles(dropShortDoglegs(next));
+            const next = douglasPeuckerPass(current, epsilonM, fixed ?? doglegPoints(current));
+            const trimmed = dropSharpAngles(dropShort(next), fixed);
             if (trimmed.length === current.length) return current;
             current = trimmed;
         }
@@ -5319,15 +5371,17 @@
     /**
      * Removes the shape points where the line folds back on itself: while a shape point's two pieces meet at an angle
      * sharper than MIN_SHAPE_ANGLE_DEG (0 = U-turn, 180 = straight), the sharpest one is removed (removing it can
-     * sharpen its neighbours, hence the loop). The end points are always kept. Local equirectangular projection.
+     * sharpen its neighbours, hence the loop). The end points are always kept, and so are the points in `kept`
+     * (Set of the position arrays themselves, or null). Local equirectangular projection.
      */
-    function dropSharpAngles(coords) {
+    function dropSharpAngles(coords, kept = null) {
         const rad = Math.PI / 180;
         let out = coords;
         for (;;) {
             let sharpest = -1;
             let sharpestAngle = MIN_SHAPE_ANGLE_DEG;
             for (let i = 1; i < out.length - 1; i++) {
+                if (kept?.has(out[i])) continue;
                 const [lon, lat] = out[i];
                 const kx = Math.cos(lat * rad);
                 const u = [(out[i - 1][0] - lon) * kx, out[i - 1][1] - lat];
@@ -5371,22 +5425,22 @@
         return out.length === coords.length ? coords : out;
     }
 
-    function douglasPeuckerPass(coords, epsilonM) {
-        if (coords.length < 3) return coords;
+    /**
+     * Micro-doglegs of a geometry: the first and last shape points distinct from their node (points lying exactly on
+     * the node set no angle, as in angleAtNode), when they lie within DOGLEG_PROTECT_M of it and the line turns there
+     * by at least DOGLEG_MIN_DEVIATION_DEG (else almost aligned: no dogleg). They set the junction angle, hence the
+     * turn instruction. Returns a Set of the position arrays themselves (they survive the filters).
+     */
+    function doglegPoints(coords) {
+        const result = new Set();
+        const last = coords.length - 1;
+        if (last < 2) return result;
         const rad = Math.PI / 180;
         const lat0 = coords[0][1] * rad;
         const pts = coords.map(([lon, lat]) => ({
             x: lon * rad * Math.cos(lat0) * EARTH_RADIUS_M,
             y: lat * rad * EARTH_RADIUS_M,
         }));
-        const last = coords.length - 1;
-        const keep = new Array(coords.length).fill(false);
-        keep[0] = keep[last] = true;
-        // Micro-doglegs: shape point next to a node, kept whatever its offset from the chord. Points lying
-        // exactly on the node are skipped (they set no angle): the protected point is the first distinct one,
-        // as in angleAtNode; the coincident points in between are then removed by Douglas-Peucker.
-        // A point almost aligned with the node and the next distinct point (deviation under
-        // DOGLEG_MIN_DEVIATION_DEG) is no dogleg: it is left to Douglas-Peucker.
         const same = (i, j) => coords[i][0] === coords[j][0] && coords[i][1] === coords[j][1];
         // First index from `start` in direction `step` whose point differs from coords[ref], or -1.
         const nextDistinct = (start, step, ref) => {
@@ -5405,9 +5459,23 @@
             return deviation >= DOGLEG_MIN_DEVIATION_DEG;
         };
         const first = nextDistinct(1, 1, 0);
-        if (isDogleg(0, first, 1)) keep[first] = true;
+        if (isDogleg(0, first, 1)) result.add(coords[first]);
         const lastShape = nextDistinct(last - 1, -1, last);
-        if (isDogleg(last, lastShape, -1)) keep[lastShape] = true;
+        if (isDogleg(last, lastShape, -1)) result.add(coords[lastShape]);
+        return result;
+    }
+
+    /** One Douglas-Peucker pass; the points in `kept` (Set of position arrays: micro-doglegs) stay whatever their offset. */
+    function douglasPeuckerPass(coords, epsilonM, kept) {
+        if (coords.length < 3) return coords;
+        const rad = Math.PI / 180;
+        const lat0 = coords[0][1] * rad;
+        const pts = coords.map(([lon, lat]) => ({
+            x: lon * rad * Math.cos(lat0) * EARTH_RADIUS_M,
+            y: lat * rad * EARTH_RADIUS_M,
+        }));
+        const last = coords.length - 1;
+        const keep = coords.map((c, i) => i === 0 || i === last || kept.has(c));
         // Douglas-Peucker on each stretch between two kept points.
         const anchors = keep.flatMap((k, i) => (k ? [i] : []));
         const stack = anchors.slice(1).map((end, i) => [anchors[i], end]);
@@ -5675,7 +5743,7 @@
                 if (await simplifyRefusal(segment, null)) continue;
                 if (quotaBlocked) break;
                 const coords = segment.geometry.coordinates;
-                const simplified = douglasPeucker(coords, DP_EPSILON_M);
+                const simplified = douglasPeucker(coords, DP_EPSILON_M, true);
                 if (simplified.length === coords.length) continue;
                 if (!reserveEdits([editKey(id)])) break;
                 try {
@@ -5712,6 +5780,7 @@
                 if (!cleanRunning && await sdk.Editing.getUnsavedChangesCount() === 0) discardPendingEdits();
                 shortSegments = await findShortSegments();
                 unconnectedNodes = await findUnconnectedNodes();
+                closeShapeEnds = await findCloseShapeEnds();
                 googleSuggestions = await findGoogleSuggestions();
                 await drawHighlights();
                 updateToolbar();
@@ -5740,10 +5809,9 @@
         });
         sdk.Events.on({
             eventName: 'wme-data-model-objects-added',
-            eventHandler: ({ dataModelName, objectIds }) => {
-                // Segments loaded from the server have a positive id: only new ones matter.
-                if (dataModelName === 'segmentSuggestions') scheduleRefresh();
-                else if (dataModelName === 'segments' && objectIds.some((id) => id < 0)) scheduleRefresh();
+            eventHandler: ({ dataModelName }) => {
+                // Segments loaded from the server too: their ends close to a shape point get a purple circle.
+                if (dataModelName === 'segmentSuggestions' || dataModelName === 'segments') scheduleRefresh();
             },
         });
         sdk.Events.on({
