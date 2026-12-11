@@ -118,6 +118,9 @@
     // Default rules = French charter: cap of 500 scripted edits per hour (§3.3), segment merging
     // limited to unsaved segments. They apply everywhere, including when the country is unknown.
     const DEFAULT_HOURLY_LIMIT = 500;
+    // Edits (objects) planned at most when the script targets the visible segments, i.e. neither the selection
+    // nor the edits in progress: the segments nearest the map center are kept.
+    const VISIBLE_EDIT_LIMIT = 20;
     // Hourly cap of scripted edits per country (WME country code or country name -> number).
     // A country absent from this table gets DEFAULT_HOURLY_LIMIT; Infinity means no cap.
     // Exceptions only for countries outside France, whose local community rules allow them: the France
@@ -220,6 +223,7 @@
             planApply: 'Appliquer',
             planApplying: 'Goldfish : application en cours…',
             planMergedNote: 'Les segments issus des fusions seront aussi simplifiés.',
+            planVisibleLimit: (n, dropped) => `Ni sélection ni édition en cours : limité à ${n} édition(s), les plus proches du centre de la carte (${dropped} autre(s) modification(s) laissée(s) de côté)`,
             tableExclude: 'Retirer ce segment du résumé',
             tableTitle: (n, saved) => `${n} segment(s) modifié(s), dont ${saved} enregistré(s) :`,
             tableHeaders: ['', 'Segment', 'Id', 'Longueur', 'Changements (avant → après)'],
@@ -399,6 +403,7 @@
             planApply: 'Apply',
             planApplying: 'Goldfish: applying…',
             planMergedNote: 'The segments created by the merges will also be simplified.',
+            planVisibleLimit: (n, dropped) => `No selection and no edits in progress: limited to ${n} edit(s), nearest the map center (${dropped} other change(s) left out)`,
             tableExclude: 'Remove this segment from the summary',
             tableTitle: (n, saved) => `${n} segment(s) modified, ${saved} of them saved:`,
             tableHeaders: ['', 'Segment', 'Id', 'Length', 'Changes (before → after)'],
@@ -4843,7 +4848,8 @@
             const visible = await getVisibleSegments();
             const targets = [];
             const mergeable = new Set();
-            for (const id of (await getTargetSegments(deleted)).keys()) {
+            const { segments: targetSegments, visibleFallback } = await getTargetSegments(deleted);
+            for (const id of targetSegments.keys()) {
                 const skip = (why) => console.log(`[${SCRIPT_ID}] geometry: segment ${id} ignored (${why})`);
                 // Edits in progress: only the new segments are touched, never the saved ones.
                 if (plan.unsavedCount > 0 && id >= 0) { skip('saved segment while edits are in progress'); continue; }
@@ -4853,9 +4859,7 @@
                 targets.push(id);
                 if (!(await mergeEligibilityRefusal(sim.get(id)))) mergeable.add(id);
             }
-            const nodes = await findMergeableNodes(mergeable, sim);
-            add('merge', [...new Set(nodes.flatMap((n) => n.ids))], nodes.length);
-            if (plan.steps.has('merge')) plan.steps.get('merge').nodes = nodes;
+            let nodes = await findMergeableNodes(mergeable, sim);
             const ids = [];
             const perId = new Map();
             let points = 0;
@@ -4872,6 +4876,17 @@
                 perId.set(id, { before: coords.length, after });
                 points += removed;
             }
+            if (visibleFallback) {
+                const limited = await limitVisibleEdits(nodes, ids, sim);
+                if (limited.dropped) {
+                    nodes = limited.nodes;
+                    ids.splice(0, ids.length, ...limited.ids);
+                    points = ids.reduce((sum, id) => sum + perId.get(id).before - perId.get(id).after, 0);
+                    plan.notes.push({ text: t('planVisibleLimit', VISIBLE_EDIT_LIMIT, limited.dropped) });
+                }
+            }
+            add('merge', [...new Set(nodes.flatMap((n) => n.ids))], nodes.length);
+            if (plan.steps.has('merge')) plan.steps.get('merge').nodes = nodes;
             add('geometry', ids, points);
             if (plan.steps.has('geometry')) plan.steps.get('geometry').perId = perId;
         }
@@ -5297,7 +5312,8 @@
     /**
      * Target segments: the selection if there is one, otherwise the unsaved segments (negative id, wherever
      * they are; `exclude` holds those an earlier step deletes), otherwise all visible segments (loaded in the
-     * current map extent). Returns a Map id -> segment.
+     * current map extent). Returns { segments: Map id -> segment, visibleFallback } where `visibleFallback`
+     * is true for the last case (planned edits then limited to VISIBLE_EDIT_LIMIT).
      */
     async function getTargetSegments(exclude = new Set()) {
         const targets = new Map();
@@ -5307,13 +5323,50 @@
                 const segment = await sdk.DataModel.Segments.getById({ segmentId: id });
                 if (segment) targets.set(id, segment);
             }
-            return targets;
+            return { segments: targets, visibleFallback: false };
         }
         for (const segment of await sdk.DataModel.Segments.getAll()) {
             if (segment.id < 0 && !exclude.has(segment.id)) targets.set(segment.id, segment);
         }
-        if (targets.size) return targets;
-        return getVisibleSegments();
+        if (targets.size) return { segments: targets, visibleFallback: false };
+        return { segments: await getVisibleSegments(), visibleFallback: true };
+    }
+
+    /**
+     * Keeps at most VISIBLE_EDIT_LIMIT edited objects (editKey, as the estimate counts them) among the planned
+     * merges (`nodes`) and simplified segments (`ids`), nearest the map center first. A merge whose segments
+     * are all kept anyway is kept too (it costs nothing, and the apply step would merge it). Returns
+     * { nodes, ids, dropped } where `dropped` is the number of merges and segments left out.
+     */
+    async function limitVisibleEdits(nodes, ids, segments) {
+        let center = null;
+        try {
+            const e = await sdk.Map.getMapExtent();
+            center = [(e[0] + e[2]) / 2, (e[1] + e[3]) / 2];
+        } catch (e) { /* no extent: planning order */ }
+        const distance = (id) => {
+            const coords = segments.get(id)?.geometry?.coordinates;
+            return center && coords?.length ? haversine(center, coords[Math.floor(coords.length / 2)]) : 0;
+        };
+        const units = [
+            ...nodes.map((node) => ({ node, segIds: node.ids })),
+            ...ids.map((id) => ({ id, segIds: [id] })),
+        ].map((u) => ({ ...u, distance: Math.min(...u.segIds.map(distance)) }));
+        units.sort((a, b) => a.distance - b.distance);
+        const keys = new Set();
+        const kept = new Set();
+        for (const unit of units) {
+            const added = unit.segIds.map(editKey).filter((k) => !keys.has(k));
+            if (keys.size + new Set(added).size > VISIBLE_EDIT_LIMIT) continue;
+            for (const k of added) keys.add(k);
+            kept.add(unit);
+        }
+        for (const unit of units) if (unit.node && unit.segIds.every((id) => keys.has(editKey(id)))) kept.add(unit);
+        return {
+            nodes: nodes.filter((node) => [...kept].some((u) => u.node === node)),
+            ids: ids.filter((id) => [...kept].some((u) => u.id === id)),
+            dropped: units.length - kept.size,
+        };
     }
 
     /** All loaded segments with a part inside the map extent (ignoring the selection). */
