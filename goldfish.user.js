@@ -230,6 +230,7 @@
             tableNew: 'nouveau',
             nodesTitle: (n) => `${n} nœud(s) supprimé(s) (survolez une ligne pour le voir sur la carte) :`,
             nodeRow: (nodeId, a, b) => `Nœud ${nodeId} (entre les segments ${a} et ${b})`,
+            nodeExclude: 'Garder ce nœud : ne pas fusionner ces deux segments',
             savedNoName: '(sans nom)',
             savedSelect: 'Cliquer pour centrer la carte sur ce segment et le sélectionner',
             change: {
@@ -410,6 +411,7 @@
             tableNew: 'new',
             nodesTitle: (n) => `${n} node(s) removed (hover a line to see it on the map):`,
             nodeRow: (nodeId, a, b) => `Node ${nodeId} (between segments ${a} and ${b})`,
+            nodeExclude: 'Keep this node: do not merge these two segments',
             savedNoName: '(no name)',
             savedSelect: 'Click to center the map on this segment and select it',
             change: {
@@ -2807,7 +2809,7 @@
      * notes ({ text, color }) and buttons ({ label, onClick, primary }). `header` (optional element) goes
      * between the title and the table.
      */
-    function showPanel(titleText, rows, emptyText, notes, buttons, header = null, onExclude = null, removedNodes = []) {
+    function showPanel(titleText, rows, emptyText, notes, buttons, header = null, onExclude = null, removedNodes = [], onExcludeNode = null) {
         reportPanel.replaceChildren();
         showHoverHalo(null); // the hovered row is gone (no mouseleave)
         showHoverNode(null);
@@ -2817,7 +2819,7 @@
 
         if (rows.length) {
             reportPanel.appendChild(segmentsTable(rows, onExclude));
-            if (removedNodes.length) reportPanel.appendChild(removedNodesList(removedNodes));
+            if (removedNodes.length) reportPanel.appendChild(removedNodesList(removedNodes, onExcludeNode));
         } else {
             const none = document.createElement('div');
             none.textContent = emptyText;
@@ -2927,8 +2929,11 @@
         return section;
     }
 
-    /** Lines of the nodes the plan removes: hovering one circles the node on the map, a click centers on it. */
-    function removedNodesList(nodes) {
+    /**
+     * Lines of the nodes the plan removes: hovering one circles the node on the map, a click centers on it.
+     * The cross before a line (`onExcludeNode`) keeps that node: the merge is dropped from the plan.
+     */
+    function removedNodesList(nodes, onExcludeNode) {
         const section = document.createElement('div');
         section.style.marginTop = '6px';
         const heading = document.createElement('div');
@@ -2938,8 +2943,22 @@
         Object.assign(list.style, { maxHeight: '110px', overflowY: 'auto', marginTop: '2px', border: '1px solid var(--gf-table-border)', font: '12px sans-serif' });
         for (const { nodeId, ids: [a, b], coords } of nodes) {
             const line = document.createElement('div');
-            line.textContent = t('nodeRow', nodeId, a >= 0 ? a : t('tableNew'), b >= 0 ? b : t('tableNew'));
-            Object.assign(line.style, { padding: '2px 6px', borderBottom: '1px solid var(--gf-row-border)', cursor: coords ? 'pointer' : 'default' });
+            Object.assign(line.style, { display: 'flex', alignItems: 'baseline', gap: '4px', padding: '2px 6px', borderBottom: '1px solid var(--gf-row-border)', cursor: coords ? 'pointer' : 'default' });
+            if (onExcludeNode) {
+                const x = document.createElement('button');
+                x.textContent = '\u00d7';
+                x.title = t('nodeExclude');
+                Object.assign(x.style, { border: 'none', background: 'none', cursor: 'pointer', font: 'bold 12px sans-serif', lineHeight: 'normal', margin: '0', padding: '0 2px', color: 'var(--gf-danger)' });
+                x.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    showHoverNode(null);
+                    onExcludeNode(nodeId);
+                });
+                line.appendChild(x);
+            }
+            const text = document.createElement('span');
+            text.textContent = t('nodeRow', nodeId, a >= 0 ? a : t('tableNew'), b >= 0 ? b : t('tableNew'));
+            line.appendChild(text);
             if (coords) {
                 line.addEventListener('mouseenter', () => {
                     line.style.background = 'var(--gf-row-hover)';
@@ -2988,11 +3007,15 @@
         const buttons = [];
         if (rows.length) buttons.push({ label: t('planApply'), onClick: () => applyPlan(plan), primary: true });
         buttons.push({ label: t('close'), onClick: hideReport });
-        const onExclude = (id) => {
+        const rerun = (excluded, excludedNodes) => {
             for (const b of reportPanel.querySelectorAll('button:not([data-gf-keep])')) b.disabled = true;
-            runClean(plan.keys, true, new Set([...(plan.excluded ?? []), id]));
+            runClean(plan.keys, true, excluded, excludedNodes);
         };
-        showPanel(t('planTitle'), rows, t('planNone'), notes, buttons, null, onExclude, plan.steps.get('merge')?.nodes ?? []);
+        const excludedNodes = plan.excludedNodes ?? new Set();
+        const onExclude = (id) => rerun(new Set([...(plan.excluded ?? []), id]), excludedNodes);
+        // Keeping a node drops its merge, and with it everything planned on the segment that merge would create.
+        const onExcludeNode = (nodeId) => rerun(plan.excluded ?? new Set(), new Set([...excludedNodes, nodeId]));
+        showPanel(t('planTitle'), rows, t('planNone'), notes, buttons, null, onExclude, plan.steps.get('merge')?.nodes ?? [], onExcludeNode);
         // Segments that may be modified: highlighted on the map while the summary is open.
         drawHalo(rows.map((row) => row.id));
     }
@@ -4651,14 +4674,15 @@
     /**
      * Clean button (checked actions) or action button (`keys` = that action): computes the changes
      * without writing anything, then shows the summary. `excluded` holds the segment ids the user removed
-     * from the summary; when nothing is left to apply, the window closes.
+     * from the summary, `excludedNodes` the node ids whose merge the user removed; when nothing is left to
+     * apply, the window closes.
      */
-    async function runClean(keys = new Set(ACTIONS.filter(actionChecked)), keepPanel = false, excluded = new Set()) {
+    async function runClean(keys = new Set(ACTIONS.filter(actionChecked)), keepPanel = false, excluded = new Set(), excludedNodes = new Set()) {
         hideShiftPanel();
         setBusy(true);
         if (!keepPanel) hideReport();
         try {
-            const plan = await buildPlan(keys, {}, excluded);
+            const plan = await buildPlan(keys, {}, excluded, excludedNodes);
             // Nothing to apply: a toast is enough and the window closes.
             if (!(plan.rows?.length) && !(plan.notes?.length)) {
                 if (keepPanel) hideReport();
@@ -4794,7 +4818,7 @@
      * a category to { ids, extra }. Later steps see the attribute changes of the earlier ones (simulated copies),
      * so that the merges planned after a clean are the ones that will really happen.
      */
-    async function buildPlan(actions, options = {}, excluded = new Set()) {
+    async function buildPlan(actions, options = {}, excluded = new Set(), excludedNodes = new Set()) {
         await refreshCountry();
         await primeJunctionKeys();
         updateQuotaLabel();
@@ -4803,6 +4827,7 @@
             keys: actions,
             options,
             excluded,
+            excludedNodes,
             countryKey: currentCountry.key,
             unsavedCount: await sdk.Editing.getUnsavedChangesCount(),
             steps: new Map(),
@@ -4859,7 +4884,7 @@
                 targets.push(id);
                 if (!(await mergeEligibilityRefusal(sim.get(id)))) mergeable.add(id);
             }
-            let nodes = await findMergeableNodes(mergeable, sim);
+            let nodes = await findMergeableNodes(mergeable, sim, excludedNodes);
             const ids = [];
             const perId = new Map();
             let points = 0;
@@ -4947,7 +4972,7 @@
         plan.rows = await describeSegments(plan, new Map(all.map((s) => [s.id, s])));
         if (debugEnabled()) {
             try {
-                await explainSelection(actions, sim, deleted, options);
+                await explainSelection(actions, sim, deleted, options, excludedNodes);
             } catch (e) {
                 console.warn(`[${SCRIPT_ID}] debug: explanation failed`, e);
             }
@@ -4972,7 +4997,7 @@
      * part of the plan; with several selected segments, also why each adjacent pair is (or is not) merged.
      * Reads the simulated copies `sim` (earlier planned steps applied), like the plan itself. Writes nothing.
      */
-    async function explainSelection(actions, sim, deleted, options = {}) {
+    async function explainSelection(actions, sim, deleted, options = {}, excludedNodes = new Set()) {
         const tag = `[${SCRIPT_ID}] debug:`;
         const selection = await sdk.Editing.getSelection();
         if (!selection || String(selection.objectType).toLowerCase() !== 'segment' || !selection.ids?.length) {
@@ -5086,6 +5111,7 @@
                     const connected = node?.connectedSegmentIds ?? [];
                     const say = (text) => console.log(`${tag} merge ${pair} at node ${nodeId}: ${text}`);
                     if (connected.length !== 2) { say(`no, ${connected.length} segment(s) connected to the node [${connected.join(', ')}], a merge needs exactly 2`); continue; }
+                    if (excludedNodes.has(nodeId)) { say('no, node kept by the user (removed from the summary)'); continue; }
                     const blocked = (await Promise.all([a, b].map(async (s) => {
                         const why = await mergeEligibilityRefusal(s);
                         return why && `segment ${s.id}: ${why}`;
@@ -5234,7 +5260,7 @@
             showToast(t('planStale'), 4000);
             setBusy(false);
             const direct = DIRECT_ACTIONS.find((k) => plan.keys.has(k));
-            return direct ? runDirect(direct, plan.options) : runClean(plan.keys, true, plan.excluded);
+            return direct ? runDirect(direct, plan.options) : runClean(plan.keys, true, plan.excluded, plan.excludedNodes);
         }
         quotaBlocked = false;
         cleanRunning = true;
@@ -5693,9 +5719,10 @@
 
     /**
      * Useless nodes whose two segments are both in `ids`, the segments being read from `segments`
-     * (id -> segment, possibly simulated copies). Returns [{ nodeId, ids: [a, b] }].
+     * (id -> segment, possibly simulated copies), except the nodes in `excludedNodes` (kept by the user in the
+     * summary). Returns [{ nodeId, ids: [a, b], coords }].
      */
-    async function findMergeableNodes(ids, segments) {
+    async function findMergeableNodes(ids, segments, excludedNodes = new Set()) {
         const result = [];
         const seen = new Set();
         for (const id of ids) {
@@ -5704,6 +5731,7 @@
             for (const nodeId of [segment.fromNodeId, segment.toNodeId]) {
                 if (nodeId == null || seen.has(nodeId)) continue;
                 seen.add(nodeId);
+                if (excludedNodes.has(nodeId)) { console.log(`[${SCRIPT_ID}] merge: node ${nodeId} not merged: kept by the user (removed from the summary)`); continue; }
                 const node = await sdk.DataModel.Nodes.getById({ nodeId });
                 const connected = node?.connectedSegmentIds ?? [];
                 if (connected.length !== 2 || !connected.every((c) => ids.has(c))) {
@@ -5724,7 +5752,7 @@
      * Merges the planned segments (`allowedIds`) joined by useless nodes, plus the segments those merges create
      * (`isCreated`). Unsaved segments only where mergeUnsavedOnly(). Returns the number of merges.
      */
-    async function mergeUselessNodes(allowedIds, isCreated, mergedAway) {
+    async function mergeUselessNodes(allowedIds, isCreated, mergedAway, excludedNodes = new Set()) {
         let total = 0;
         // mergeSegments refuses groups of more than 2 segments: merge two at a time,
         // then re-read the data (ids change) until there is nothing left to merge.
@@ -5735,7 +5763,7 @@
                 if (await mergeEligibilityRefusal(seg)) continue;
                 current.set(seg.id, seg);
             }
-            const n = await mergePass(current, mergedAway);
+            const n = await mergePass(current, mergedAway, excludedNodes);
             if (n === 0 || quotaBlocked) break;
             total += n;
         }
@@ -5743,10 +5771,10 @@
     }
 
     /** One pass: merges disjoint pairs of segments. Returns the number of successful merges. */
-    async function mergePass(segments, mergedAway) {
+    async function mergePass(segments, mergedAway, excludedNodes) {
         const pairs = [];
         const used = new Set();
-        for (const { ids } of await findMergeableNodes(new Set(segments.keys()), segments)) {
+        for (const { ids } of await findMergeableNodes(new Set(segments.keys()), segments, excludedNodes)) {
             if (ids.some((id) => used.has(id))) continue;
             for (const id of ids) used.add(id);
             pairs.push(ids);
@@ -5786,7 +5814,7 @@
             const isCreated = (id) => id < 0 && !initial.has(id);
             // Ids consumed by a merge no longer exist (the merge recreates the segment): never write to them.
             const mergedAway = new Set();
-            const merged = mergeStep ? await mergeUselessNodes(new Set(mergeStep.ids), isCreated, mergedAway) : 0;
+            const merged = mergeStep ? await mergeUselessNodes(new Set(mergeStep.ids), isCreated, mergedAway, plan.excludedNodes) : 0;
             const planned = new Set([...(geometryStep?.ids ?? []), ...(mergeStep?.ids ?? [])]);
             let removed = 0;
             for (const segment of await sdk.DataModel.Segments.getAll()) {
