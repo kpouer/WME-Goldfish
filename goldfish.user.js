@@ -1163,13 +1163,13 @@
     /**
      * Ends of segments (saved or not) lying closer than CLOSE_SHAPE_M to the next shape point (read-only: the
      * simplification never removes a dogleg, the editor fixes it). A 2-point segment has no shape point (the short
-     * segments have their own circle).
+     * segments have their own circle). Roundabout segments (junctionId set) are ignored.
      */
     async function findCloseShapeEnds() {
         const result = [];
         for (const segment of await sdk.DataModel.Segments.getAll()) {
             const c = segment.geometry?.coordinates;
-            if (!c || c.length < 3) continue;
+            if (!c || c.length < 3 || segment.junctionId != null) continue;
             const last = c.length - 1;
             if (haversine(c[0], c[1]) < CLOSE_SHAPE_M) result.push({ segmentId: segment.id, end: 'from', coordinates: c[0] });
             if (haversine(c[last], c[last - 1]) < CLOSE_SHAPE_M) result.push({ segmentId: segment.id, end: 'to', coordinates: c[last] });
