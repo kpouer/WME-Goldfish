@@ -99,6 +99,15 @@
     const TRACE_SMOOTH_SAMPLES = 2; // offsets averaged over this many samples on each side (a single noisy sample does not bend the segment)
     const TRACE_PEAK_RATIO = 0.5;  // a local peak at least this high (relative to the highest) can be the road: the nearest one wins
     const TRACE_MIN_LENGTH_M = 10; // shorter segments are not measured
+    // Direction analysis: the same GPS tiles, the trace pixels counted by heading (A to B or B to A) near the road.
+    const ANALYZE_BAND_M = 4;      // pixels counted within this distance of the traces' peak (a dual carriageway's other side is further)
+    const ANALYZE_MIN_COVERAGE = 0.5; // share of the samples that must have a peak
+    const ANALYZE_MIN_PIXELS = 200; // trace pixels needed over the whole segment
+    const ANALYZE_REVERSE_SHARE = 0.8; // one-way segment: at least this share of the traces the other way = reversed
+    const ANALYZE_BOTH_SHARE = 0.25; // ...at least this share = traces both ways (two-way road)
+    const ANALYZE_ONE_WAY_SHARE = 0.03; // two-way segment: one direction under this share = traces one way only
+    const ANALYZE_MAX_SEGMENTS = 200; // visible segments analyzed at most, nearest the map center first
+    const ANALYZE_IGNORED_ROAD_TYPES = new Set([...NON_ROUTABLE_ROAD_TYPES, 15]); // non-routable paths and ferries
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
     const MIN_SHAPE_ANGLE_DEG = 20; // a recomputed geometry never keeps a shape point whose two pieces meet at a sharper angle (spike)
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
@@ -326,6 +335,31 @@
                 selfLoop: (id) => `le segment ${id} commence et finit au même nœud`,
                 junction: (id) => `plus de 4 segments sélectionnés se rejoignent au nœud ${id}`,
             },
+            analyze: 'Analyser le sens de circulation sur les traces GPS',
+            analyzeDesc: `Lit le calque des traces GPS de WME sur les segments sélectionnés, sinon sur les segments visibles (au plus ${ANALYZE_MAX_SEGMENTS}, les plus proches du centre), et compte les flèches dans chaque sens près de la route (à ${ANALYZE_BAND_M} m de leur pic : l'autre chaussée d'une 2x2 voies n'est pas comptée). Liste les segments dont le sens ne correspond pas : sens unique avec au moins ${Math.round(ANALYZE_REVERSE_SHARE * 100)} % des traces dans l'autre sens (inversé) ou au moins ${Math.round(ANALYZE_BOTH_SHARE * 100)} % (double sens), double sens avec moins de ${Math.round(ANALYZE_ONE_WAY_SHARE * 100)} % des traces dans un sens, sens inconnu. Ignore les segments de moins de ${TRACE_MIN_LENGTH_M} m, de rond-point, en tunnel, souterrains, non routables et les ferries. N'écrit rien : chaque segment a son bouton « Corriger » ; survoler une ligne entoure le segment en rouge sur la carte.`,
+            analyzeProgress: (i, n, pct) => `Goldfish : analyse des traces GPS, segment ${i}/${n} (${pct} %)…`,
+            analyzeFailed: (why) => `Goldfish : analyse impossible (${why})`,
+            analyzeNoSegment: `Goldfish : aucun segment analysable (au moins ${TRACE_MIN_LENGTH_M} m, routable, hors rond-point, tunnel et souterrain, avec assez de traces GPS)`,
+            analyzeNothing: (n) => `Goldfish : ${n} segment(s) analysé(s), sens de circulation cohérent avec les traces GPS`,
+            analyzeTitle: (n) => `Goldfish : ${n} segment(s) dont le sens ne correspond pas aux traces GPS`,
+            analyzeStats: (n) => `${n} segment(s) analysé(s) avec assez de traces GPS. Vérifiez avant de corriger (panneaux, imagerie) : des traces peuvent venir d'une route voisine ou de contresens isolés.`,
+            analyzeLimit: (n, dropped) => `Sans sélection : limité aux ${n} segments les plus proches du centre de la carte (${dropped} autre(s) non analysé(s))`,
+            analyzeHeaders: ['Segment', 'Id', 'Longueur', 'Sens actuel', 'Traces GPS', ''],
+            analyzeKind: {
+                reversed: 'traces dans le sens opposé',
+                bothWays: 'traces dans les deux sens',
+                oneWayOnly: 'traces dans un seul sens',
+                unknown: 'sens inconnu',
+            },
+            analyzeShares: (ab, ba) => `A→B ${ab} % · B→A ${ba} %`,
+            directionNames: { A_TO_B: 'sens unique A→B', B_TO_A: 'sens unique B→A', TWO_WAY: 'double sens', unknown: 'inconnu' },
+            analyzeFix: 'Corriger',
+            analyzeFixTitle: (dir) => `Passer le segment en ${dir}`,
+            analyzeFixed: 'corrigé',
+            analyzeLocked: "Segment non modifiable avec votre rang ou votre zone d'édition",
+            analyzeLockedToast: (id) => `Goldfish : segment ${id} non modifiable avec votre rang ou votre zone d'édition`,
+            analyzeChanged: (id) => `Goldfish : le segment ${id} a changé depuis l'analyse, relancez-la`,
+            analyzeFixFailed: (id) => `Goldfish : sens du segment ${id} non modifié`,
             shiftTitle: 'Décaler les segments sélectionnés',
             shiftDistance: 'Distance du décalage (m)',
             shiftArrow: { up: 'le nord (haut)', down: 'le sud (bas)', left: "l'ouest (gauche)", right: "l'est (droite)" },
@@ -507,6 +541,31 @@
                 selfLoop: (id) => `segment ${id} starts and ends at the same node`,
                 junction: (id) => `more than 4 selected segments meet at node ${id}`,
             },
+            analyze: 'Check the direction against the GPS traces',
+            analyzeDesc: `Reads WME's GPS traces layer on the selected segments, otherwise on the visible ones (at most ${ANALYZE_MAX_SEGMENTS}, nearest the center), and counts the arrows heading each way near the road (within ${ANALYZE_BAND_M} m of their peak: the other side of a dual carriageway is not counted). Lists the segments whose direction does not match: one-way with at least ${Math.round(ANALYZE_REVERSE_SHARE * 100)}% of the traces the other way (reversed) or at least ${Math.round(ANALYZE_BOTH_SHARE * 100)}% (two-way), two-way with less than ${Math.round(ANALYZE_ONE_WAY_SHARE * 100)}% of the traces one way, unknown direction. Ignores segments shorter than ${TRACE_MIN_LENGTH_M} m, roundabout, tunnel, underground and non-routable segments and ferries. Writes nothing: each segment has its own "Fix" button; hovering a row circles the segment in red on the map.`,
+            analyzeProgress: (i, n, pct) => `Goldfish: analyzing the GPS traces, segment ${i}/${n} (${pct}%)…`,
+            analyzeFailed: (why) => `Goldfish: cannot analyze (${why})`,
+            analyzeNoSegment: `Goldfish: no segment to analyze (at least ${TRACE_MIN_LENGTH_M} m, routable, no roundabout, tunnel or underground level, with enough GPS traces)`,
+            analyzeNothing: (n) => `Goldfish: ${n} segment(s) analyzed, direction consistent with the GPS traces`,
+            analyzeTitle: (n) => `Goldfish: ${n} segment(s) whose direction does not match the GPS traces`,
+            analyzeStats: (n) => `${n} segment(s) analyzed with enough GPS traces. Check before fixing (signs, imagery): some traces may come from a nearby road or from isolated wrong-way drivers.`,
+            analyzeLimit: (n, dropped) => `No selection: limited to the ${n} segments nearest the map center (${dropped} other(s) not analyzed)`,
+            analyzeHeaders: ['Segment', 'Id', 'Length', 'Current direction', 'GPS traces', ''],
+            analyzeKind: {
+                reversed: 'traces the opposite way',
+                bothWays: 'traces both ways',
+                oneWayOnly: 'traces one way only',
+                unknown: 'unknown direction',
+            },
+            analyzeShares: (ab, ba) => `A→B ${ab}% · B→A ${ba}%`,
+            directionNames: { A_TO_B: 'one-way A→B', B_TO_A: 'one-way B→A', TWO_WAY: 'two-way', unknown: 'unknown' },
+            analyzeFix: 'Fix',
+            analyzeFixTitle: (dir) => `Set the segment to ${dir}`,
+            analyzeFixed: 'fixed',
+            analyzeLocked: 'Segment not editable with your rank or editing area',
+            analyzeLockedToast: (id) => `Goldfish: segment ${id} is not editable with your rank or editing area`,
+            analyzeChanged: (id) => `Goldfish: segment ${id} changed since the analysis, run it again`,
+            analyzeFixFailed: (id) => `Goldfish: direction of segment ${id} not changed`,
             shiftTitle: 'Shift the selected segments',
             shiftDistance: 'Shift distance (m)',
             shiftArrow: { up: 'north (up)', down: 'south (down)', left: 'west (left)', right: 'east (right)' },
@@ -781,7 +840,7 @@
     }
 
     /** Buttons of the bar that can be hidden in the settings, in toolbar order. */
-    const toolbarButtonKeys = () => [...STANDALONE_ACTIONS, ...ACTIONS, 'rollback'];
+    const toolbarButtonKeys = () => [...STANDALONE_ACTIONS, 'analyze', ...ACTIONS, 'rollback'];
 
     /** True unless the button was disabled in the settings (pref `hiddenButtons`). */
     function buttonEnabled(key) {
@@ -1398,6 +1457,7 @@
     const GEOMETRY_PERMISSIONS = ['EDIT_GEOMETRY'];
     /** SDK permissions required to merge a segment (its geometry changes and the original segment disappears). */
     const MERGE_PERMISSIONS = ['EDIT_GEOMETRY', 'DELETE'];
+    const DIRECTION_PERMISSIONS = ['EDIT_DIRECTIONS'];
 
     /** Reason of the last refusal by canModify (for logs). */
     let lastRefusal = '';
@@ -1649,6 +1709,7 @@
         straighten: { d: 'M4 18L20 6', dots: [[4, 18, 1.8], [20, 6, 1.8]] },
         align: { d: 'M3.5 18.5L20.5 5.5M5.5 5.5l3.5 3.5M9 6v3H6', dots: [[3.5, 18.5, 1.8], [12, 12, 1.8], [20.5, 5.5, 1.8]] },
         clone: { d: 'M3 14L14 3M10 21L21 10M15.5 15.5l3 3M18.5 15.5v3h-3' },
+        analyze: { d: 'M10.5 3.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15.5 15.5L21 21M7 10.5h6.5M11.5 8l2.5 2.5-2.5 2.5' },
         trace: { d: 'M3 19L21 5', dots: [[4.5, 13.5, 1.1], [8, 15.5, 1.1], [9.5, 9.5, 1.1], [13.5, 12.5, 1.1], [15, 6.5, 1.1], [19, 9.5, 1.1]] },
         rollback: { d: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
         collapse: { d: 'M11 7l-5 5 5 5M18 7l-5 5 5 5' },
@@ -1862,7 +1923,7 @@
 
     /** Tooltip of an action: label, description, then the summary reminder. */
     function actionTooltip(key) {
-        const note = STANDALONE_ACTIONS.includes(key) ? '' : `\n\n${t('descNote')}`;
+        const note = ACTIONS.includes(key) ? `\n\n${t('descNote')}` : '';
         return `${actionLabel(key)}\n\n${t(`${key}Desc`)}${note}`;
     }
 
@@ -1988,6 +2049,12 @@
             button.addEventListener('click', () => (STANDALONE_ACTIONS.includes(key) ? runDirect(key) : runClean(new Set([key]))));
             actionButtons[key] = button;
         }
+        // Direction analysis (read-only): lists the segments whose direction does not match the GPS traces.
+        const analyzeButton = toolbarButton('analyze');
+        analyzeButton.dataset.action = 'analyze';
+        analyzeButton.title = actionTooltip('analyze');
+        analyzeButton.addEventListener('click', () => runAnalyze());
+        actionButtons.analyze = analyzeButton;
 
         rollbackButton = toolbarButton('rollback');
         rollbackButton.title = t('rollbackTitle');
@@ -2021,7 +2088,7 @@
             span.append(separator(), ...children);
             return span;
         };
-        actionsGroup.append(group(...STANDALONE_ACTIONS.map((key) => actionButtons[key])),
+        actionsGroup.append(group(...[...STANDALONE_ACTIONS, 'analyze'].map((key) => actionButtons[key])),
             group(...ACTIONS.map((key) => actionButtons[key])), group(rollbackButton));
 
         toolbar.append(grip, cleanButton, updateButton, actionsGroup, collapseButton);
@@ -2820,13 +2887,13 @@
         if (rows.length) {
             reportPanel.appendChild(segmentsTable(rows, onExclude));
             if (removedNodes.length) reportPanel.appendChild(removedNodesList(removedNodes, onExcludeNode));
-        } else {
+        } else if (emptyText) {
             const none = document.createElement('div');
             none.textContent = emptyText;
             none.style.color = 'var(--gf-muted)';
             reportPanel.appendChild(none);
         }
-        reportPanel.style.maxWidth = rows.length ? 'min(720px, calc(100vw - 8px))' : '420px';
+        reportPanel.style.maxWidth = rows.length || header ? 'min(720px, calc(100vw - 8px))' : '420px';
         for (const { text, color } of notes) {
             const note = document.createElement('div');
             note.textContent = text;
@@ -3587,6 +3654,7 @@
             const hist = headings.map(() => new Float64Array(bins));
             const pixels = traceHistograms(s, headings, tiles, hist);
             if (traceTiming) traceTiming.pixels += pixels;
+            s.hist = hist; // read by the direction analysis (measureDirections)
             s.lanes = hist.map((h) => tracePeak(h, (TRACE_MIN_PIXELS * s.window) / TRACE_WINDOW_M));
             s.offset = s.lanes.every((l) => l.offset != null) ? s.lanes.reduce((sum, l) => sum + l.offset, 0) / s.lanes.length : null;
         }
@@ -3961,6 +4029,315 @@
             }
         }
         console.log(`[${SCRIPT_ID}] traces GPS : ${moves.length} nœud(s) déplacé(s), ${done} segment(s) réécrit(s)`);
+    }
+
+    // ------------------------------------------------ direction analysis
+
+    /** Direction of a segment as the SDK writes it ('A_TO_B', 'B_TO_A', 'TWO_WAY'), null when unknown. */
+    function segmentDirection(s) {
+        return s.isTwoWay ? 'TWO_WAY' : s.isAtoB ? 'A_TO_B' : s.isBtoA ? 'B_TO_A' : null;
+    }
+
+    /**
+     * Trace pixels heading A to B (`forward`) and B to A (`backward`) along the polyline `coords`, from the histograms
+     * of measureTraces (both directions): at each sample, the peak of the two directions together (tracePeak, the
+     * nearest road wins) and the pixels within ANALYZE_BAND_M of it, so that the other side of a dual carriageway or
+     * a parallel road is not counted. `coverage` = share of the samples with a peak. Throws like measureTraces.
+     */
+    async function measureDirections(coords, template, onProgress) {
+        const { samples } = await measureTraces(coords, [0, 180], template, onProgress);
+        const half = Math.round(ANALYZE_BAND_M / TRACE_BIN_M);
+        let forward = 0;
+        let backward = 0;
+        let measured = 0;
+        for (const s of samples) {
+            const [h0, h1] = s.hist;
+            const sum = h0.map((v, i) => v + h1[i]);
+            const peak = tracePeak(sum, (TRACE_MIN_PIXELS * s.window) / TRACE_WINDOW_M);
+            if (peak.offset == null) continue;
+            const center = Math.round((peak.offset + TRACE_SEARCH_M) / TRACE_BIN_M);
+            for (let j = Math.max(0, center - half); j <= Math.min(sum.length - 1, center + half); j++) {
+                forward += h0[j];
+                backward += h1[j];
+            }
+            measured++;
+        }
+        return { forward, backward, coverage: measured / samples.length, samples: samples.length };
+    }
+
+    /**
+     * Direction problem of a measured segment, or null: `kind` (reversed, bothWays, oneWayOnly, unknown) and `fix`
+     * (the direction the traces suggest). One-way: reversed from ANALYZE_REVERSE_SHARE of the traces the other way,
+     * two-way from ANALYZE_BOTH_SHARE. Two-way: one-way when a direction is under ANALYZE_ONE_WAY_SHARE. Unknown
+     * direction: always reported, one-way when the other direction is under ANALYZE_BOTH_SHARE.
+     */
+    function directionFinding(seg, { forward, backward }) {
+        const back = backward / (forward + backward);
+        switch (segmentDirection(seg)) {
+            case 'A_TO_B':
+                if (back >= ANALYZE_REVERSE_SHARE) return { kind: 'reversed', fix: 'B_TO_A' };
+                return back >= ANALYZE_BOTH_SHARE ? { kind: 'bothWays', fix: 'TWO_WAY' } : null;
+            case 'B_TO_A':
+                if (1 - back >= ANALYZE_REVERSE_SHARE) return { kind: 'reversed', fix: 'A_TO_B' };
+                return 1 - back >= ANALYZE_BOTH_SHARE ? { kind: 'bothWays', fix: 'TWO_WAY' } : null;
+            case 'TWO_WAY':
+                if (back <= ANALYZE_ONE_WAY_SHARE) return { kind: 'oneWayOnly', fix: 'A_TO_B' };
+                return 1 - back <= ANALYZE_ONE_WAY_SHARE ? { kind: 'oneWayOnly', fix: 'B_TO_A' } : null;
+            default:
+                return { kind: 'unknown', fix: back < ANALYZE_BOTH_SHARE ? 'A_TO_B' : 1 - back < ANALYZE_BOTH_SHARE ? 'B_TO_A' : 'TWO_WAY' };
+        }
+    }
+
+    /** Why a segment is not analyzed (English, for the debug log), or null. */
+    function analysisSkip(seg) {
+        if (seg.fromNodeId == null || seg.toNodeId == null) return 'missing node';
+        if (seg.junctionId != null) return 'roundabout segment';
+        if (ANALYZE_IGNORED_ROAD_TYPES.has(seg.roadType)) return `road type ${seg.roadType} (non-routable or ferry)`;
+        if (seg.flagAttributes?.tunnel) return 'tunnel, no GPS signal';
+        if (seg.elevationLevel < 0) return `elevation ${seg.elevationLevel}, below ground`;
+        const length = lineLength(seg.geometry);
+        if (length < TRACE_MIN_LENGTH_M) return `${length.toFixed(1)} m, too short to measure (< ${TRACE_MIN_LENGTH_M} m)`;
+        return null;
+    }
+
+    /**
+     * Segments to analyze: the selection, otherwise the segments visible in the map extent (at most
+     * ANALYZE_MAX_SEGMENTS, nearest the map center first), minus those analysisSkip rejects.
+     * Returns { segments, dropped, log }.
+     */
+    async function analysisTargets() {
+        const selected = await selectedSegmentIds();
+        const all = selected.length
+            ? (await Promise.all(selected.map(segmentById))).filter(Boolean)
+            : [...(await getVisibleSegments()).values()];
+        const log = [];
+        const kept = all.filter((seg) => {
+            const why = analysisSkip(seg);
+            if (why) log.push(`segment ${seg.id}: ignored (${why})`);
+            return !why;
+        });
+        if (selected.length || kept.length <= ANALYZE_MAX_SEGMENTS) return { segments: kept, dropped: 0, log };
+        let center = null;
+        try {
+            const e = await sdk.Map.getMapExtent();
+            center = [(e[0] + e[2]) / 2, (e[1] + e[3]) / 2];
+        } catch (e) { /* no extent: loading order */ }
+        if (center) {
+            const distance = new Map(kept.map((seg) => [seg.id, Math.min(...seg.geometry.coordinates.map((c) => haversine(center, c)))]));
+            kept.sort((a, b) => distance.get(a.id) - distance.get(b.id));
+        }
+        return { segments: kept.slice(0, ANALYZE_MAX_SEGMENTS), dropped: kept.length - ANALYZE_MAX_SEGMENTS, log };
+    }
+
+    /**
+     * Analyze button (read-only): measures the GPS traces of the selection (otherwise of the visible segments) by
+     * heading and lists, in the panel, the segments whose direction does not match them (directionFinding). Each row
+     * has its own fix button (fixDirection); nothing is written before it is clicked.
+     */
+    async function runAnalyze() {
+        if (isModal()) return;
+        hideShiftPanel();
+        const template = gpsTileUrlTemplate();
+        if (!template) {
+            showToast(t('analyzeFailed', t('traceWhy').noLayer), 5000);
+            return;
+        }
+        setBusy(true);
+        hideReport();
+        const progress = showProgress(t('analyzeProgress', 0, 0, 0));
+        const findings = [];
+        let measured = 0;
+        let failed = false;
+        let dropped = 0;
+        const log = [];
+        try {
+            await refreshCountry();
+            const targets = await analysisTargets();
+            dropped = targets.dropped;
+            log.push(...targets.log);
+            const { segments } = targets;
+            for (const [index, seg] of segments.entries()) {
+                const update = (f) => progress.update(t('analyzeProgress', index + 1, segments.length, Math.round(f * 100)), (index + f) / segments.length);
+                update(0);
+                let m;
+                try {
+                    m = await measureDirections(seg.geometry.coordinates, template, update);
+                } catch (e) {
+                    if (e?.traceRefusal) {
+                        log.push(`segment ${seg.id}: ignored (too long, more than ${TRACE_MAX_TILES} tiles)`);
+                        continue;
+                    }
+                    console.warn(`[${SCRIPT_ID}] lecture des traces GPS impossible`, e);
+                    failed = true;
+                    break;
+                }
+                const total = m.forward + m.backward;
+                const shares = total ? `A->B ${Math.round((100 * m.forward) / total)}%, B->A ${Math.round((100 * m.backward) / total)}%` : 'no trace';
+                if (m.coverage < ANALYZE_MIN_COVERAGE || total < ANALYZE_MIN_PIXELS) {
+                    log.push(`segment ${seg.id}: not enough traces (${Math.round(m.coverage * 100)}% of ${m.samples} samples, ${total} pixels; `
+                        + `${Math.round(ANALYZE_MIN_COVERAGE * 100)}% and ${ANALYZE_MIN_PIXELS} needed)`);
+                    continue;
+                }
+                measured++;
+                const finding = directionFinding(seg, m);
+                log.push(`segment ${seg.id}: direction ${segmentDirection(seg) ?? 'unknown'}, traces ${shares}`
+                    + (finding ? ` -> ${finding.kind}, fix ${finding.fix}` : ' -> consistent'));
+                if (!finding) continue;
+                const locked = await canModify(seg, DIRECTION_PERMISSIONS) ? null : lastRefusal || 'refused';
+                findings.push({
+                    id: seg.id, ...finding, current: segmentDirection(seg), forward: m.forward, backward: m.backward,
+                    length: lineLength(seg.geometry), name: await segmentName(seg.id), locked,
+                });
+            }
+        } catch (e) {
+            console.error(`[${SCRIPT_ID}] erreur de l'analyse`, e);
+            failed = true;
+        } finally {
+            progress.close();
+            setBusy(false);
+        }
+        if (debugEnabled()) for (const line of log) console.log(`[${SCRIPT_ID}] debug: analyze: ${line}`);
+        if (!findings.length) {
+            if (failed) showToast(t('analyzeFailed', t('traceWhy').fetchFailed), 5000);
+            else showToast(measured ? t('analyzeNothing', measured) : t('analyzeNoSegment'), 5000);
+            return;
+        }
+        findings.sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
+        showAnalysis(findings, measured, dropped);
+    }
+
+    /** Panel of the analysis: the table of the inconsistent segments, a halo around them, notes. */
+    function showAnalysis(findings, measured, dropped) {
+        const notes = [{ text: t('analyzeStats', measured) }];
+        if (dropped) notes.push({ text: t('analyzeLimit', ANALYZE_MAX_SEGMENTS, dropped) });
+        const pending = () => findings.filter((f) => !f.fixed).map((f) => f.id);
+        showPanel(t('analyzeTitle', findings.length), [], null, notes, [{ label: t('close'), onClick: hideReport }],
+            directionTable(findings, () => drawHalo(pending())));
+        drawHalo(pending());
+    }
+
+    /**
+     * Table of the analysis, one row per segment: name, id, length, current direction, what the traces show and a
+     * fix button (disabled when the segment is not editable). Hovering a row draws the red halo around the segment,
+     * a click centers the map on it and selects it. `onFixed` runs after each successful fix.
+     */
+    function directionTable(findings, onFixed) {
+        const scroller = document.createElement('div');
+        Object.assign(scroller.style, { maxHeight: 'max(120px, calc(100vh - 190px))', overflowY: 'auto', marginTop: '2px', border: '1px solid var(--gf-table-border)' });
+        const table = document.createElement('table');
+        Object.assign(table.style, { width: '100%', borderCollapse: 'collapse', font: '12px sans-serif' });
+        const cellStyle = { padding: '2px 6px', borderBottom: '1px solid var(--gf-row-border)', textAlign: 'left', verticalAlign: 'top' };
+        const head = table.createTHead().insertRow();
+        for (const text of t('analyzeHeaders')) {
+            const th = document.createElement('th');
+            th.textContent = text;
+            Object.assign(th.style, cellStyle, { position: 'sticky', top: '0', background: 'var(--gf-th-bg)' });
+            head.appendChild(th);
+        }
+        const names = t('directionNames');
+        const tbody = table.createTBody();
+        for (const f of findings) {
+            const row = tbody.insertRow();
+            row.title = `${t('savedSelect')} (${f.id})`;
+            row.style.cursor = 'pointer';
+            row.addEventListener('click', () => {
+                centerOnSegment(f.id);
+                selectSegments([f.id]);
+            });
+            row.addEventListener('mouseenter', () => {
+                row.style.background = 'var(--gf-row-hover)';
+                showHoverHalo(f.id);
+            });
+            row.addEventListener('mouseleave', () => {
+                row.style.background = '';
+                showHoverHalo(null);
+            });
+            const total = f.forward + f.backward;
+            const values = [f.name, f.id >= 0 ? String(f.id) : t('tableNew'), formatLength(f.length), names[f.current ?? 'unknown']];
+            values.forEach((text, i) => {
+                const cell = row.insertCell();
+                cell.textContent = text;
+                Object.assign(cell.style, cellStyle);
+                if (i > 0) cell.style.whiteSpace = 'nowrap';
+                if (i === 1 || i === 2) cell.style.textAlign = 'right';
+            });
+            const traces = row.insertCell();
+            Object.assign(traces.style, cellStyle);
+            for (const text of [t('analyzeKind')[f.kind], t('analyzeShares', Math.round((100 * f.forward) / total), Math.round((100 * f.backward) / total))]) {
+                const line = document.createElement('div');
+                line.textContent = text;
+                traces.appendChild(line);
+            }
+            const action = row.insertCell();
+            Object.assign(action.style, cellStyle, { whiteSpace: 'nowrap', textAlign: 'center' });
+            const button = document.createElement('button');
+            button.textContent = t('analyzeFix');
+            Object.assign(button.style, BTN_STYLE, { height: '22px', padding: '0 8px', border: '1px solid var(--gf-accent)', borderRadius: '4px', color: 'var(--gf-accent)' });
+            button.title = f.locked ? t('analyzeLocked') : t('analyzeFixTitle', names[f.fix]);
+            button.disabled = Boolean(f.locked);
+            if (f.locked) button.style.opacity = '0.45';
+            button.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                button.disabled = true;
+                if (!(await fixDirection(f))) {
+                    button.disabled = false;
+                    return;
+                }
+                f.fixed = true;
+                const done = document.createElement('span');
+                done.textContent = `✓ ${t('analyzeFixed')}`;
+                done.style.color = 'var(--gf-note)';
+                action.replaceChildren(done);
+                row.style.opacity = '0.6';
+                onFixed();
+            });
+            action.appendChild(button);
+        }
+        scroller.appendChild(table);
+        return scroller;
+    }
+
+    /**
+     * Fix button of the analysis: sets the direction the traces suggest on one segment. Re-checks that the segment
+     * still has the analyzed direction and is editable (canModify, DIRECTION_PERMISSIONS), reserves its edit (cap),
+     * writes it, and verifies it by re-reading the segment. The write is flagged as the script's (rollback button).
+     * Returns true on success.
+     */
+    async function fixDirection(f) {
+        const seg = await segmentById(f.id);
+        if (!seg || segmentDirection(seg) !== f.current) {
+            showToast(t('analyzeChanged', f.id), 4000);
+            return false;
+        }
+        if (!(await canModify(seg, DIRECTION_PERMISSIONS))) {
+            showToast(t('analyzeLockedToast', f.id), 4000);
+            return false;
+        }
+        await refreshCountry();
+        quotaBlocked = false;
+        cleanRunning = true;
+        runLog = new Map();
+        try {
+            if (!reserveEdits([editKey(f.id)])) return false;
+            await sdk.DataModel.Segments.updateDirection({ segmentId: f.id, direction: f.fix });
+            // Never count a success without checking it.
+            const after = await segmentById(f.id);
+            if (!after || segmentDirection(after) !== f.fix) {
+                console.warn(`[${SCRIPT_ID}] segment ${f.id} : sens toujours ${after ? segmentDirection(after) : '?'} après l'écriture de ${f.fix}`);
+                showToast(t('analyzeFixFailed', f.id), 4000);
+                return false;
+            }
+            logChange('direction', [f.id]);
+            return true;
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] sens du segment ${f.id} non modifié`, e);
+            showToast(t('analyzeFixFailed', f.id), 4000);
+            return false;
+        } finally {
+            runLog = null;
+            cleanRunning = false;
+            updateQuotaLabel();
+        }
     }
 
     /**
