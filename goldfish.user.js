@@ -37,6 +37,7 @@
     const UNCONNECTED_LAYER_NAME = 'goldfish-unconnected-segments';
     const HALO_LAYER_NAME = 'goldfish-planned-segments';
     const HOVER_LAYER_NAME = 'goldfish-hovered-segment';
+    const HOVER_NODE_LAYER_NAME = 'goldfish-hovered-node';
     const HOVER_HALO_COLOR = '#ff0000'; // halo of the summary row under the mouse
     const GOOGLE_SUGGESTION_LAYER_NAME = 'goldfish-google-suggestions';
     const GOOGLE_SUGGESTION_COLOR = '#00c853'; // green halo of the Google segment suggestions above Street
@@ -215,6 +216,8 @@
             tableTitle: (n, saved) => `${n} segment(s) modifié(s), dont ${saved} enregistré(s) :`,
             tableHeaders: ['', 'Segment', 'Id', 'Longueur', 'Changements (avant → après)'],
             tableNew: 'nouveau',
+            nodesTitle: (n) => `${n} nœud(s) supprimé(s) (survolez une ligne pour le voir sur la carte) :`,
+            nodeRow: (nodeId, a, b) => `Nœud ${nodeId} (entre les segments ${a} et ${b})`,
             savedNoName: '(sans nom)',
             savedSelect: 'Cliquer pour centrer la carte sur ce segment et le sélectionner',
             change: {
@@ -391,6 +394,8 @@
             tableTitle: (n, saved) => `${n} segment(s) modified, ${saved} of them saved:`,
             tableHeaders: ['', 'Segment', 'Id', 'Length', 'Changes (before → after)'],
             tableNew: 'new',
+            nodesTitle: (n) => `${n} node(s) removed (hover a line to see it on the map):`,
+            nodeRow: (nodeId, a, b) => `Node ${nodeId} (between segments ${a} and ${b})`,
             savedNoName: '(no name)',
             savedSelect: 'Click to center the map on this segment and select it',
             change: {
@@ -590,6 +595,7 @@
         // Added before the circles so that the red circles are drawn above the halo.
         await addHaloLayer();
         await addHoverLayer();
+        await addHoverNodeLayer();
         await sdk.Map.addLayer({
             layerName: LAYER_NAME,
             styleRules: [{
@@ -674,6 +680,23 @@
                     strokeLinecap: 'round',
                     fillOpacity: 0,
                     pointRadius: 0,
+                },
+            }],
+        });
+    }
+
+    /** Layer of the red circle around the removed node whose summary line is under the mouse. */
+    function addHoverNodeLayer() {
+        return sdk.Map.addLayer({
+            layerName: HOVER_NODE_LAYER_NAME,
+            styleRules: [{
+                style: {
+                    strokeColor: HOVER_HALO_COLOR,
+                    strokeOpacity: 1,
+                    strokeWidth: 4,
+                    fillColor: HOVER_HALO_COLOR,
+                    fillOpacity: 0.25,
+                    pointRadius: 20,
                 },
             }],
         });
@@ -2607,6 +2630,7 @@
     /** Segment under the mouse in the summary table (null when none); incremented generation as for the halo. */
     let hoverId = null;
     let hoverGeneration = 0;
+    let hoverNodeGeneration = 0;
 
     /** Red halo around one segment of the summary (the row under the mouse); null clears it. */
     async function showHoverHalo(id) {
@@ -2624,6 +2648,21 @@
             });
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] halo de survol impossible`, e);
+        }
+    }
+
+    /** Red circle at the place of a node the plan removes (the summary line under the mouse); null clears it. */
+    async function showHoverNode(coords) {
+        const generation = ++hoverNodeGeneration;
+        try {
+            await sdk.Map.removeAllFeaturesFromLayer({ layerName: HOVER_NODE_LAYER_NAME });
+            if (!coords || generation !== hoverNodeGeneration) return;
+            await sdk.Map.addFeatureToLayer({
+                layerName: HOVER_NODE_LAYER_NAME,
+                feature: { type: 'Feature', id: 'goldfish-hover-node', geometry: { type: 'Point', coordinates: coords }, properties: {} },
+            });
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] node hover halo impossible`, e);
         }
     }
 
@@ -2645,6 +2684,7 @@
 
     function clearHalo() {
         showHoverHalo(null);
+        showHoverNode(null);
         if (haloIds.length === 0) return;
         haloIds = [];
         haloGeneration++;
@@ -2660,6 +2700,8 @@
             // Recreated after it so that the hover halo stays above the planned one.
             await sdk.Map.removeLayer({ layerName: HOVER_LAYER_NAME });
             await addHoverLayer();
+            await sdk.Map.removeLayer({ layerName: HOVER_NODE_LAYER_NAME });
+            await addHoverNodeLayer();
             if (haloIds.length) await drawHalo(haloIds);
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] changement de couleur du halo impossible`, e);
@@ -2685,15 +2727,17 @@
      * notes ({ text, color }) and buttons ({ label, onClick, primary }). `header` (optional element) goes
      * between the title and the table.
      */
-    function showPanel(titleText, rows, emptyText, notes, buttons, header = null, onExclude = null) {
+    function showPanel(titleText, rows, emptyText, notes, buttons, header = null, onExclude = null, removedNodes = []) {
         reportPanel.replaceChildren();
         showHoverHalo(null); // the hovered row is gone (no mouseleave)
+        showHoverNode(null);
         const title = reportHeader(titleText);
         reportPanel.appendChild(title);
         if (header) reportPanel.appendChild(header);
 
         if (rows.length) {
             reportPanel.appendChild(segmentsTable(rows, onExclude));
+            if (removedNodes.length) reportPanel.appendChild(removedNodesList(removedNodes));
         } else {
             const none = document.createElement('div');
             none.textContent = emptyText;
@@ -2803,6 +2847,38 @@
         return section;
     }
 
+    /** Lines of the nodes the plan removes: hovering one circles the node on the map, a click centers on it. */
+    function removedNodesList(nodes) {
+        const section = document.createElement('div');
+        section.style.marginTop = '6px';
+        const heading = document.createElement('div');
+        heading.textContent = t('nodesTitle', nodes.length);
+        section.appendChild(heading);
+        const list = document.createElement('div');
+        Object.assign(list.style, { maxHeight: '110px', overflowY: 'auto', marginTop: '2px', border: '1px solid var(--gf-table-border)', font: '12px sans-serif' });
+        for (const { nodeId, ids: [a, b], coords } of nodes) {
+            const line = document.createElement('div');
+            line.textContent = t('nodeRow', nodeId, a >= 0 ? a : t('tableNew'), b >= 0 ? b : t('tableNew'));
+            Object.assign(line.style, { padding: '2px 6px', borderBottom: '1px solid var(--gf-row-border)', cursor: coords ? 'pointer' : 'default' });
+            if (coords) {
+                line.addEventListener('mouseenter', () => {
+                    line.style.background = 'var(--gf-row-hover)';
+                    showHoverNode(coords);
+                });
+                line.addEventListener('mouseleave', () => {
+                    line.style.background = '';
+                    showHoverNode(null);
+                });
+                line.addEventListener('click', () => {
+                    try { sdk.Map.setMapCenter({ lonLat: { lon: coords[0], lat: coords[1] } }); } catch (e) { /* ignored */ }
+                });
+            }
+            list.appendChild(line);
+        }
+        section.appendChild(list);
+        return section;
+    }
+
     /** Keeps the panel open while the plan is applied: same window, title changed, buttons disabled. */
     function markPanelApplying() {
         if (reportPanel?.style.display !== 'block') return;
@@ -2836,7 +2912,7 @@
             for (const b of reportPanel.querySelectorAll('button:not([data-gf-keep])')) b.disabled = true;
             runClean(plan.keys, true, new Set([...(plan.excluded ?? []), id]));
         };
-        showPanel(t('planTitle'), rows, t('planNone'), notes, buttons, null, onExclude);
+        showPanel(t('planTitle'), rows, t('planNone'), notes, buttons, null, onExclude, plan.steps.get('merge')?.nodes ?? []);
         // Segments that may be modified: highlighted on the map while the summary is open.
         drawHalo(rows.map((row) => row.id));
     }
@@ -5489,7 +5565,7 @@
                 const refusal = mergeRefusal(nodeId, a, b);
                 if (refusal) { console.log(`[${SCRIPT_ID}] merge: node ${nodeId} (segments ${connected.join(', ')}) not merged: ${refusal}`); continue; }
                 if (await mergeWouldDuplicate(nodeId, a, b, segments)) { console.log(`[${SCRIPT_ID}] merge: node ${nodeId} (segments ${connected.join(', ')}) not merged: would duplicate an existing segment`); continue; }
-                result.push({ nodeId, ids: connected });
+                result.push({ nodeId, ids: connected, coords: node.geometry?.coordinates ?? null });
             }
         }
         return result;
