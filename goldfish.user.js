@@ -1407,6 +1407,23 @@
         return editKeyAliases.get(id) ?? `s${id}`;
     }
 
+    /** Reservations made since the last WME undo-stack action; attached to the next one (see trackUndoStack). */
+    let reservedSinceAdd = [];
+
+    /** Releases (undo) or takes back (redo) the reservations of one undone/redone script action. */
+    function setReserved(entries, on) {
+        if (!entries?.length) return;
+        for (const [country, key] of entries) {
+            let set = pendingEdits.get(country);
+            if (on) {
+                if (!set) pendingEdits.set(country, set = new Set());
+                set.add(key);
+            } else set?.delete(key);
+        }
+        publishPending();
+        updateQuotaLabel();
+    }
+
     function reserveEdits(keys) {
         if (quotaBlocked) return false;
         const pending = pendingEdits.get(currentCountry.key) ?? new Set();
@@ -1419,7 +1436,10 @@
             updateQuotaLabel();
             return false;
         }
-        for (const k of fresh) pending.add(k);
+        for (const k of fresh) {
+            pending.add(k);
+            reservedSinceAdd.push([currentCountry.key, k]);
+        }
         pendingEdits.set(currentCountry.key, pending);
         publishPending();
         updateQuotaLabel();
@@ -4488,6 +4508,7 @@
      * `undo`/`redo` move `undoIndex`; an empty undo stack (after a save) resets the mirror.
      */
     const undoFlags = [];
+    const undoReserved = []; // parallel to undoFlags: the reservations each action made
     let undoIndex = 0;
     let undoTracked = false;
 
@@ -4499,16 +4520,27 @@
             const original = manager[name];
             if (typeof original !== 'function') return;
             manager[name] = function (...args) {
-                if (typeof manager.canUndo === 'function' && !manager.canUndo()) { undoFlags.length = 0; undoIndex = 0; }
+                if (typeof manager.canUndo === 'function' && !manager.canUndo()) { undoFlags.length = undoReserved.length = 0; undoIndex = 0; }
                 const before = typeof manager.canUndo === 'function' ? manager.canUndo() : true;
                 const result = original.apply(this, args);
                 after(before);
                 return result;
             };
         };
-        wrap('add', () => { undoFlags.length = undoIndex; undoFlags.push(runLog !== null); undoIndex++; });
-        wrap('undo', (before) => { if (before && undoIndex > 0) undoIndex--; });
-        wrap('redo', () => { if (undoIndex < undoFlags.length) undoIndex++; });
+        wrap('add', () => {
+            undoFlags.length = undoReserved.length = undoIndex;
+            undoFlags.push(runLog !== null);
+            undoReserved.push(reservedSinceAdd);
+            reservedSinceAdd = [];
+            undoIndex++;
+        });
+        // An undone edit is not saved, so it must not count toward the cap; a redo counts it again.
+        wrap('undo', (before) => {
+            if (before && undoIndex > 0) { undoIndex--; setReserved(undoReserved[undoIndex], false); }
+        });
+        wrap('redo', () => {
+            if (undoIndex < undoFlags.length) { setReserved(undoReserved[undoIndex], true); undoIndex++; }
+        });
     }
 
     /** Number of script actions on top of WME's undo stack (stops at the first user action). */
