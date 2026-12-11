@@ -108,6 +108,9 @@
     const ANALYZE_ONE_WAY_SHARE = 0.03; // two-way segment: one direction under this share = traces one way only
     const ANALYZE_MAX_SEGMENTS = 200; // visible segments analyzed at most, nearest the map center first
     const ANALYZE_IGNORED_ROAD_TYPES = new Set([...NON_ROUTABLE_ROAD_TYPES, 15]); // non-routable paths and ferries
+    const CENTER_ZOOM = 17;        // zoom level when a summary/analysis row centers the map on a segment
+    const CENTER_FIT = 0.8;        // ...the segment must fill at most this share of the map extent, else zoom out
+    const CENTER_MIN_ZOOM = 12;    // lowest zoom used to fit a long segment
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
     const LONG_SEGMENT_M = 50;     // a simplified segment longer than this must lose at least LONG_SEGMENT_MIN_REMOVED points, else it is ignored
     const LONG_SEGMENT_MIN_REMOVED = 10;
@@ -2680,22 +2683,13 @@
         const startX = e.clientX;
         const startY = e.clientY;
         let target = null;
-        let extent;
-        let center;
-        try {
-            [extent, center] = await Promise.all([sdk.Map.getMapExtent(), sdk.Map.getMapCenter()]);
-        } catch (err) {
-            return;
-        }
-        const el = document.getElementById('map') || document.documentElement;
-        const rect = el.getBoundingClientRect();
-        if (!rect.width || !rect.height) return;
-        const lonPerPx = (extent[2] - extent[0]) / rect.width;
-        const yMin = mercatorY(extent[1]);
-        const yPerPx = (mercatorY(extent[3]) - yMin) / rect.height;
+        let center = null;
+        let lonPerPx = 0;
+        let yPerPx = 0;
         let pending = false;
+        let released = false;
         const apply = async () => {
-            if (pending || !target) return;
+            if (pending || !target || !center) return;
             pending = true;
             const { dx, dy } = target;
             target = null;
@@ -2708,31 +2702,71 @@
             pending = false;
             if (target) apply();
         };
+        // Listeners are registered before any await, so a quick release can never leave them attached.
         const onMove = (ev) => {
             if (Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) > 3) backdropDragged = true;
             target = { dx: ev.clientX - startX, dy: ev.clientY - startY };
             apply();
         };
         const onUp = () => {
-            setTimeout(() => { backdropDragged = false; }, 0);
+            released = true;
+            // The click that follows a drag arrives after the mouseup, possibly after a 0 ms timer: keep the flag a bit longer.
+            if (backdropDragged) setTimeout(() => { backdropDragged = false; }, 300);
             window.removeEventListener('mousemove', onMove, true);
             window.removeEventListener('mouseup', onUp, true);
         };
         window.addEventListener('mousemove', onMove, true);
         window.addEventListener('mouseup', onUp, true);
+        try {
+            const [extent, c] = await Promise.all([sdk.Map.getMapExtent(), sdk.Map.getMapCenter()]);
+            const el = document.getElementById('map') || document.documentElement;
+            const rect = el.getBoundingClientRect();
+            if (!rect.width || !rect.height) return;
+            lonPerPx = (extent[2] - extent[0]) / rect.width;
+            const yMin = mercatorY(extent[1]);
+            yPerPx = (mercatorY(extent[3]) - yMin) / rect.height;
+            center = c;
+            if (!released) apply();
+        } catch (err) {
+            // ignored: no pan
+        }
     }
 
-    /** Wheel on the backdrop zooms the map. */
-    function zoomFromBackdrop(e) {
+    /** Wheel on the backdrop zooms the map around the cursor, one level per step (a trackpad sends many events). */
+    let lastBackdropZoom = 0;
+    let zoomingBackdrop = false;
+    async function zoomFromBackdrop(e) {
         e.preventDefault();
         e.stopPropagation();
-        if (busyNow) return;
+        if (busyNow || zoomingBackdrop || Math.abs(e.deltaY) < 1) return;
+        const now = Date.now();
+        if (now - lastBackdropZoom < 120) return;
+        lastBackdropZoom = now;
+        zoomingBackdrop = true;
         try {
-            const zoom = sdk.Map.getZoomLevel();
-            sdk.Map.setZoomLevel({ zoomLevel: zoom + (e.deltaY < 0 ? 1 : -1) });
+            const step = e.deltaY < 0 ? 1 : -1;
+            const zoom = await sdk.Map.getZoomLevel();
+            const [extent, center] = await Promise.all([sdk.Map.getMapExtent(), sdk.Map.getMapCenter()]);
+            const el = document.getElementById('map') || document.documentElement;
+            const rect = el.getBoundingClientRect();
+            if (rect.width && rect.height) {
+                // The point under the cursor stays under it: the center moves toward (zoom in) or away from (zoom out) it.
+                const fx = (e.clientX - rect.left) / rect.width;
+                const fy = (e.clientY - rect.top) / rect.height;
+                const lon = extent[0] + (extent[2] - extent[0]) * fx;
+                const yMax = mercatorY(extent[3]);
+                const lat = inverseMercatorY(yMax - (yMax - mercatorY(extent[1])) * fy);
+                const k = step > 0 ? 0.5 : 2;
+                await sdk.Map.setMapCenter({ lonLat: {
+                    lon: lon + (center.lon - lon) * k,
+                    lat: inverseMercatorY(mercatorY(lat) + (mercatorY(center.lat) - mercatorY(lat)) * k),
+                } });
+            }
+            await sdk.Map.setZoomLevel({ zoomLevel: zoom + step });
         } catch (err) {
             // ignored: zoom is a convenience
         }
+        zoomingBackdrop = false;
     }
 
     /** Modal while the panel is shown or a summary/run is in progress. */
@@ -2826,7 +2860,10 @@
         }
     }
 
-    /** Centers the map on a segment (middle of its bounding box), zoom unchanged. */
+    /**
+     * Centers the map on a segment (middle of its bounding box) at zoom CENTER_ZOOM, or at the highest zoom
+     * that shows all of it when it does not fit in the map at that level.
+     */
     async function centerOnSegment(id) {
         try {
             const segment = await sdk.DataModel.Segments.getById({ segmentId: id });
@@ -2834,9 +2871,22 @@
             const coords = segment.geometry.coordinates;
             const lons = coords.map((c) => c[0]);
             const lats = coords.map((c) => c[1]);
-            sdk.Map.setMapCenter({
-                lonLat: { lon: (Math.min(...lons) + Math.max(...lons)) / 2, lat: (Math.min(...lats) + Math.max(...lats)) / 2 },
+            const minLon = Math.min(...lons), maxLon = Math.max(...lons);
+            const ys = lats.map(mercatorY);
+            const minY = Math.min(...ys), maxY = Math.max(...ys);
+            await sdk.Map.setMapCenter({
+                lonLat: { lon: (minLon + maxLon) / 2, lat: inverseMercatorY((minY + maxY) / 2) },
             });
+            await sdk.Map.setZoomLevel({ zoomLevel: CENTER_ZOOM });
+            // Extent at CENTER_ZOOM: each level further out doubles it.
+            const extent = await sdk.Map.getMapExtent();
+            const fitW = (maxLon - minLon) / ((extent[2] - extent[0]) * CENTER_FIT);
+            const fitH = (maxY - minY) / ((mercatorY(extent[3]) - mercatorY(extent[1])) * CENTER_FIT);
+            const fit = Math.max(fitW, fitH);
+            if (fit > 1) {
+                const zoom = Math.max(CENTER_MIN_ZOOM, CENTER_ZOOM - Math.ceil(Math.log2(fit)));
+                await sdk.Map.setZoomLevel({ zoomLevel: zoom });
+            }
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] centrage impossible sur le segment ${id}`, e);
         }
