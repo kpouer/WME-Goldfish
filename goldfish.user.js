@@ -2661,8 +2661,11 @@
     let reportTitle = null;
     /** False while the panel shows the direction analysis: no backdrop, the map stays fully usable. */
     let reportModal = true;
+    /** Direction analysis shown in the panel ({ findings, measured, dropped }), null otherwise. */
+    let analysisShown = null;
 
     function hideReport() {
+        analysisShown = null;
         reportPos = null;
         reportMinimized = false;
         if (reportPanel) reportPanel.style.display = 'none';
@@ -2940,6 +2943,7 @@
     function showPanel(titleText, rows, emptyText, notes, buttons, header = null, onExclude = null, removedNodes = [], onExcludeNode = null) {
         reportPanel.replaceChildren();
         reportModal = true;
+        analysisShown = null;
         showHoverHalo(null); // the hovered row is gone (no mouseleave)
         showHoverNode(null);
         const title = reportHeader(titleText);
@@ -3254,7 +3258,7 @@
         twoWay: {
             needs: (s) => !s.isTwoWay,
             simulate: () => ({ isTwoWay: true }),
-            write: (segmentId) => sdk.DataModel.Segments.updateDirection({ segmentId, direction: 'TWO_WAY' }),
+            write: (segmentId) => sdk.DataModel.Segments.updateSegment({ segmentId, direction: 'TWO_WAY' }),
             describe: (change) => change.twoWay(),
             changed: () => 'set to two-way',
             untouched: 'already two-way',
@@ -4268,29 +4272,42 @@
         showAnalysis(findings, measured, dropped);
     }
 
-    /** Panel of the analysis: the table of the inconsistent segments, a halo around them, notes. */
-    function showAnalysis(findings, measured, dropped) {
+    /**
+     * Panel of the analysis: the table of the inconsistent segments and notes. No halo around the listed segments:
+     * only the row under the mouse gets one (showHoverHalo). `keepPos`: redrawn in place (after a save).
+     */
+    function showAnalysis(findings, measured, dropped, keepPos = false) {
+        const pos = reportPos;
         const notes = [{ text: t('analyzeStats', measured) }];
         if (dropped) notes.push({ text: t('analyzeLimit', ANALYZE_MAX_SEGMENTS, dropped) });
-        const pending = () => findings.filter((f) => !f.fixed).map((f) => f.id);
         showPanel(t('analyzeTitle', findings.length), [], null, notes, [{ label: t('close'), onClick: hideReport }],
-            directionTable(findings, () => drawHalo(pending())));
+            directionTable(findings));
         // Not modal (it writes nothing until a fix is clicked): the map can be moved and edited while it stays
         // open. Small, in the top right corner, so that it hides as little of the map as possible.
         reportModal = false;
         updateModal();
         reportPanel.style.maxWidth = 'min(460px, calc(100vw - 8px))';
-        reportPos = { left: window.innerWidth, top: 70 };
+        reportPos = keepPos && pos ? pos : { left: window.innerWidth, top: 70 };
         positionReportPanel();
-        drawHalo(pending());
+        analysisShown = { findings, measured, dropped };
+    }
+
+    /** After a save: the analysis stays open, without the segments fixed since (closed when none is left). */
+    function pruneAnalysisAfterSave() {
+        if (!analysisShown || reportPanel?.style.display !== 'block') return;
+        const { findings, measured, dropped } = analysisShown;
+        const left = findings.filter((f) => !f.fixed);
+        if (left.length === findings.length) return;
+        if (!left.length) hideReport();
+        else showAnalysis(left, measured, dropped, true);
     }
 
     /**
      * Table of the analysis, one row per segment: name, id, length, current direction, what the traces show and a
      * fix button (disabled when the segment is not editable). Hovering a row draws the red halo around the segment,
-     * a click centers the map on it and selects it. `onFixed` runs after each successful fix.
+     * a click centers the map on it and selects it.
      */
-    function directionTable(findings, onFixed) {
+    function directionTable(findings) {
         const scroller = document.createElement('div');
         Object.assign(scroller.style, { maxHeight: 'min(260px, 40vh)', overflowY: 'auto', marginTop: '2px', border: '1px solid var(--gf-table-border)' });
         const table = document.createElement('table');
@@ -4358,7 +4375,6 @@
                 done.style.color = 'var(--gf-note)';
                 action.replaceChildren(done);
                 row.style.opacity = '0.6';
-                onFixed();
             });
             action.appendChild(button);
         }
@@ -4388,7 +4404,8 @@
         runLog = new Map();
         try {
             if (!reserveEdits([editKey(f.id)])) return false;
-            await sdk.DataModel.Segments.updateDirection({ segmentId: f.id, direction: f.fix });
+            // The SDK has no updateDirection: the direction is an updateSegment attribute.
+            await sdk.DataModel.Segments.updateSegment({ segmentId: f.id, direction: f.fix });
             // Never count a success without checking it.
             const after = await segmentById(f.id);
             if (!after || segmentDirection(after) !== f.fix) {
@@ -6353,7 +6370,9 @@
             eventHandler: ({ dataModelName }) => {
                 if (dataModelName !== 'segments') return;
                 commitPendingEdits();
-                hideReport();
+                // The direction analysis is not modal: it may stay open across a save, minus what was applied.
+                if (analysisShown) pruneAnalysisAfterSave();
+                else hideReport();
                 scheduleRefresh();
             },
         });
