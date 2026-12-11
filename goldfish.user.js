@@ -4643,6 +4643,8 @@
             const mergeable = new Set();
             for (const id of (await getTargetSegments(deleted)).keys()) {
                 const skip = (why) => console.log(`[${SCRIPT_ID}] geometry: segment ${id} ignored (${why})`);
+                // Edits in progress: only the new segments are touched, never the saved ones.
+                if (plan.unsavedCount > 0 && id >= 0) { skip('saved segment while edits are in progress'); continue; }
                 if (deleted.has(id)) { skip('deleted by the delete step'); continue; }
                 const why = await simplifyRefusal(sim.get(id), visible);
                 if (why) { skip(why); continue; }
