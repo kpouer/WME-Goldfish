@@ -2647,6 +2647,8 @@
     let reportPos = null;
     let reportMinimized = false;
     let reportTitle = null;
+    /** False while the panel shows the direction analysis: no backdrop, the map stays fully usable. */
+    let reportModal = true;
 
     function hideReport() {
         reportPos = null;
@@ -2726,7 +2728,7 @@
 
     /** Modal while the panel is shown or a summary/run is in progress. */
     function isModal() {
-        return busyNow || reportPanel?.style.display === 'block';
+        return busyNow || (reportModal && reportPanel?.style.display === 'block');
     }
 
     function updateModal() {
@@ -2878,6 +2880,7 @@
      */
     function showPanel(titleText, rows, emptyText, notes, buttons, header = null, onExclude = null, removedNodes = [], onExcludeNode = null) {
         reportPanel.replaceChildren();
+        reportModal = true;
         showHoverHalo(null); // the hovered row is gone (no mouseleave)
         showHoverNode(null);
         const title = reportHeader(titleText);
@@ -4213,6 +4216,13 @@
         const pending = () => findings.filter((f) => !f.fixed).map((f) => f.id);
         showPanel(t('analyzeTitle', findings.length), [], null, notes, [{ label: t('close'), onClick: hideReport }],
             directionTable(findings, () => drawHalo(pending())));
+        // Not modal (it writes nothing until a fix is clicked): the map can be moved and edited while it stays
+        // open. Small, in the top right corner, so that it hides as little of the map as possible.
+        reportModal = false;
+        updateModal();
+        reportPanel.style.maxWidth = 'min(460px, calc(100vw - 8px))';
+        reportPos = { left: window.innerWidth, top: 70 };
+        positionReportPanel();
         drawHalo(pending());
     }
 
@@ -4223,10 +4233,10 @@
      */
     function directionTable(findings, onFixed) {
         const scroller = document.createElement('div');
-        Object.assign(scroller.style, { maxHeight: 'max(120px, calc(100vh - 190px))', overflowY: 'auto', marginTop: '2px', border: '1px solid var(--gf-table-border)' });
+        Object.assign(scroller.style, { maxHeight: 'min(260px, 40vh)', overflowY: 'auto', marginTop: '2px', border: '1px solid var(--gf-table-border)' });
         const table = document.createElement('table');
-        Object.assign(table.style, { width: '100%', borderCollapse: 'collapse', font: '12px sans-serif' });
-        const cellStyle = { padding: '2px 6px', borderBottom: '1px solid var(--gf-row-border)', textAlign: 'left', verticalAlign: 'top' };
+        Object.assign(table.style, { width: '100%', borderCollapse: 'collapse', font: '11px sans-serif' });
+        const cellStyle = { padding: '2px 4px', borderBottom: '1px solid var(--gf-row-border)', textAlign: 'left', verticalAlign: 'top' };
         const head = table.createTHead().insertRow();
         for (const text of t('analyzeHeaders')) {
             const th = document.createElement('th');
