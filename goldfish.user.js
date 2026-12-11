@@ -109,6 +109,8 @@
     const ANALYZE_MAX_SEGMENTS = 200; // visible segments analyzed at most, nearest the map center first
     const ANALYZE_IGNORED_ROAD_TYPES = new Set([...NON_ROUTABLE_ROAD_TYPES, 15]); // non-routable paths and ferries
     const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
+    const LONG_SEGMENT_M = 50;     // a simplified segment longer than this must lose at least LONG_SEGMENT_MIN_REMOVED points, else it is ignored
+    const LONG_SEGMENT_MIN_REMOVED = 10;
     const MIN_SHAPE_ANGLE_DEG = 20; // a recomputed geometry never keeps a shape point whose two pieces meet at a sharper angle (spike)
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
     const DOGLEG_REMOVE_M = 5;     // GPS traces only: shape point closer than this to an end node, removed (the simplification keeps doglegs)
@@ -1159,6 +1161,13 @@
         let total = 0;
         for (let i = 1; i < c.length; i++) total += haversine(c[i - 1], c[i]);
         return total;
+    }
+
+    /** Simplification worth applying: a segment over LONG_SEGMENT_M must lose at least LONG_SEGMENT_MIN_REMOVED shape points. */
+    function simplificationWorthIt(coords, removed) {
+        if (removed <= 0) return false;
+        if (removed >= LONG_SEGMENT_MIN_REMOVED) return true;
+        return lineLength({ coordinates: coords }) <= LONG_SEGMENT_M;
     }
 
     /** Unsaved segments (negative id) shorter than MAX_LENGTH_M: never an existing segment. */
@@ -5279,8 +5288,8 @@
                 const coords = sim.get(id).geometry.coordinates;
                 const after = douglasPeucker(coords, DP_EPSILON_M, true).length;
                 const removed = coords.length - after;
-                if (removed === 0) {
-                    console.log(`[${SCRIPT_ID}] geometry: segment ${id} targeted but nothing to remove (${coords.length} points)`,
+                if (!simplificationWorthIt(coords, removed)) {
+                    console.log(`[${SCRIPT_ID}] geometry: segment ${id} ignored (${removed} point(s) to remove${removed > 0 ? `, under ${LONG_SEGMENT_MIN_REMOVED} on a segment over ${LONG_SEGMENT_M} m` : ''}; ${coords.length} points)`,
                         coords.map((c, i) => `#${i}: ${haversine(coords[0], c).toFixed(1)} m from start, ${haversine(coords[coords.length - 1], c).toFixed(1)} m from end`));
                     continue;
                 }
@@ -5464,7 +5473,8 @@
                 else {
                     const coords = seg.geometry.coordinates;
                     const after = douglasPeucker(coords, DP_EPSILON_M, true).length;
-                    if (after < coords.length) log('geometry', `simplified: ${coords.length} -> ${after} point(s)`);
+                    if (after < coords.length && !simplificationWorthIt(coords, coords.length - after)) log('geometry', `ignored: only ${coords.length - after} point(s) removable on a segment over ${LONG_SEGMENT_M} m (at least ${LONG_SEGMENT_MIN_REMOVED} needed)`);
+                    else if (after < coords.length) log('geometry', `simplified: ${coords.length} -> ${after} point(s)`);
                     else log('geometry', `no shape point removed (${coords.length} point(s), all further than ${DP_EPSILON_M} m from their chord, or protected near a node)`);
                 }
                 for (const nodeId of new Set([seg.fromNodeId, seg.toNodeId])) {
@@ -6212,7 +6222,7 @@
                 if (quotaBlocked) break;
                 const coords = segment.geometry.coordinates;
                 const simplified = douglasPeucker(coords, DP_EPSILON_M, true);
-                if (simplified.length === coords.length) continue;
+                if (!simplificationWorthIt(coords, coords.length - simplified.length)) continue;
                 if (!reserveEdits([editKey(id)])) break;
                 try {
                     await sdk.DataModel.Segments.updateSegment({
