@@ -2736,7 +2736,7 @@
                 const x = document.createElement('button');
                 x.textContent = '\u00d7';
                 x.title = t('tableExclude');
-                Object.assign(x.style, { border: 'none', background: 'none', cursor: 'pointer', font: 'bold 14px sans-serif', lineHeight: '1', padding: '0 2px', color: 'var(--gf-danger)' });
+                Object.assign(x.style, { border: 'none', background: 'none', cursor: 'pointer', font: 'bold 12px sans-serif', lineHeight: 'normal', margin: '0', padding: '0 2px', display: 'block', color: 'var(--gf-danger)' });
                 x.addEventListener('click', (e) => {
                     e.stopPropagation();
                     showHoverHalo(null);
