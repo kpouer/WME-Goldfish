@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased (since 0.30.0)
+
+### New
+
+**Koifish**
+- With segment suggestions selected, the fish becomes two koi. It rejects the suggestions shorter than 1 m ("Looks like a bug"), also those already added to the map but not saved, and adds the others to the map with WME's own button.
+- The segments added from suggestions get "None" street and city, the Street type, no *unpaved* flag and two-way, then the useless nodes between them are merged and their geometry simplified. Pieces of an existing segment cut by a suggestion keep their name and road type.
+- Open suggestions shorter than 1 m are circled in dashed red.
+
+**Direction analysis**
+- A new button lists the segments (selection, otherwise visible ones) whose direction does not match the GPS traces, with a fix button for each. The list is not modal and stays open across a save, without the fixed rows.
+
+**Summary**
+- Hovering a row circles its segment in red, a click centers the map on it (zoom 17, or enough to show the whole segment) and selects it.
+- A cross removes a segment from the plan. The nodes removed by merges are listed below the table, and a cross keeps a node (its merge is dropped).
+- The map can be panned and zoomed while the summary is open.
+
+**Detection**
+- Segment ends less than 1 m from the next shape point are circled in purple (roundabouts excluded).
+- Unconnected nodes of non-routable paths are ignored by default (option in the Scripts tab).
+
+**Interface**
+- Scripts tab: actions run by the fish, buttons shown in the toolbar, toolbar orientation (horizontal or vertical), button to bring the toolbar back into view.
+- The move panel opens above the toolbar when it sits in the lower half of the window.
+- The clone button is always shown; the selection-only buttons (straighten, align, GPS traces, clone) are disabled while nothing is selected.
+- The fish is the script icon.
+
+### Changes
+- Merging no longer depends on the angle at the node (120° limit removed).
+- Doglegs are never simplified.
+- A segment over 50 m is only simplified when it loses at least 10 shape points.
+- While edits are in progress, only new segments are simplified. Without a selection nor edits in progress, the visible segments are limited to 20 changed objects, nearest the map center first.
+- The rollback button undoes only Goldfish's own actions, not the editor's.
+- Hourly cap: a segment created by the script counts with the one it comes from, a whole roundabout counts once, and undone edits release their reservation (taken back on redo).
+- Shift and roundabout changes no longer require saved segments to be visible on screen.
+- The "None" street and city, Street type, unpaved and two-way changes are only made by the koi (no button nor checkbox anymore).
+
+### Removed
+- The short segment delete action (short unsaved segments come from suggestions, which the koi rejects).
+
 ## Since 0.22 (version 0.29.2)
 
 ### New

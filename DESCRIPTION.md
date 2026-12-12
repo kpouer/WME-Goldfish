@@ -15,6 +15,7 @@ Goldfish draws markers on the map and updates them automatically while you edit:
 - **Segments that are too short**: unsaved segments shorter than 1 m are circled in red, and a badge on the button shows how many there are. Saved segments are never reported.
 - **Unconnected nodes**: a dangling node is marked when another segment is closer than 5 m (at any distance for Primary Street, Minor/Major Highway, Freeway and Ramp).
 - **Shape point too close to a node**: a segment end lying less than 1 m from the next shape point is circled in purple (saved or unsaved segment), so you can fix that dogleg by hand.
+- **Short suggestions**: open segment suggestions shorter than 1 m get a dashed red circle: they must be rejected (WME refuses to save them).
 - **Google suggestions**: open segment-creation suggestions from the Google account, for road types above Street, get a green halo (read-only).
 
 ### Cleanup actions
@@ -29,13 +30,13 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 | | **Align**: put the intermediate nodes of a chain on the line between its two ends | Selection (a single chain) |
 | | **GPS traces**: realign on the GPS traces (see below) | Selection |
 | | **Clone**: copy the selection 5 m to the east (or south), connections included | Selection (not roundabouts) |
-| ↶ | **Rollback**: undo the pending changes with WME's undo | |
-| ⚙ | Options: choose which actions **Clean** runs | |
+| | **Direction analysis**: list the segments whose direction does not match the GPS traces (see below) | Selection, otherwise the visible segments |
+| ↶ | **Rollback**: undo Goldfish's own changes (not yours) with WME's undo | |
 | « | Collapse the bar to the fish and its counters (» expands it) | |
 
-With segment suggestions selected, the fish becomes the koi: the segments it adds to the map get street and city "None", the *Street* road type, two-way and no *unpaved* flag (these changes are only made by the koi), then the useless nodes between them are merged and their geometry is simplified, as **Simplify geometry** does.
+With segment suggestions selected, the fish becomes the koi: it rejects those shorter than 1 m ("Looks like a bug") and adds the others to the map; the segments it adds to the map get street and city "None", the *Street* road type, two-way and no *unpaved* flag (these changes are only made by the koi), then the useless nodes between them are merged and their geometry is simplified, as **Simplify geometry** does.
 
-Straighten, align, GPS traces and clone are applied at once, without a summary (WME's undo reverts them). Keyboard shortcuts, editable in the WME *Scripts* tab: `1` fish, `2` straighten, `3` align, `4` GPS traces.
+Straighten, align, GPS traces and clone need a selection (their buttons are disabled otherwise) and are applied at once, without a summary (WME's undo reverts them). Keyboard shortcuts, editable in the WME *Scripts* tab: `1` fish, `2` straighten, `3` align, `4` GPS traces.
 
 **Simplify geometry** does two things:
 
@@ -47,6 +48,10 @@ Saved segments are only touched when they are visible on screen and when your ra
 ### Realign on the GPS traces
 
 Select segments and click the **GPS traces** button: Goldfish reads WME's GPS traces layer (only the traces running the segment's way; a two-way road is centered between its two directions) and measures every 5 m how far the segment lies from them. A segment more than 2 m away is redrawn onto the traces, curves included, and its end nodes follow; otherwise you are told it is already aligned. Tunnels, underground segments, roundabouts, little-used roads and stacked interchanges are left alone. Like the other standalone buttons (straighten, align, clone), it applies at once; WME's undo reverts it.
+
+### Check the direction
+
+The **direction analysis** button reads the same GPS traces on the selection, otherwise on the visible segments, and lists the segments whose direction does not match: one-way roads driven the other way or both ways, two-way roads driven one way only, unknown directions. Nothing is written until you click a row's fix button; the list stays open while you move and edit the map. Check before fixing: some traces may come from a nearby road or from isolated wrong-way drivers.
 
 ### Move the selection
 
@@ -75,7 +80,7 @@ After the run, a message gives the number of changes applied. Everything can be 
 ## Usage
 
 1. Draw or import segments, or select the ones to process.
-2. Open the **options** button to choose the actions run by **Clean**, or click a single action button.
+2. Choose the actions run by **Clean** in the WME *Scripts* tab, or click a single action button.
 3. Check the summary, then click **Apply**.
 4. Check the result, then save in WME.
 
@@ -108,6 +113,7 @@ Goldfish place des repères sur la carte et les met à jour automatiquement pend
 - **Segments trop courts** : les segments non enregistrés de moins de 1 m sont entourés en rouge, et un badge sur le bouton en indique le nombre. Les segments enregistrés ne sont jamais signalés.
 - **Nœuds non connectés** : un nœud en bout de segment est signalé quand un autre segment est à moins de 5 m (à toute distance pour Primary Street, Minor/Major Highway, Freeway et Ramp).
 - **Point de forme trop proche d'un nœud** : une extrémité de segment à moins de 1 m du point de forme suivant est entourée en violet (segment enregistré ou non), pour corriger ce dogleg à la main.
+- **Suggestions trop courtes** : les suggestions de segment ouvertes de moins de 1 m sont entourées d'un cercle rouge en pointillés : elles doivent être rejetées (WME refuse de les enregistrer).
 - **Suggestions Google** : les suggestions de création de segment ouvertes du compte Google, pour les types de route supérieurs à Street, reçoivent un halo vert (lecture seule).
 
 ### Actions de nettoyage
@@ -122,13 +128,13 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 | | **Aligner** : place les nœuds intermédiaires d'une chaîne sur la droite entre ses deux extrémités | Sélection (une seule chaîne) |
 | | **Traces GPS** : réaligne sur les traces GPS (voir plus bas) | Sélection |
 | | **Cloner** : copie la sélection à 5 m à l'est (ou au sud), connexions comprises | Sélection (hors ronds-points) |
-| ↶ | **Annuler** : défait les modifications en attente avec l'annulation de WME | |
-| ⚙ | Options : actions lancées par **Nettoyer** | |
+| | **Analyse du sens** : liste les segments dont le sens ne correspond pas aux traces GPS (voir plus bas) | Sélection, sinon les segments visibles |
+| ↶ | **Annuler** : défait les modifications de Goldfish (pas les vôtres) avec l'annulation de WME | |
 | « | Réduire la barre au poisson et à ses compteurs (» la déplie) | |
 
-Quand des suggestions de segment sont sélectionnées, le poisson devient le koï : les segments qu'il ajoute à la carte passent en rue et ville « Aucune », en type *Street*, en double sens et sans option *non bitumé* (seul le koï fait ces changements), puis les nœuds inutiles entre eux sont fusionnés et leur géométrie simplifiée, comme le fait **Simplifier la géométrie**.
+Quand des suggestions de segment sont sélectionnées, le poisson devient le koï : il rejette celles de moins de 1 m (« Looks like a bug ») et ajoute les autres à la carte ; les segments qu'il ajoute à la carte passent en rue et ville « Aucune », en type *Street*, en double sens et sans option *non bitumé* (seul le koï fait ces changements), puis les nœuds inutiles entre eux sont fusionnés et leur géométrie simplifiée, comme le fait **Simplifier la géométrie**.
 
-Rendre rectiligne, aligner, traces GPS et cloner s'appliquent directement, sans résumé (l'annulation de WME les défait). Raccourcis clavier, modifiables dans l'onglet *Scripts* de WME : `1` poisson, `2` rectiligne, `3` aligner, `4` traces GPS.
+Rendre rectiligne, aligner, traces GPS et cloner nécessitent une sélection (leurs boutons sont désactivés sinon) et s'appliquent directement, sans résumé (l'annulation de WME les défait). Raccourcis clavier, modifiables dans l'onglet *Scripts* de WME : `1` poisson, `2` rectiligne, `3` aligner, `4` traces GPS.
 
 **Simplifier la géométrie** fait deux choses :
 
@@ -140,6 +146,10 @@ Les segments enregistrés ne sont touchés que s'ils sont visibles à l'écran e
 ### Réaligner sur les traces GPS
 
 Sélectionnez des segments et cliquez sur le bouton **traces GPS** : Goldfish lit le calque des traces GPS de WME (seulement les traces dans le sens du segment ; un double sens est centré entre ses deux sens) et mesure tous les 5 m l'écart entre le segment et les traces. Un segment à plus de 2 m est redessiné sur les traces, virages compris, et ses nœuds d'extrémité suivent ; sinon, un message indique qu'il est déjà aligné. Les tunnels, segments souterrains, ronds-points, routes peu fréquentées et échangeurs empilés ne sont pas modifiés. Comme les autres boutons indépendants (rendre rectiligne, aligner, cloner), il s'applique directement ; l'annulation de WME le défait.
+
+### Vérifier le sens de circulation
+
+Le bouton d'**analyse du sens** lit les mêmes traces GPS sur la sélection, sinon sur les segments visibles, et liste les segments dont le sens ne correspond pas : sens uniques parcourus à contresens ou dans les deux sens, doubles sens parcourus dans un seul sens, sens inconnus. Rien n'est écrit avant de cliquer sur le bouton de correction d'une ligne ; la liste reste ouverte pendant que vous déplacez et modifiez la carte. Vérifiez avant de corriger : certaines traces peuvent venir d'une route voisine ou de rares conducteurs à contresens.
 
 ### Déplacer la sélection
 
@@ -168,7 +178,7 @@ Rien n'est modifié avant de cliquer sur **Appliquer**. Tant que le résumé est
 ## Utilisation
 
 1. Dessinez ou importez des segments, ou sélectionnez ceux à traiter.
-2. Ouvrez le bouton **options** pour choisir les actions lancées par **Nettoyer**, ou cliquez sur le bouton d'une seule action.
+2. Choisissez les actions lancées par **Nettoyer** dans l'onglet *Scripts* de WME, ou cliquez sur le bouton d'une seule action.
 3. Vérifiez le résumé, puis cliquez sur **Appliquer**.
 4. Vérifiez le résultat, puis enregistrez dans WME.
 
