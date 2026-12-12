@@ -734,7 +734,7 @@
         await registerShortcuts();
         await registerScriptTab();
         createToolbar();
-        updateCloneButton();
+        updateSelectionButtons();
         // Started when the script loaded; the halo is set whenever the answer arrives (never awaited).
         publishedVersion.then(showVersionState);
         registerEvents();
@@ -2476,7 +2476,7 @@
 
     /** Selection changed: the panel only makes sense with selected segments; the roundabout sections follow it. */
     async function onSelectionChanged() {
-        updateCloneButton();
+        updateSelectionButtons();
         updateFishIcon();
         if (!shiftPanelOpen() || busyNow) return;
         let ids = [];
@@ -2718,25 +2718,26 @@
         }
     }
 
-    /** Incremented on each clone button update: an older one still reading the selection gives up. */
-    let cloneButtonToken = 0;
+    /** Actions that only work on the selection: their button is disabled while no segment is selected. */
+    const SELECTION_ACTIONS = STANDALONE_ACTIONS;
+    /** True while segments are selected (read by updateSelectionButtons, also used by setBusy). */
+    let hasSelection = false;
+    /** Incremented on each update: an older one still reading the selection gives up. */
+    let selectionButtonsToken = 0;
 
-    /** The clone button is only shown with selected segments, none of them on a roundabout. */
-    async function updateCloneButton() {
-        const button = actionButtons.clone;
-        if (!button) return;
-        const token = ++cloneButtonToken;
-        let show = false;
+    /** Disables the buttons of the actions that need a selection while no segment is selected (always shown). */
+    async function updateSelectionButtons() {
+        const token = ++selectionButtonsToken;
+        let selected = false;
         try {
-            const ids = await selectedSegmentIds();
-            show = ids.length > 0;
-            for (const id of ids) {
-                if (!show) break;
-                const segment = await segmentById(id);
-                show = segment != null && segment.junctionId == null;
-            }
-        } catch (e) { /* unreadable selection: hidden */ }
-        if (token === cloneButtonToken) button.style.display = show ? '' : 'none';
+            selected = (await selectedSegmentIds()).length > 0;
+        } catch (e) { /* unreadable selection: no selection */ }
+        if (token !== selectionButtonsToken) return;
+        hasSelection = selected;
+        for (const key of SELECTION_ACTIONS) {
+            const button = actionButtons[key];
+            if (button) button.disabled = busyNow || !selected;
+        }
     }
 
     /** Shift arrow: moves the selection by the panel's distance in that direction (applied at once, no summary). */
@@ -5493,6 +5494,8 @@
             button.disabled = busy;
             if (!busy) button.blur();
         }
+        // Without a selection, the selection-only buttons stay disabled.
+        if (!busy) for (const key of SELECTION_ACTIONS) if (actionButtons[key]) actionButtons[key].disabled = !hasSelection;
     }
 
     /**
