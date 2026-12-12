@@ -405,7 +405,7 @@
                 noShapePoint: (id) => `le segment ${id} n'a plus de point de géométrie entre ses nœuds`,
                 angle: `l'angle doit être compris entre 0 et ${ROTATE_MAX_DEG}°`,
                 tooSmall: `le diamètre ne peut pas descendre sous ${ROUNDABOUT_MIN_DIAMETER_M} m`,
-                locked: (kind, id) => `${kind === 'node' ? 'le nœud' : 'le segment'} ${id} n'est pas visible à l'écran ou pas modifiable`,
+                locked: (kind, id) => `${kind === 'node' ? 'le nœud' : 'le segment'} ${id} n'est pas modifiable`,
             },
             rollbackTitle: "Annuler uniquement les modifications faites par Goldfish, pas vos propres éditions (l'annulation de WME répétée tant que la dernière action vient de Goldfish ; rétablissables avec le rétablissement de WME)",
             rollbackConfirm: (n) => `Annuler les actions de Goldfish (${n}) ?`,
@@ -606,7 +606,7 @@
                 noShapePoint: (id) => `segment ${id} has no geometry point left between its nodes`,
                 angle: `the angle must be between 0 and ${ROTATE_MAX_DEG}°`,
                 tooSmall: `the diameter cannot go below ${ROUNDABOUT_MIN_DIAMETER_M} m`,
-                locked: (kind, id) => `${kind} ${id} is not visible on screen or not editable`,
+                locked: (kind, id) => `${kind} ${id} is not editable`,
             },
             rollbackTitle: 'Undo only the changes made by Goldfish, not your own edits (WME undo repeated while the latest action comes from Goldfish; can be redone with WME redo)',
             rollbackConfirm: (n) => `Undo Goldfish's actions (${n})?`,
@@ -1615,12 +1615,13 @@
     }
 
     /**
-     * Rights of a plan that moves nodes (align, shift, roundabout changes): every moved node (canMoveNode) and every
-     * touched segment (geometryRefusal, saved ones visible) must be allowed. Returns the first blocker
+     * Rights of a plan that moves nodes (align, GPS traces, shift, roundabout changes): every moved node (canMoveNode)
+     * and every touched segment (geometryRefusal) must be allowed; saved segments must also be visible in the map
+     * extent unless `requireVisible` is false (move actions). Returns the first blocker
      * `{ kind: 'node' | 'segment', id }`, or null.
      */
-    async function nodeMoveBlocker(sim, touched, moves) {
-        const visible = await visibleIfSaved(touched);
+    async function nodeMoveBlocker(sim, touched, moves, requireVisible = true) {
+        const visible = requireVisible ? await visibleIfSaved(touched) : null;
         for (const { nodeId } of moves) {
             if (!(await canMoveNode(nodeId))) return { kind: 'node', id: nodeId };
         }
@@ -5220,7 +5221,7 @@
      * Second half of the move plans (shift, rotate, resize): the segments `wholeIds` and their end nodes are moved
      * by `move` ([lon, lat] -> [lon, lat]); unselected segments connected to a moved node follow (only their end on
      * that node, or the whole segment when both its nodes move). All-or-nothing: every moved node and every touched
-     * segment must be editable (saved segments visible in the map extent), and no segment may become shorter than
+     * segment must be editable (saved segments need not be visible), and no segment may become shorter than
      * MAX_LENGTH_M. The nodes in `fixedNodeIds` never move: the ends of the whole segments on them stay in place.
      * Fills and returns `result` ({ ids, selected, moves, geoms: id -> { from, to, whole }, log }), or a refusal.
      */
@@ -5268,11 +5269,12 @@
     }
 
     /**
-     * Rights of a move plan: every moved node and every touched segment must be editable, saved segments visible in
-     * the map extent. Returns the refusal, or null when everything is allowed.
+     * Rights of a move plan: every moved node and every touched segment must be editable. Saved segments need not be
+     * visible in the map extent: a selection is often only partly on screen when shifted. Returns the refusal, or
+     * null when everything is allowed.
      */
     async function moveRightsRefusal(sim, touched, moves) {
-        const blocker = await nodeMoveBlocker(sim, touched, moves);
+        const blocker = await nodeMoveBlocker(sim, touched, moves, false);
         return blocker && moveRefusal('locked', blocker.kind, blocker.id);
     }
 
