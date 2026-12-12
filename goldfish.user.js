@@ -2,9 +2,9 @@
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
 // @version      0.30.0
-// @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: clears name and city, sets Street and two-way, removes unpaved. Merges segments joined by a useless node, simplifies geometry (1 m, doglegs under 5 m removed). Realigns the selected segments on the GPS traces. Saved segments only touched when visible and allowed by your rank and area. Flags unconnected nodes. Summary before cleanup; never saves, max 500 scripted edits per hour.
-// @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les nœuds inutiles, simplifie la géométrie (1 m, doglegs < 5 m retirés). Réaligne les segments sélectionnés sur les traces GPS. Segments enregistrés modifiés si visibles et permis par rang et zone. Signale les nœuds non connectés. Résumé avant nettoyage, n'enregistre jamais, 500 éditions/h max.
-// @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: clears name and city, sets Street and two-way, removes unpaved. Merges segments joined by a useless node, simplifies geometry (1 m, doglegs under 5 m removed). Realigns the selected segments on the GPS traces. Saved segments only touched when visible and allowed by your rank and area. Flags unconnected nodes. Summary before cleanup; never saves, max 500 scripted edits per hour.
+// @description  Goldfish, a fish to help you manage Koifish. Koi: segments added from suggestions get no name, Street, two-way. Merges segments joined by a useless node, simplifies geometry (1 m, doglegs under 5 m removed). Realigns the selected segments on the GPS traces. Saved segments only touched when visible and allowed by your rank and area. Flags unconnected nodes. Summary before cleanup; never saves, max 500 scripted edits per hour.
+// @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Koï : segments ajoutés depuis les suggestions sans nom, en Street, double sens. Fusionne les nœuds inutiles, simplifie la géométrie (1 m, doglegs < 5 m retirés). Réaligne les segments sélectionnés sur les traces GPS. Segments enregistrés modifiés si visibles et permis par rang et zone. Signale les nœuds non connectés. Résumé avant nettoyage, n'enregistre jamais, 500 éditions/h max.
+// @description:en  Goldfish, a fish to help you manage Koifish. Koi: segments added from suggestions get no name, Street, two-way. Merges segments joined by a useless node, simplifies geometry (1 m, doglegs under 5 m removed). Realigns the selected segments on the GPS traces. Saved segments only touched when visible and allowed by your rank and area. Flags unconnected nodes. Summary before cleanup; never saves, max 500 scripted edits per hour.
 // @author       kpouer
 // @icon         data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20512%20512%22%3E%3Cg%20fill%3D%22%23F37934%22%3E%3Cpath%20d%3D%22M240.835%2C288.625c-19.528%2C25.107-64.51%2C122.453-145.4%2C116.873c-80.901-5.579-89.27-58.583-89.27-58.583c13.948%2C0%2C69.015%2C22.068%2C75.603-22.828c8.684-59.159%2C90.377-62.252%2C90.377-62.252c-71.131-2.79-59.039-53.905-84.949-72.347C58.974%2C169.408%2C0%2C199.074%2C0%2C199.074c61.503-209.497%2C234.181%2C16.781%2C234.181%2C16.781c-13.21%2C10.377-21.59%2C21.862-21.59%2C33.954C212.591%2C263.822%2C223.847%2C277.022%2C240.835%2C288.625z%22%2F%3E%3Cpath%20d%3D%22M428.437%2C179.378c-14.969-6.111-31.88-9.997-50.67-9.997c-23.305%2C0-66.008%2C9.52-102.632%2C24.89c-41.444-46.708%2C4.982-63.815%2C13.981-63.945c17.596-0.25%2C43.321%2C0%2C97.02-20.928C439.834%2C88.48%2C428.437%2C179.378%2C428.437%2C179.378z%22%2F%3E%3Cpath%20d%3D%22M429.368%2C367.453c-24.999%2C18.138-117.351%2C11.875-116.58-2.725c1.042-19.81%2C9.965-31.783%2C19.549-40.586c17.161%2C3.929%2C32.673%2C6.09%2C43.777%2C6.09c23.023%2C0%2C43.224-5.84%2C60.483-14.437C442.437%2C324.305%2C453.422%2C346.091%2C429.368%2C367.453z%22%2F%3E%3C%2Fg%3E%3Cpath%20fill%3D%22%23FBA026%22%20d%3D%22M512%2C249.803c0%2C0-25.313%2C45.308-73.4%2C69.243c-17.27%2C8.608-37.471%2C14.448-60.494%2C14.448c-46.22%2C0-168.77-37.471-168.77-83.69c0-22.914%2C30.133-43.68%2C66.138-58.789c36.624-15.37%2C79.327-24.89%2C102.632-24.89c18.79%2C0%2C35.701%2C3.886%2C50.67%2C9.997C483.235%2C198.319%2C512%2C249.803%2C512%2C249.803z%22%2F%3E%3Cg%20fill%3D%22%23F37934%22%3E%3Cpath%20d%3D%22M512%2C249.803c0%2C0-25.313%2C45.308-73.4%2C69.243h-0.011c-12.841-7.077-36.602-28.515-36.602-69.243s16.89-63.023%2C26.79-73.682C483.235%2C198.319%2C512%2C249.803%2C512%2C249.803z%22%2F%3E%3Cpath%20d%3D%22M363.809%2C226.055c-11.89%2C0-21.528-9.639-21.528-21.528c0-11.89%2C9.639-21.528%2C21.528-21.528V226.055z%22%2F%3E%3Cpath%20d%3D%22M363.809%2C269.113c-11.89%2C0-21.528-9.639-21.528-21.528c0-11.89%2C9.639-21.528%2C21.528-21.528V269.113z%22%2F%3E%3Cpath%20d%3D%22M363.809%2C312.169c-11.89%2C0-21.528-9.639-21.528-21.528c0-11.89%2C9.639-21.528%2C21.528-21.528V312.169z%22%2F%3E%3Cpath%20d%3D%22M304.107%2C233.808c-7.608%2C0-13.777-6.168-13.777-13.777c0-7.609%2C6.168-13.777%2C13.777-13.777V233.808z%22%2F%3E%3Cpath%20d%3D%22M304.107%2C261.361c-7.608%2C0-13.777-6.168-13.777-13.777c0-7.608%2C6.168-13.777%2C13.777-13.777V261.361z%22%2F%3E%3Cpath%20d%3D%22M304.107%2C288.913c-7.608%2C0-13.777-6.168-13.777-13.777c0-7.608%2C6.168-13.777%2C13.777-13.777V288.913z%22%2F%3E%3C%2Fg%3E%3Ccircle%20fill%3D%22%23CA463D%22%20cx%3D%22446.229%22%20cy%3D%22238.903%22%20r%3D%228.684%22%2F%3E%3C%2Fsvg%3E
 // @license      MIT
@@ -305,16 +305,8 @@
             shortcutClear: 'Retirer le raccourci',
             shortcutReset: (keys) => `Raccourci par défaut (${keys})`,
             shortcutTaken: (keys) => `${keys} est déjà utilisé`,
-            clean: 'Rue et ville « Aucune » (segments non enregistrés, ou enregistrés sans rue)',
-            roadType: 'Type Street (segments non enregistrés)',
-            unpaved: 'Retirer « non bitumé » (segments non enregistrés)',
-            twoWay: 'Double sens (segments non enregistrés)',
             geometry: 'Simplifier la géométrie (points de forme, nœuds inutiles)',
             geometryMergeUnsaved: 'Simplifier la géométrie (points de forme, nœuds inutiles ; fusion limitée aux segments non enregistrés)',
-            cleanDesc: 'Place les segments non enregistrés dans la rue sans nom de la ville sans nom. Un segment déjà enregistré garde son nom et sa ville.',
-            roadTypeDesc: 'Passe les segments non enregistrés en type Street.',
-            unpavedDesc: 'Décoche l\'option « non bitumé » des segments non enregistrés.',
-            twoWayDesc: 'Passe les segments non enregistrés en double sens.',
             geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse (quel que soit l'angle au nœud ; jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées ; les micro-doglegs, premier et dernier point de forme à moins de ${DOGLEG_PROTECT_M} m de leur nœud où la ligne tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}°, ne sont jamais touchés). Un autre point de forme où la ligne forme un angle de moins de ${MIN_SHAPE_ANGLE_DEG}° (pointe) est toujours retiré. Un rond violet signale une extrémité de segment à moins de ${CLOSE_SHAPE_M} m du point de forme suivant.`,
             straighten: 'Rendre rectilignes les segments sélectionnés',
             straightenDesc: 'Retire tous les points de forme des segments sélectionnés : chacun devient une ligne droite entre ses deux nœuds, qui ne bougent pas. Action indépendante, appliquée directement sans résumé : le poisson ne l\'exécute jamais. Un segment enregistré doit être visible à l\'écran et modifiable avec votre rang et votre zone d\'édition.',
@@ -514,16 +506,8 @@
             shortcutClear: 'Remove the shortcut',
             shortcutReset: (keys) => `Default shortcut (${keys})`,
             shortcutTaken: (keys) => `${keys} is already in use`,
-            clean: '"None" street and city (unsaved segments, or saved ones without a street)',
-            roadType: 'Street type (unsaved segments)',
-            unpaved: 'Remove "unpaved" (unsaved segments)',
-            twoWay: 'Two-way (unsaved segments)',
             geometry: 'Simplify geometry (shape points, useless nodes)',
             geometryMergeUnsaved: 'Simplify geometry (shape points, useless nodes; merge limited to unsaved segments)',
-            cleanDesc: 'Puts unsaved segments on the unnamed street of the unnamed city. A saved segment keeps its name and city.',
-            roadTypeDesc: 'Sets unsaved segments to the Street road type.',
-            unpavedDesc: 'Unchecks the "unpaved" option of unsaved segments.',
-            twoWayDesc: 'Sets unsaved segments to two-way.',
             geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits (whatever the angle at the node; never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept; micro-doglegs, the first and last shape points within ${DOGLEG_PROTECT_M} m of their node where the line turns by at least ${DOGLEG_MIN_DEVIATION_DEG}°, are never touched). Any other shape point where the line makes an angle sharper than ${MIN_SHAPE_ANGLE_DEG}° (spike) is always removed. A purple circle flags a segment end less than ${CLOSE_SHAPE_M} m from the next shape point.`,
             straighten: 'Straighten the selected segments',
             straightenDesc: 'Removes every shape point of the selected segments: each one becomes a straight line between its two nodes, which do not move. Standalone action, applied directly without a summary: the fish never runs it. A saved segment must be visible on screen and editable with your rank and editing area.',
@@ -1781,7 +1765,7 @@
     };
 
     /** Actions, in the order they are applied (checkboxes and toolbar buttons). */
-    const ACTIONS = ['clean', 'roadType', 'unpaved', 'twoWay', 'geometry'];
+    const ACTIONS = ['geometry'];
     /** Standalone actions: a toolbar button each, no checkbox, never run by the fish (Clean). */
     const STANDALONE_ACTIONS = ['straighten', 'align', 'trace', 'clone'];
     /** Actions applied by runDirect (no summary): the standalone buttons and the shift panel below the fish. */
@@ -1795,10 +1779,6 @@
      * `d` is stroked, `dots` are filled circles [cx, cy, r].
      */
     const ICONS = {
-        clean: { d: 'M19 20H8.5l-4.2-4.3a1 1 0 0 1 0-1.4l10-10a1 1 0 0 1 1.4 0l5 5a1 1 0 0 1 0 1.4L11.5 20M17.5 13.5L11 7' },
-        roadType: { d: 'M5 20L9 4M19 20L15 4M12 5v2.5M12 10.5v3M12 16.5V19' },
-        unpaved: { d: 'M2.5 19h19L15 8.5l-3.2 5-2.3-3L2.5 19', dots: [[6, 21.5, 0.9], [12, 21.5, 0.9], [18, 21.5, 0.9]] },
-        twoWay: { d: 'M4 8h15M15.5 4.5L19 8l-3.5 3.5M20 16H5M8.5 12.5L5 16l3.5 3.5' },
         geometry: { d: 'M3.5 17.5L9 10l5 5 6.5-9', dots: [[3.5, 17.5, 1.8], [9, 10, 1.8], [14, 15, 1.8], [20.5, 6, 1.8]] },
         straighten: { d: 'M4 18L20 6', dots: [[4, 18, 1.8], [20, 6, 1.8]] },
         align: { d: 'M3.5 18.5L20.5 5.5M5.5 5.5l3.5 3.5M9 6v3H6', dots: [[3.5, 18.5, 1.8], [12, 12, 1.8], [20.5, 5.5, 1.8]] },
@@ -2711,7 +2691,7 @@
     /**
      * Cleans the segments `ids` (unsaved, created by "Add to map" from the suggestions, never the pieces of a cut
      * existing segment): "None" street and "None" city (`cleanNewSegments`, the approval leaves them unnamed), road
-     * type Street and no "unpaved" flag (`applyAttributeAction`), each write reserved and logged.
+     * type Street, no "unpaved" flag and two-way (`applyAttributeAction`), each write reserved and logged.
      */
     async function cleanSuggestionSegments(ids) {
         await refreshCountry();
@@ -2720,7 +2700,7 @@
         runLog = new Map();
         try {
             await cleanNewSegments({ ids });
-            for (const key of ['roadType', 'unpaved']) {
+            for (const key of ['roadType', 'unpaved', 'twoWay']) {
                 if (quotaBlocked) break;
                 await applyAttributeAction(key, { ids });
             }

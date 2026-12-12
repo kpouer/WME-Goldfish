@@ -24,10 +24,6 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 | Button | Action | Segments concerned |
 |---|---|---|
 | 🐟 | **Clean**: runs every checked action | Those of the checked actions |
-| ⌫ | Set street and city to "None" | Unsaved segments only |
-| St | Set the *Street* road type | Unsaved segments only |
-| ⛰ | Remove the *unpaved* attribute | Unsaved segments only |
-| ⇄ | Make two-way | Unsaved segments only |
 | 〰 | Simplify geometry | Selection, otherwise the unsaved segments, otherwise the segments visible on the map |
 | | **Straighten**: keep only the two end points | Selection |
 | | **Align**: put the intermediate nodes of a chain on the line between its two ends | Selection (a single chain) |
@@ -36,6 +32,8 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 | ↶ | **Rollback**: undo the pending changes with WME's undo | |
 | ⚙ | Options: choose which actions **Clean** runs | |
 | « | Collapse the bar to the fish and its counters (» expands it) | |
+
+With segment suggestions selected, the fish becomes the koi: the segments it adds to the map get street and city "None", the *Street* road type, two-way and no *unpaved* flag. These changes are only made by the koi.
 
 Straighten, align, GPS traces and clone are applied at once, without a summary (WME's undo reverts them). Keyboard shortcuts, editable in the WME *Scripts* tab: `1` fish, `2` straighten, `3` align, `4` GPS traces.
 
@@ -120,10 +118,6 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 |---|---|---|
 | 🐟 | **Nettoyer** : lance toutes les actions cochées | Ceux des actions cochées |
 | 🗑 | Supprimer les segments de moins de 1 m | Non enregistrés uniquement |
-| ⌫ | Rue et ville à « Aucune » | Non enregistrés uniquement |
-| St | Type *Street* | Non enregistrés uniquement |
-| ⛰ | Retirer l'option *non bitumé* | Non enregistrés uniquement |
-| ⇄ | Passer en double sens | Non enregistrés uniquement |
 | 〰 | Simplifier la géométrie | Sélection, sinon les segments non enregistrés, sinon les segments visibles |
 | | **Rendre rectiligne** : ne garde que les deux extrémités | Sélection |
 | | **Aligner** : place les nœuds intermédiaires d'une chaîne sur la droite entre ses deux extrémités | Sélection (une seule chaîne) |
@@ -132,6 +126,8 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 | ↶ | **Annuler** : défait les modifications en attente avec l'annulation de WME | |
 | ⚙ | Options : actions lancées par **Nettoyer** | |
 | « | Réduire la barre au poisson et à ses compteurs (» la déplie) | |
+
+Quand des suggestions de segment sont sélectionnées, le poisson devient le koï : les segments qu'il ajoute à la carte passent en rue et ville « Aucune », en type *Street*, en double sens et sans option *non bitumé*. Seul le koï fait ces changements.
 
 Rendre rectiligne, aligner, traces GPS et cloner s'appliquent directement, sans résumé (l'annulation de WME les défait). Raccourcis clavier, modifiables dans l'onglet *Scripts* de WME : `1` poisson, `2` rectiligne, `3` aligner, `4` traces GPS.
 

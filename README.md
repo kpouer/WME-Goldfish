@@ -34,10 +34,6 @@ Applied in this order, after a summary (§6):
 
 | Button | Action | Segments concerned | Effect |
 |---|---|---|---|
-| ⌫ | Clean | Unsaved segments | Sets their street and city to "None", as the WME address form does. The name of a saved road is never erased. |
-| St | Street type | Unsaved segments | Sets the *Street* road type. |
-| ⛰ | Remove "unpaved" | Unsaved segments | Removes the *unpaved* attribute. |
-| ⇄ | Two-way | Unsaved segments | Makes them two-way. |
 | 〰 | Simplify geometry | Selection, otherwise the unsaved segments, otherwise the segments visible on the map | Merges segments joined by a useless node (see the country rules below), then removes useless shape points (see below). Segments created by the merges are simplified too. Roundabout segments are never touched. Saved segments are only processed when visible on screen and when your rank (lock level) and editing area allow it. |
 
 A node is useless when it joins exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits, and the two segments meet at the node at an angle of at least 120° (a sharper turn is kept), unless the merge would create a loop or a segment joining the same two nodes as an existing segment.
@@ -100,10 +96,7 @@ Functions that are the same in every country (not configurable):
 | Function | Segments concerned |
 |---|---|
 | 🗑 Delete segments < 1 m | Unsaved segments only |
-| ⌫ Clean (no name, no city) | Unsaved segments only |
-| St Street type | Unsaved segments only |
-| ⛰ Remove "unpaved" | Unsaved segments only |
-| ⇄ Two-way | Unsaved segments only |
+| Koi: "None" street and city, Street type, two-way, no *unpaved* | Segments it adds to the map from suggestions only |
 | 〰 Remove useless shape points | Selection, otherwise unsaved segments, otherwise visible segments; never roundabouts; saved ones only when visible on screen and within your rank and editing area; micro-doglegs kept |
 | Straighten, align, GPS traces, shift, roundabouts | Selection (and the segments connected to a moved node); saved ones only when visible on screen and within your rank and editing area |
 | Clone | Selection; the originals are never modified |
