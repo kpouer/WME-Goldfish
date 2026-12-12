@@ -122,7 +122,6 @@
     const DOGLEG_PROTECT_M = 10;   // first/last shape point kept if this close to its node (micro-dogleg: junction angle)
     const DOGLEG_REMOVE_M = 5;     // GPS traces only: shape point closer than this to an end node, removed (the simplification keeps doglegs)
     const DOGLEG_MIN_DEVIATION_DEG = 5; // ...and only if the line turns at it by at least this much (else almost aligned: no dogleg)
-    const MIN_MERGE_ANGLE_DEG = 120; // a node is not merged when its two segments meet at a sharper angle (180 = straight)
     const PREFS_KEY = `${SCRIPT_ID}-prefs`;
     const QUOTA_KEY = `${SCRIPT_ID}-quota`;
     const QUOTA_WINDOW_MS = 60 * 60 * 1000;  // one-hour sliding window
@@ -240,7 +239,7 @@
             collapse: 'Réduire la barre',
             expand: 'Afficher toutes les actions',
             cleanTitle: 'Clean : résumé des actions cochées, puis application',
-            koiTitle: (m) => `Koifish : rejette les suggestions sélectionnées de moins de ${m} m (« Looks like a bug ») et ajoute les autres à la carte`,
+            koiTitle: (m) => `Koifish : rejette les suggestions sélectionnées de moins de ${m} m (« Looks like a bug ») et ajoute les autres à la carte (type Rue, rue et ville « Aucune », non revêtu retiré)`,
             cleanTitleCount: (n) => `Clean : résumé des actions cochées, puis application (${n} segment${n > 1 ? 's' : ''} < ${MAX_LENGTH_M} m)`,
             planTitle: 'Goldfish : changements prévus',
             planNone: 'Aucun changement à faire',
@@ -320,7 +319,7 @@
             roadTypeDesc: 'Passe les segments non enregistrés en type Street.',
             unpavedDesc: 'Décoche l\'option « non bitumé » des segments non enregistrés.',
             twoWayDesc: 'Passe les segments non enregistrés en double sens.',
-            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse et qu'ils forment au nœud un angle d'au moins ${MIN_MERGE_ANGLE_DEG}° (jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées ; les micro-doglegs, premier et dernier point de forme à moins de ${DOGLEG_PROTECT_M} m de leur nœud où la ligne tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}°, ne sont jamais touchés). Un autre point de forme où la ligne forme un angle de moins de ${MIN_SHAPE_ANGLE_DEG}° (pointe) est toujours retiré. Un rond violet signale une extrémité de segment à moins de ${CLOSE_SHAPE_M} m du point de forme suivant.`,
+            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse (quel que soit l'angle au nœud ; jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées ; les micro-doglegs, premier et dernier point de forme à moins de ${DOGLEG_PROTECT_M} m de leur nœud où la ligne tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}°, ne sont jamais touchés). Un autre point de forme où la ligne forme un angle de moins de ${MIN_SHAPE_ANGLE_DEG}° (pointe) est toujours retiré. Un rond violet signale une extrémité de segment à moins de ${CLOSE_SHAPE_M} m du point de forme suivant.`,
             straighten: 'Rendre rectilignes les segments sélectionnés',
             straightenDesc: 'Retire tous les points de forme des segments sélectionnés : chacun devient une ligne droite entre ses deux nœuds, qui ne bougent pas. Action indépendante, appliquée directement sans résumé : le poisson ne l\'exécute jamais. Un segment enregistré doit être visible à l\'écran et modifiable avec votre rang et votre zone d\'édition.',
             straightenNoSelection: 'Goldfish : sélectionnez les segments à rendre rectilignes',
@@ -453,7 +452,7 @@
             collapse: 'Collapse the bar',
             expand: 'Show all actions',
             cleanTitle: 'Clean: summary of the checked actions, then apply',
-            koiTitle: (m) => `Koifish: rejects the selected suggestions under ${m} m ("Looks like a bug") and adds the others to the map`,
+            koiTitle: (m) => `Koifish: rejects the selected suggestions under ${m} m ("Looks like a bug") and adds the others to the map (Street type, "None" street and city, unpaved removed)`,
             cleanTitleCount: (n) => `Clean: summary of the checked actions, then apply (${n} segment${n > 1 ? 's' : ''} < ${MAX_LENGTH_M} m)`,
             planTitle: 'Goldfish: planned changes',
             planNone: 'Nothing to change',
@@ -533,7 +532,7 @@
             roadTypeDesc: 'Sets unsaved segments to the Street road type.',
             unpavedDesc: 'Unchecks the "unpaved" option of unsaved segments.',
             twoWayDesc: 'Sets unsaved segments to two-way.',
-            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits and meet at the node at an angle of at least ${MIN_MERGE_ANGLE_DEG}° (never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept; micro-doglegs, the first and last shape points within ${DOGLEG_PROTECT_M} m of their node where the line turns by at least ${DOGLEG_MIN_DEVIATION_DEG}°, are never touched). Any other shape point where the line makes an angle sharper than ${MIN_SHAPE_ANGLE_DEG}° (spike) is always removed. A purple circle flags a segment end less than ${CLOSE_SHAPE_M} m from the next shape point.`,
+            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits (whatever the angle at the node; never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept; micro-doglegs, the first and last shape points within ${DOGLEG_PROTECT_M} m of their node where the line turns by at least ${DOGLEG_MIN_DEVIATION_DEG}°, are never touched). Any other shape point where the line makes an angle sharper than ${MIN_SHAPE_ANGLE_DEG}° (spike) is always removed. A purple circle flags a segment end less than ${CLOSE_SHAPE_M} m from the next shape point.`,
             straighten: 'Straighten the selected segments',
             straightenDesc: 'Removes every shape point of the selected segments: each one becomes a straight line between its two nodes, which do not move. Standalone action, applied directly without a summary: the fish never runs it. A saved segment must be visible on screen and editable with your rank and editing area.',
             straightenNoSelection: 'Goldfish: select the segments to straighten',
@@ -2674,7 +2673,8 @@
                     ?? candidates.find((b) => b.getAttribute('color') === 'primary') ?? null;
             }
             if (!button) throw new Error('"Add to map" button not found');
-            const before = new Set((await sdk.DataModel.Segments.getAll()).map((s) => s.id));
+            const beforeSegments = new Map((await sdk.DataModel.Segments.getAll()).map((s) => [s.id, s]));
+            const before = new Set(beforeSegments.keys());
             button.click();
             for (let i = 0; i < 30; i++) {
                 await new Promise((resolve) => setTimeout(resolve, 100));
@@ -2683,11 +2683,14 @@
                 if (added.length === ids.length) break;
             }
             // The segments created by the approval (one per suggestion, unsaved) may appear after the status change.
+            let after = [];
             for (let i = 0; i < 30 && added.length; i++) {
-                created = (await sdk.DataModel.Segments.getAll()).map((s) => s.id).filter((id) => id < 0 && !before.has(id));
+                after = await sdk.DataModel.Segments.getAll();
+                created = after.map((s) => s.id).filter((id) => id < 0 && !before.has(id));
                 if (created.length >= added.length) break;
                 await new Promise((resolve) => setTimeout(resolve, 100));
             }
+            created = suggestionSegments(created, after, beforeSegments);
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] suggestions [${ids.join(', ')}] non ajoutées à la carte`, e);
         }
@@ -2695,21 +2698,51 @@
         if (failed.length) console.warn(`[${SCRIPT_ID}] suggestions toujours ouvertes après l'ajout à la carte : [${failed.join(', ')}]`);
         if (added.length) showToast(t('suggestionAdded', added.length), 4000);
         if (failed.length) showToast(t('suggestionAddFailed', failed.length), 4000);
-        if (added.length && !created.length) console.warn(`[${SCRIPT_ID}] suggestions [${added.join(', ')}] ajoutées mais aucun nouveau segment trouvé : rue et ville non mises à « Aucune »`);
-        if (created.length) await setNoneAddress(created);
+        if (added.length && !created.length) console.warn(`[${SCRIPT_ID}] suggestions [${added.join(', ')}] ajoutées mais aucun nouveau segment trouvé : segments non nettoyés`);
+        if (created.length) await cleanSuggestionSegments(created);
     }
 
     /**
-     * Sets "None" street and "None" city on the segments `ids` (unsaved, created by "Add to map", which leaves them
-     * unnamed: no street at all), through the cleanup step `cleanNewSegments` (reserved, verified, logged).
+     * Among the segments `created` by "Add to map", those of the suggestions themselves. The approval may cut an
+     * existing segment where the suggestion joins it (intersection): its pieces are new segments too, but they keep
+     * the old segment's name and road type, which must never be reset. A piece is a created segment that carries a
+     * street (a suggestion's segment has none), or whose points all lie within PIECE_TOLERANCE_M of a segment that
+     * disappeared during the approval (`beforeSegments`: id -> segment before the click, `after`: segments after).
      */
-    async function setNoneAddress(ids) {
+    function suggestionSegments(created, after, beforeSegments) {
+        const PIECE_TOLERANCE_M = 0.5;
+        const now = new Map(after.map((s) => [s.id, s]));
+        const removed = [...beforeSegments.values()].filter((s) => !now.has(s.id) && s.geometry?.coordinates?.length >= 2);
+        const kept = [];
+        for (const id of created) {
+            const seg = now.get(id);
+            const coords = seg?.geometry?.coordinates ?? [];
+            const source = removed.find((old) => coords.length && coords.every((p) => distanceToLine(p, old.geometry.coordinates) <= PIECE_TOLERANCE_M));
+            if (seg?.primaryStreetId != null || source) {
+                console.log(`[${SCRIPT_ID}] koifish: segment ${id} left as is (${source ? `piece of segment ${source.id}` : 'has a street'}, cut by the approval)`);
+                continue;
+            }
+            kept.push(id);
+        }
+        return kept;
+    }
+
+    /**
+     * Cleans the segments `ids` (unsaved, created by "Add to map" from the suggestions, never the pieces of a cut
+     * existing segment): "None" street and "None" city (`cleanNewSegments`, the approval leaves them unnamed), road
+     * type Street and no "unpaved" flag (`applyAttributeAction`), each write reserved and logged.
+     */
+    async function cleanSuggestionSegments(ids) {
         await refreshCountry();
         quotaBlocked = false;
         cleanRunning = true;
         runLog = new Map();
         try {
             await cleanNewSegments({ ids });
+            for (const key of ['roadType', 'unpaved']) {
+                if (quotaBlocked) break;
+                await applyAttributeAction(key, { ids });
+            }
         } finally {
             runLog = null;
             cleanRunning = false;
@@ -5976,8 +6009,7 @@
                     if (blocked.length) { say(`no, ${blocked.join('; ')}`); continue; }
                     const refusal = mergeRefusal(nodeId, a, b);
                     if (refusal) {
-                        const detail = refusal.startsWith('sharp') ? ` (angle ${angleAtNode(nodeId, a, b).toFixed(1)}° < ${MIN_MERGE_ANGLE_DEG}°)`
-                            : refusal.startsWith('different road') ? ` (${a.roadType} vs ${b.roadType})`
+                        const detail = refusal.startsWith('different road') ? ` (${a.roadType} vs ${b.roadType})`
                             : refusal.startsWith('different streets') ? ` (street ids ${a.primaryStreetId} vs ${b.primaryStreetId})`
                             : '';
                         say(`no, ${refusal}${detail}`);
@@ -6494,8 +6526,8 @@
 
     /**
      * True if the node `nodeId` joining `a` and `b` is "useless": same road type, same street (name and city),
-     * compatible directions, same speed limits, same "unpaved" option and same restrictions, no loop, and an angle
-     * of at least MIN_MERGE_ANGLE_DEG between the two segments at the node.
+     * compatible directions, same speed limits, same "unpaved" option and same restrictions, no loop. The angle at
+     * the node does not matter.
      */
     function canMergeAt(nodeId, a, b) {
         return mergeRefusal(nodeId, a, b) === null;
@@ -6504,7 +6536,6 @@
     /** Reason why the node `nodeId` joining `a` and `b` cannot be merged (see canMergeAt), or null if it can. */
     function mergeRefusal(nodeId, a, b) {
         if (!a || !b || a.id === b.id) return 'segments missing or identical';
-        if (!(angleAtNode(nodeId, a, b) >= MIN_MERGE_ANGLE_DEG)) return 'sharp turn (or unknown angle)';
         // Direction of the segment seen from the node: 'both', 'in' (arrives at the node) or 'out' (leaves the node).
         const dirAt = (seg) => {
             if (seg.isTwoWay) return 'both';
