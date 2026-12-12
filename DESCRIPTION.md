@@ -24,7 +24,6 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 | Button | Action | Segments concerned |
 |---|---|---|
 | 🐟 | **Clean**: runs every checked action | Those of the checked actions |
-| 🗑 | Delete segments shorter than 1 m | Unsaved segments only |
 | ⌫ | Set street and city to "None" | Unsaved segments only |
 | St | Set the *Street* road type | Unsaved segments only |
 | ⛰ | Remove the *unpaved* attribute | Unsaved segments only |

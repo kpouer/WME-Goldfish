@@ -34,7 +34,6 @@ Applied in this order, after a summary (§6):
 
 | Button | Action | Segments concerned | Effect |
 |---|---|---|---|
-| 🗑 | Delete short segments | Unsaved segments < 1 m | Deletes them. |
 | ⌫ | Clean | Unsaved segments | Sets their street and city to "None", as the WME address form does. The name of a saved road is never erased. |
 | St | Street type | Unsaved segments | Sets the *Street* road type. |
 | ⛰ | Remove "unpaved" | Unsaved segments | Removes the *unpaved* attribute. |

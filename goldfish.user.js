@@ -2,9 +2,9 @@
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
 // @version      0.30.0
-// @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street and two-way, removes unpaved. Merges segments joined by a useless node, simplifies geometry (1 m, doglegs under 5 m removed). Realigns the selected segments on the GPS traces. Saved segments only touched when visible and allowed by your rank and area. Flags unconnected nodes. Summary before cleanup; never saves, max 500 scripted edits per hour.
-// @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : supprime ceux de moins de 1 m, retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les nœuds inutiles, simplifie la géométrie (1 m, doglegs < 5 m retirés). Réaligne les segments sélectionnés sur les traces GPS. Segments enregistrés modifiés si visibles et permis par rang et zone. Signale les nœuds non connectés. Résumé avant nettoyage, n'enregistre jamais, 500 éditions/h max.
-// @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: deletes those under 1 m, clears name and city, sets Street and two-way, removes unpaved. Merges segments joined by a useless node, simplifies geometry (1 m, doglegs under 5 m removed). Realigns the selected segments on the GPS traces. Saved segments only touched when visible and allowed by your rank and area. Flags unconnected nodes. Summary before cleanup; never saves, max 500 scripted edits per hour.
+// @description  Goldfish, a fish to help you manage Koifish. On unsaved segments: clears name and city, sets Street and two-way, removes unpaved. Merges segments joined by a useless node, simplifies geometry (1 m, doglegs under 5 m removed). Realigns the selected segments on the GPS traces. Saved segments only touched when visible and allowed by your rank and area. Flags unconnected nodes. Summary before cleanup; never saves, max 500 scripted edits per hour.
+// @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Segments non enregistrés : retire nom et ville, passe en Street et double sens, retire « non bitumé ». Fusionne les nœuds inutiles, simplifie la géométrie (1 m, doglegs < 5 m retirés). Réaligne les segments sélectionnés sur les traces GPS. Segments enregistrés modifiés si visibles et permis par rang et zone. Signale les nœuds non connectés. Résumé avant nettoyage, n'enregistre jamais, 500 éditions/h max.
+// @description:en  Goldfish, a fish to help you manage Koifish. On unsaved segments: clears name and city, sets Street and two-way, removes unpaved. Merges segments joined by a useless node, simplifies geometry (1 m, doglegs under 5 m removed). Realigns the selected segments on the GPS traces. Saved segments only touched when visible and allowed by your rank and area. Flags unconnected nodes. Summary before cleanup; never saves, max 500 scripted edits per hour.
 // @author       kpouer
 // @icon         data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20512%20512%22%3E%3Cg%20fill%3D%22%23F37934%22%3E%3Cpath%20d%3D%22M240.835%2C288.625c-19.528%2C25.107-64.51%2C122.453-145.4%2C116.873c-80.901-5.579-89.27-58.583-89.27-58.583c13.948%2C0%2C69.015%2C22.068%2C75.603-22.828c8.684-59.159%2C90.377-62.252%2C90.377-62.252c-71.131-2.79-59.039-53.905-84.949-72.347C58.974%2C169.408%2C0%2C199.074%2C0%2C199.074c61.503-209.497%2C234.181%2C16.781%2C234.181%2C16.781c-13.21%2C10.377-21.59%2C21.862-21.59%2C33.954C212.591%2C263.822%2C223.847%2C277.022%2C240.835%2C288.625z%22%2F%3E%3Cpath%20d%3D%22M428.437%2C179.378c-14.969-6.111-31.88-9.997-50.67-9.997c-23.305%2C0-66.008%2C9.52-102.632%2C24.89c-41.444-46.708%2C4.982-63.815%2C13.981-63.945c17.596-0.25%2C43.321%2C0%2C97.02-20.928C439.834%2C88.48%2C428.437%2C179.378%2C428.437%2C179.378z%22%2F%3E%3Cpath%20d%3D%22M429.368%2C367.453c-24.999%2C18.138-117.351%2C11.875-116.58-2.725c1.042-19.81%2C9.965-31.783%2C19.549-40.586c17.161%2C3.929%2C32.673%2C6.09%2C43.777%2C6.09c23.023%2C0%2C43.224-5.84%2C60.483-14.437C442.437%2C324.305%2C453.422%2C346.091%2C429.368%2C367.453z%22%2F%3E%3C%2Fg%3E%3Cpath%20fill%3D%22%23FBA026%22%20d%3D%22M512%2C249.803c0%2C0-25.313%2C45.308-73.4%2C69.243c-17.27%2C8.608-37.471%2C14.448-60.494%2C14.448c-46.22%2C0-168.77-37.471-168.77-83.69c0-22.914%2C30.133-43.68%2C66.138-58.789c36.624-15.37%2C79.327-24.89%2C102.632-24.89c18.79%2C0%2C35.701%2C3.886%2C50.67%2C9.997C483.235%2C198.319%2C512%2C249.803%2C512%2C249.803z%22%2F%3E%3Cg%20fill%3D%22%23F37934%22%3E%3Cpath%20d%3D%22M512%2C249.803c0%2C0-25.313%2C45.308-73.4%2C69.243h-0.011c-12.841-7.077-36.602-28.515-36.602-69.243s16.89-63.023%2C26.79-73.682C483.235%2C198.319%2C512%2C249.803%2C512%2C249.803z%22%2F%3E%3Cpath%20d%3D%22M363.809%2C226.055c-11.89%2C0-21.528-9.639-21.528-21.528c0-11.89%2C9.639-21.528%2C21.528-21.528V226.055z%22%2F%3E%3Cpath%20d%3D%22M363.809%2C269.113c-11.89%2C0-21.528-9.639-21.528-21.528c0-11.89%2C9.639-21.528%2C21.528-21.528V269.113z%22%2F%3E%3Cpath%20d%3D%22M363.809%2C312.169c-11.89%2C0-21.528-9.639-21.528-21.528c0-11.89%2C9.639-21.528%2C21.528-21.528V312.169z%22%2F%3E%3Cpath%20d%3D%22M304.107%2C233.808c-7.608%2C0-13.777-6.168-13.777-13.777c0-7.609%2C6.168-13.777%2C13.777-13.777V233.808z%22%2F%3E%3Cpath%20d%3D%22M304.107%2C261.361c-7.608%2C0-13.777-6.168-13.777-13.777c0-7.608%2C6.168-13.777%2C13.777-13.777V261.361z%22%2F%3E%3Cpath%20d%3D%22M304.107%2C288.913c-7.608%2C0-13.777-6.168-13.777-13.777c0-7.608%2C6.168-13.777%2C13.777-13.777V288.913z%22%2F%3E%3C%2Fg%3E%3Ccircle%20fill%3D%22%23CA463D%22%20cx%3D%22446.229%22%20cy%3D%22238.903%22%20r%3D%228.684%22%2F%3E%3C%2Fsvg%3E
 // @license      MIT
@@ -216,7 +216,7 @@
     /** True while a summary or a run is being computed. */
     let busyNow = false;
 
-    /** Current result: [{ id, length, geometry, fromSuggestion }] (unsaved segments < MAX_LENGTH_M) */
+    /** Current result: [{ id, length, geometry }] (unsaved segments < MAX_LENGTH_M) */
     let shortSegments = [];
     /** Open segment suggestions shorter than MAX_LENGTH_M (any author or road type): [{ id, geometry }] */
     let shortSuggestions = [];
@@ -249,7 +249,6 @@
             planApply: 'Appliquer',
             planApplying: 'Goldfish : application en cours…',
             planMergedNote: 'Les segments issus des fusions seront aussi simplifiés.',
-            planSuggestionShort: (n) => `${n} segment(s) de moins d'1 m vien(nen)t d'une suggestion approuvée et pas encore enregistrée : les supprimer ne sert à rien, l'enregistrement les recrée depuis la suggestion (« Segment is too short »). Annulez l'approbation, rejetez cette suggestion puis approuvez les autres.`,
             planVisibleLimit: (n, dropped) => `Ni sélection ni édition en cours : limité à ${n} édition(s), les plus proches du centre de la carte (${dropped} autre(s) modification(s) laissée(s) de côté)`,
             tableExclude: 'Retirer ce segment du résumé',
             tableTitle: (n, saved) => `${n} segment(s) modifié(s), dont ${saved} enregistré(s) :`,
@@ -261,7 +260,6 @@
             savedNoName: '(sans nom)',
             savedSelect: 'Cliquer pour centrer la carte sur ce segment et le sélectionner',
             change: {
-                delete: () => `Supprimé (segment non enregistré < ${MAX_LENGTH_M} m)`,
                 clean: (before) => `Rue et ville : ${before} → Aucune / Aucune`,
                 roadType: (before, after) => `Type : ${before} → ${after}`,
                 unpaved: () => 'Non bitumé : oui → non',
@@ -307,14 +305,12 @@
             shortcutClear: 'Retirer le raccourci',
             shortcutReset: (keys) => `Raccourci par défaut (${keys})`,
             shortcutTaken: (keys) => `${keys} est déjà utilisé`,
-            delete: `Supprimer les segments non enregistrés < ${MAX_LENGTH_M} m`,
             clean: 'Rue et ville « Aucune » (segments non enregistrés, ou enregistrés sans rue)',
             roadType: 'Type Street (segments non enregistrés)',
             unpaved: 'Retirer « non bitumé » (segments non enregistrés)',
             twoWay: 'Double sens (segments non enregistrés)',
             geometry: 'Simplifier la géométrie (points de forme, nœuds inutiles)',
             geometryMergeUnsaved: 'Simplifier la géométrie (points de forme, nœuds inutiles ; fusion limitée aux segments non enregistrés)',
-            deleteDesc: `Supprime les segments non enregistrés de moins de ${MAX_LENGTH_M} m (entourés en rouge sur la carte). Un segment déjà enregistré n'est jamais supprimé.`,
             cleanDesc: 'Place les segments non enregistrés dans la rue sans nom de la ville sans nom. Un segment déjà enregistré garde son nom et sa ville.',
             roadTypeDesc: 'Passe les segments non enregistrés en type Street.',
             unpavedDesc: 'Décoche l\'option « non bitumé » des segments non enregistrés.',
@@ -462,7 +458,6 @@
             planApply: 'Apply',
             planApplying: 'Goldfish: applying…',
             planMergedNote: 'The segments created by the merges will also be simplified.',
-            planSuggestionShort: (n) => `${n} segment(s) under 1 m come from a suggestion approved but not saved yet: deleting them is useless, the save recreates them from the suggestion ("Segment is too short"). Undo the approval, reject that suggestion, then approve the others.`,
             planVisibleLimit: (n, dropped) => `No selection and no edits in progress: limited to ${n} edit(s), nearest the map center (${dropped} other change(s) left out)`,
             tableExclude: 'Remove this segment from the summary',
             tableTitle: (n, saved) => `${n} segment(s) modified, ${saved} of them saved:`,
@@ -474,7 +469,6 @@
             savedNoName: '(no name)',
             savedSelect: 'Click to center the map on this segment and select it',
             change: {
-                delete: () => `Deleted (unsaved segment < ${MAX_LENGTH_M} m)`,
                 clean: (before) => `Street and city: ${before} → None / None`,
                 roadType: (before, after) => `Type: ${before} → ${after}`,
                 unpaved: () => 'Unpaved: yes → no',
@@ -520,14 +514,12 @@
             shortcutClear: 'Remove the shortcut',
             shortcutReset: (keys) => `Default shortcut (${keys})`,
             shortcutTaken: (keys) => `${keys} is already in use`,
-            delete: `Delete unsaved segments < ${MAX_LENGTH_M} m`,
             clean: '"None" street and city (unsaved segments, or saved ones without a street)',
             roadType: 'Street type (unsaved segments)',
             unpaved: 'Remove "unpaved" (unsaved segments)',
             twoWay: 'Two-way (unsaved segments)',
             geometry: 'Simplify geometry (shape points, useless nodes)',
             geometryMergeUnsaved: 'Simplify geometry (shape points, useless nodes; merge limited to unsaved segments)',
-            deleteDesc: `Deletes unsaved segments shorter than ${MAX_LENGTH_M} m (circled in red on the map). A saved segment is never deleted.`,
             cleanDesc: 'Puts unsaved segments on the unnamed street of the unnamed city. A saved segment keeps its name and city.',
             roadTypeDesc: 'Sets unsaved segments to the Street road type.',
             unpavedDesc: 'Unchecks the "unpaved" option of unsaved segments.',
@@ -1212,24 +1204,15 @@
         return lineLength({ coordinates: coords }) <= LONG_SEGMENT_M;
     }
 
-    /**
-     * Unsaved segments (negative id) shorter than MAX_LENGTH_M: never an existing segment. `fromSuggestion`: the
-     * segment lies on a short suggestion approved but not saved yet; deleting it is useless, since the save sends the
-     * approval with the suggestion's own geometry and the server recreates it ("Segment is too short").
-     */
+    /** Unsaved segments (negative id) shorter than MAX_LENGTH_M: never an existing segment (circled in red). */
     async function findShortSegments() {
         const segments = await sdk.DataModel.Segments.getAll();
-        const approved = (await readSuggestions())
-            .filter((s) => s.status === 'ACCEPTED' && isShortLine(s.geometry))
-            .map((s) => lineMidpoint(s.geometry));
         const result = [];
         for (const segment of segments) {
             if (segment.id >= 0) continue;
             const length = lineLength(segment.geometry);
             if (length >= MAX_LENGTH_M) continue;
-            const mid = lineMidpoint(segment.geometry);
-            const fromSuggestion = approved.some((p) => haversine(p, mid) < MAX_LENGTH_M);
-            result.push({ id: segment.id, length, geometry: segment.geometry, fromSuggestion });
+            result.push({ id: segment.id, length, geometry: segment.geometry });
         }
         return result;
     }
@@ -1798,7 +1781,7 @@
     };
 
     /** Actions, in the order they are applied (checkboxes and toolbar buttons). */
-    const ACTIONS = ['delete', 'clean', 'roadType', 'unpaved', 'twoWay', 'geometry'];
+    const ACTIONS = ['clean', 'roadType', 'unpaved', 'twoWay', 'geometry'];
     /** Standalone actions: a toolbar button each, no checkbox, never run by the fish (Clean). */
     const STANDALONE_ACTIONS = ['straighten', 'align', 'trace', 'clone'];
     /** Actions applied by runDirect (no summary): the standalone buttons and the shift panel below the fish. */
@@ -1812,7 +1795,6 @@
      * `d` is stroked, `dots` are filled circles [cx, cy, r].
      */
     const ICONS = {
-        delete: { d: 'M4 7h16M10 11v6M14 11v6M5.5 7l1 12a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2l1-12M9 7V4.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V7' },
         clean: { d: 'M19 20H8.5l-4.2-4.3a1 1 0 0 1 0-1.4l10-10a1 1 0 0 1 1.4 0l5 5a1 1 0 0 1 0 1.4L11.5 20M17.5 13.5L11 7' },
         roadType: { d: 'M5 20L9 4M19 20L15 4M12 5v2.5M12 10.5v3M12 16.5V19' },
         unpaved: { d: 'M2.5 19h19L15 8.5l-3.2 5-2.3-3L2.5 19', dots: [[6, 21.5, 0.9], [12, 21.5, 0.9], [18, 21.5, 0.9]] },
@@ -1876,7 +1858,7 @@
 :root {
     --gf-bg: #fff; --gf-fg: #3c4043; --gf-border: #d5d9de; --gf-border-strong: #c0c0c0;
     --gf-hover-bg: #eef3fb; --gf-hover-fg: #1a73e8; --gf-active-bg: #d6e4f7; --gf-accent: #1a73e8;
-    --gf-del-bg: #fdecea; --gf-danger: #c62828; --gf-warn: #e65100; --gf-on-bg: #e8f0fe;
+    --gf-danger: #c62828; --gf-warn: #e65100; --gf-on-bg: #e8f0fe;
     --gf-chip-bg: #f1f3f4; --gf-sep: #e0e3e7; --gf-muted: #888; --gf-note: #555;
     --gf-grip: #9aa0a6; --gf-grip-hover: #5f6368; --gf-th-bg: #f5f5f5; --gf-row-border: #eee;
     --gf-table-border: #e0e0e0; --gf-row-hover: #eef4fd; --gf-shadow: rgba(60,64,67,0.25);
@@ -1886,7 +1868,7 @@
 :root.gf-dark {
     --gf-bg: #2b2f33; --gf-fg: #e8eaed; --gf-border: #4a4f55; --gf-border-strong: #5f6368;
     --gf-hover-bg: #394150; --gf-hover-fg: #8ab4f8; --gf-active-bg: #475569; --gf-accent: #8ab4f8;
-    --gf-del-bg: #4a2a2a; --gf-danger: #ff8a80; --gf-warn: #ffab40; --gf-on-bg: #31405a;
+    --gf-danger: #ff8a80; --gf-warn: #ffab40; --gf-on-bg: #31405a;
     --gf-chip-bg: #3c4043; --gf-sep: #4a4f55; --gf-muted: #9aa0a6; --gf-note: #bdc1c6;
     --gf-grip: #9aa0a6; --gf-grip-hover: #bdc1c6; --gf-th-bg: #3a3f44; --gf-row-border: #3c4043;
     --gf-table-border: #4a4f55; --gf-row-hover: #38445a; --gf-shadow: rgba(0,0,0,0.6);
@@ -1906,7 +1888,6 @@
 }
 #${SCRIPT_ID}-toolbar .gf-btn:hover:not(:disabled) { background: var(--gf-hover-bg); color: var(--gf-hover-fg); }
 #${SCRIPT_ID}-toolbar .gf-btn:active:not(:disabled) { background: var(--gf-active-bg); transform: scale(0.92); }
-#${SCRIPT_ID}-toolbar .gf-btn[data-action="delete"]:hover:not(:disabled) { background: var(--gf-del-bg); color: var(--gf-danger); }
 #${SCRIPT_ID}-toolbar .gf-btn:disabled { opacity: 0.45; cursor: default; }
 #${SCRIPT_ID}-toolbar .gf-btn:focus-visible { outline: 2px solid var(--gf-accent); outline-offset: -2px; }
 #${SCRIPT_ID}-toolbar .gf-btn.gf-on { background: var(--gf-on-bg); color: var(--gf-accent); }
@@ -3479,27 +3460,6 @@
         showPanel(t('planTitle'), rows, t('planNone'), notes, buttons, null, onExclude, plan.steps.get('merge')?.nodes ?? [], onExcludeNode);
         // Segments that may be modified: highlighted on the map while the summary is open.
         drawHalo(rows.map((row) => row.id));
-    }
-
-    // ------------------------------------------------------- deletion
-
-    async function deleteShortSegments({ ids }) {
-        // Planned segments only, re-checked so as not to delete based on a stale state.
-        const planned = new Set(ids);
-        const targets = (await findShortSegments()).filter((s) => planned.has(s.id) && !s.fromSuggestion);
-        let deleted = 0;
-        for (const { id } of targets) {
-            // An unsaved segment (negative id) does not exist server-side: deleting it does not count.
-            if (id >= 0 && !reserveEdits([editKey(id)])) break;
-            try {
-                await sdk.DataModel.Segments.deleteSegment({ segmentId: id });
-                logChange('delete', [id]);
-                deleted++;
-            } catch (e) {
-                console.warn(`[${SCRIPT_ID}] suppression impossible du segment ${id}`, e);
-            }
-        }
-        console.log(`[${SCRIPT_ID}] ${deleted}/${targets.length} segment(s) supprimé(s)`);
     }
 
     // ------------------------------------------------------------ clean
@@ -5715,16 +5675,8 @@
         const sim = new Map(all.map((s) => [s.id, s]));
         const patch = (id, change) => sim.set(id, { ...sim.get(id), ...change });
 
-        // Segments the user removed from the summary (cross): treated as skipped by every step, like deleted ones.
+        // Segments the user removed from the summary (cross): skipped by every step.
         const deleted = new Set(excluded);
-        if (checked('delete')) {
-            const short = (await findShortSegments()).filter((s) => !excluded.has(s.id));
-            const fromSuggestion = short.filter((s) => s.fromSuggestion).length;
-            if (fromSuggestion) plan.notes.push({ text: t('planSuggestionShort', fromSuggestion), color: '#c62828' });
-            const ids = short.filter((s) => !s.fromSuggestion).map((s) => s.id);
-            for (const id of ids) deleted.add(id);
-            add('delete', ids);
-        }
         const unsaved = () => all.filter((s) => s.id < 0 && !deleted.has(s.id)).map((s) => sim.get(s.id));
         if (checked('clean')) {
             // Segments whose street or city is not "None" yet. The simulated copies all get the same street id
@@ -5760,7 +5712,7 @@
                 const skip = (why) => console.log(`[${SCRIPT_ID}] geometry: segment ${id} ignored (${why})`);
                 // Edits in progress: only the new segments are touched, never the saved ones.
                 if (plan.unsavedCount > 0 && id >= 0) { skip('saved segment while edits are in progress'); continue; }
-                if (deleted.has(id)) { skip('deleted by the delete step'); continue; }
+                if (deleted.has(id)) { skip('removed from the summary'); continue; }
                 const why = await simplifyRefusal(sim.get(id), visible);
                 if (why) { skip(why); continue; }
                 targets.push(id);
@@ -5806,7 +5758,7 @@
             let points = 0;
             for (const id of selected) {
                 const skip = (why) => console.log(`[${SCRIPT_ID}] straighten: segment ${id} ignored (${why})`);
-                if (deleted.has(id)) { skip('deleted by the delete step'); continue; }
+                if (deleted.has(id)) { skip('removed from the summary'); continue; }
                 const seg = sim.get(id);
                 const why = await straightenRefusal(seg, visible);
                 if (why) { skip(why); continue; }
@@ -5867,7 +5819,7 @@
         for (const [kind, { ids, moves }] of plan.steps) {
             if (MOVE_ACTIONS.includes(kind)) continue; // shifts and roundabout changes never count toward the cap
             // A copy is a new object: counted once per original (key c<id>), the original is not modified.
-            for (const id of ids) if (kind === 'clone') keys.add(`c${id}`); else if (kind !== 'delete' || id >= 0) keys.add(editKey(id));
+            for (const id of ids) if (kind === 'clone') keys.add(`c${id}`); else keys.add(editKey(id));
             for (const { nodeId } of moves ?? []) keys.add(`n${nodeId}`);
         }
         plan.estimate = [...keys].filter((k) => !pending.has(k)).length;
@@ -5925,15 +5877,7 @@
             const saved = id >= 0;
             const wasDeleted = deleted.has(id);
             for (const action of actions) {
-                if (action === 'delete') {
-                    const length = lineLength(seg.geometry);
-                    if (saved) log(action, 'not deleted: saved segment (only unsaved ones are ever deleted)');
-                    else if (length < MAX_LENGTH_M && !wasDeleted) log(action, `kept: ${length.toFixed(2)} m < ${MAX_LENGTH_M} m but it comes from a suggestion approved and not saved yet (the save would recreate it)`);
-                    else if (length < MAX_LENGTH_M) log(action, `deleted: ${length.toFixed(2)} m < ${MAX_LENGTH_M} m`);
-                    else log(action, `kept: ${length.toFixed(2)} m >= ${MAX_LENGTH_M} m`);
-                    continue;
-                }
-                if (wasDeleted) { log(action, 'ignored: the segment is deleted by the delete step'); continue; }
+                if (wasDeleted) { log(action, 'ignored: removed from the summary'); continue; }
                 if (action === 'clean' || isAttributeAction(action)) {
                     if (saved && action === 'clean') {
                         const why = await savedCleanRefusal(seg);
@@ -6159,7 +6103,6 @@
         const selectedBefore = await selectedSegmentIds();
         const idsBefore = new Set((await sdk.DataModel.Segments.getAll()).map((s) => s.id));
         const steps = [
-            ['delete', deleteShortSegments],
             ['clean', cleanNewSegments],
             ...Object.keys(ATTRIBUTE_ACTIONS).map((key) => [key, (step) => applyAttributeAction(key, step)]),
             ['straighten', straightenSegments],
@@ -6226,7 +6169,7 @@
 
     /**
      * Target segments: the selection if there is one, otherwise the unsaved segments (negative id, wherever
-     * they are; `exclude` holds those an earlier step deletes), otherwise all visible segments (loaded in the
+     * they are; `exclude` holds those removed from the summary), otherwise all visible segments (loaded in the
      * current map extent). Returns { segments: Map id -> segment, visibleFallback } where `visibleFallback`
      * is true for the last case (planned edits then limited to VISIBLE_EDIT_LIMIT).
      */
