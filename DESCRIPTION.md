@@ -33,7 +33,7 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 | ⚙ | Options: choose which actions **Clean** runs | |
 | « | Collapse the bar to the fish and its counters (» expands it) | |
 
-With segment suggestions selected, the fish becomes the koi: the segments it adds to the map get street and city "None", the *Street* road type, two-way and no *unpaved* flag. These changes are only made by the koi.
+With segment suggestions selected, the fish becomes the koi: the segments it adds to the map get street and city "None", the *Street* road type, two-way and no *unpaved* flag (these changes are only made by the koi), then the useless nodes between them are merged and their geometry is simplified, as **Simplify geometry** does.
 
 Straighten, align, GPS traces and clone are applied at once, without a summary (WME's undo reverts them). Keyboard shortcuts, editable in the WME *Scripts* tab: `1` fish, `2` straighten, `3` align, `4` GPS traces.
 
@@ -126,7 +126,7 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 | ⚙ | Options : actions lancées par **Nettoyer** | |
 | « | Réduire la barre au poisson et à ses compteurs (» la déplie) | |
 
-Quand des suggestions de segment sont sélectionnées, le poisson devient le koï : les segments qu'il ajoute à la carte passent en rue et ville « Aucune », en type *Street*, en double sens et sans option *non bitumé*. Seul le koï fait ces changements.
+Quand des suggestions de segment sont sélectionnées, le poisson devient le koï : les segments qu'il ajoute à la carte passent en rue et ville « Aucune », en type *Street*, en double sens et sans option *non bitumé* (seul le koï fait ces changements), puis les nœuds inutiles entre eux sont fusionnés et leur géométrie simplifiée, comme le fait **Simplifier la géométrie**.
 
 Rendre rectiligne, aligner, traces GPS et cloner s'appliquent directement, sans résumé (l'annulation de WME les défait). Raccourcis clavier, modifiables dans l'onglet *Scripts* de WME : `1` poisson, `2` rectiligne, `3` aligner, `4` traces GPS.
 

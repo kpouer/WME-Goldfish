@@ -239,7 +239,7 @@
             collapse: 'Réduire la barre',
             expand: 'Afficher toutes les actions',
             cleanTitle: 'Clean : fusionne les nœuds inutiles puis simplifie la géométrie (résumé, puis application)',
-            koiTitle: (m) => `Koifish : rejette les suggestions sélectionnées de moins de ${m} m (« Looks like a bug ») et ajoute les autres à la carte (type Rue, rue et ville « Aucune », non revêtu retiré)`,
+            koiTitle: (m) => `Koifish : rejette les suggestions sélectionnées de moins de ${m} m (« Looks like a bug ») et ajoute les autres à la carte (type Rue, rue et ville « Aucune », non revêtu retiré, double sens, puis fusion des nœuds inutiles et simplification)`,
             cleanTitleCount: (n) => `Clean : fusionne les nœuds inutiles puis simplifie la géométrie (résumé, puis application ; ${n} segment${n > 1 ? 's' : ''} < ${MAX_LENGTH_M} m)`,
             planTitle: 'Goldfish : changements prévus',
             planNone: 'Aucun changement à faire',
@@ -440,7 +440,7 @@
             collapse: 'Collapse the bar',
             expand: 'Show all actions',
             cleanTitle: 'Clean: merges useless nodes then simplifies geometry (summary, then apply)',
-            koiTitle: (m) => `Koifish: rejects the selected suggestions under ${m} m ("Looks like a bug") and adds the others to the map (Street type, "None" street and city, unpaved removed)`,
+            koiTitle: (m) => `Koifish: rejects the selected suggestions under ${m} m ("Looks like a bug") and adds the others to the map (Street type, "None" street and city, unpaved removed, two-way, then useless nodes merged and geometry simplified)`,
             cleanTitleCount: (n) => `Clean: merges useless nodes then simplifies geometry (summary, then apply; ${n} segment${n > 1 ? 's' : ''} < ${MAX_LENGTH_M} m)`,
             planTitle: 'Goldfish: planned changes',
             planNone: 'Nothing to change',
@@ -2691,7 +2691,9 @@
     /**
      * Cleans the segments `ids` (unsaved, created by "Add to map" from the suggestions, never the pieces of a cut
      * existing segment): "None" street and "None" city (`cleanNewSegments`, the approval leaves them unnamed), road
-     * type Street, no "unpaved" flag and two-way (`applyAttributeAction`), each write reserved and logged.
+     * type Street, no "unpaved" flag and two-way (`applyAttributeAction`), each write reserved and logged. Then the
+     * geometry step on them only (`buildPlan` with `targets`, `simplifyGeometry`): merges of the useless nodes joining
+     * two of them, then simplification of those segments and of the merge results. No summary, like the rest of the koi.
      */
     async function cleanSuggestionSegments(ids) {
         await refreshCountry();
@@ -2703,6 +2705,10 @@
             for (const key of ['roadType', 'unpaved', 'twoWay']) {
                 if (quotaBlocked) break;
                 await applyAttributeAction(key, { ids });
+            }
+            if (!quotaBlocked) {
+                const plan = await buildPlan(new Set(['geometry']), { targets: ids });
+                if (plan.steps.has('merge') || plan.steps.has('geometry')) await simplifyGeometry(plan);
             }
         } finally {
             runLog = null;
@@ -5687,7 +5693,10 @@
             const visible = await getVisibleSegments();
             const targets = [];
             const mergeable = new Set();
-            const { segments: targetSegments, visibleFallback } = await getTargetSegments(deleted);
+            // `options.targets`: explicit ids (the koi's segments added from suggestions) instead of the usual targets.
+            const { segments: targetSegments, visibleFallback } = options.targets
+                ? { segments: new Map(options.targets.filter((id) => sim.has(id) && !deleted.has(id)).map((id) => [id, sim.get(id)])), visibleFallback: false }
+                : await getTargetSegments(deleted);
             for (const id of targetSegments.keys()) {
                 const skip = (why) => console.log(`[${SCRIPT_ID}] geometry: segment ${id} ignored (${why})`);
                 // Edits in progress: only the new segments are touched, never the saved ones.

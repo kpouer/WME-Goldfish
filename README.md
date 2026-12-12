@@ -95,7 +95,7 @@ Functions that are the same in every country (not configurable):
 
 | Function | Segments concerned |
 |---|---|
-| Koi: "None" street and city, Street type, two-way, no *unpaved* | Segments it adds to the map from suggestions only |
+| Koi: "None" street and city, Street type, two-way, no *unpaved*, then useless nodes merged and geometry simplified | Segments it adds to the map from suggestions only |
 | 〰 Remove useless shape points | Selection, otherwise unsaved segments, otherwise visible segments; never roundabouts; saved ones only when visible on screen and within your rank and editing area; micro-doglegs kept |
 | Straighten, align, GPS traces, shift, roundabouts | Selection (and the segments connected to a moved node); saved ones only when visible on screen and within your rank and editing area |
 | Clone | Selection; the originals are never modified |
