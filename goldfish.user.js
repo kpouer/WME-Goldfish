@@ -309,7 +309,7 @@
             shortcutReset: (keys) => `Raccourci par défaut (${keys})`,
             shortcutTaken: (keys) => `${keys} est déjà utilisé`,
             delete: `Supprimer les segments non enregistrés < ${MAX_LENGTH_M} m`,
-            clean: 'Nettoyer les segments non enregistrés (sans nom, sans ville)',
+            clean: 'Rue et ville « Aucune » (segments non enregistrés, ou enregistrés sans rue)',
             roadType: 'Type Street (segments non enregistrés)',
             unpaved: 'Retirer « non bitumé » (segments non enregistrés)',
             twoWay: 'Double sens (segments non enregistrés)',
@@ -522,7 +522,7 @@
             shortcutReset: (keys) => `Default shortcut (${keys})`,
             shortcutTaken: (keys) => `${keys} is already in use`,
             delete: `Delete unsaved segments < ${MAX_LENGTH_M} m`,
-            clean: 'Clean unsaved segments (no name, no city)',
+            clean: '"None" street and city (unsaved segments, or saved ones without a street)',
             roadType: 'Street type (unsaved segments)',
             unpaved: 'Remove "unpaved" (unsaved segments)',
             twoWay: 'Two-way (unsaved segments)',
@@ -1569,6 +1569,8 @@
     /** SDK permissions required to merge a segment (its geometry changes and the original segment disappears). */
     const MERGE_PERMISSIONS = ['EDIT_GEOMETRY', 'DELETE'];
     const DIRECTION_PERMISSIONS = ['EDIT_DIRECTIONS'];
+    /** SDK permissions required to put a saved unnamed segment on "None" street and "None" city. */
+    const ADDRESS_PERMISSIONS = ['EDIT_PROPERTIES', 'EDIT_EMPTY_STREET'];
 
     /** Reason of the last refusal by canModify (for logs). */
     let lastRefusal = '';
@@ -2693,6 +2695,7 @@
         if (failed.length) console.warn(`[${SCRIPT_ID}] suggestions toujours ouvertes après l'ajout à la carte : [${failed.join(', ')}]`);
         if (added.length) showToast(t('suggestionAdded', added.length), 4000);
         if (failed.length) showToast(t('suggestionAddFailed', failed.length), 4000);
+        if (added.length && !created.length) console.warn(`[${SCRIPT_ID}] suggestions [${added.join(', ')}] ajoutées mais aucun nouveau segment trouvé : rue et ville non mises à « Aucune »`);
         if (created.length) await setNoneAddress(created);
     }
 
@@ -3469,13 +3472,26 @@
     // ------------------------------------------------------------ clean
 
     /**
-     * True when the segment really is on "None" street and "None" city: a street record and a city record, both
-     * empty. An unnamed segment (no street record at all, e.g. created by "Add to map") is not: it must be cleaned.
+     * True when the segment really is on "None" street and "None" city: it has a street (`primaryStreetId`) and its
+     * address has an empty street and an empty city. An unnamed segment (no street at all, e.g. created by "Add to
+     * map") is not, even though the SDK address of such a segment may read as empty: it must be cleaned.
      */
-    function isEmptyAddress(address) {
+    function isEmptyAddress(address, segment) {
+        if (segment?.primaryStreetId == null) return false;
         const street = address?.street;
         const city = address?.city;
         return Boolean(street && city && (street.isEmpty || !street.name) && (city.isEmpty || !city.name));
+    }
+
+    /**
+     * True when the unsaved segment `segment` must be set to "None" street and "None" city: it is unnamed (no
+     * `primaryStreetId`; its address may not even be readable), or its readable address is not empty. A named segment
+     * whose address cannot be read is left alone.
+     */
+    function needsNoneAddress(address, segment) {
+        if (!segment) return false;
+        if (segment.primaryStreetId == null) return true;
+        return Boolean(address) && !isEmptyAddress(address, segment);
     }
 
     /** Address of a segment, or null if it cannot be read. */
@@ -3488,30 +3504,89 @@
     }
 
     /**
-     * Address data that sets "None" street and "None" city, as the WME address form does: empty names,
-     * same country and state as the segment (top country otherwise). WME resolves them to its empty city
-     * and street itself; alternate names are left untouched.
+     * Id of the "None" street (empty street of the empty city) for the country and state of the segment (top country
+     * and top state otherwise), created when missing. `Segments.updateAddress` only takes street ids
+     * (`primaryStreetId`, `alternateStreetIds`): names (`streetName`, `cityName`) are rejected ("Attributes to update
+     * not provided", checked in WME). The empty city and street exist in WME (`isEmpty`, name '').
      */
-    async function noneAddressData(address) {
-        const data = { streetName: '', cityName: '' };
-        const countryId = address?.country?.id ?? (await sdk.DataModel.Countries.getTopCountry())?.id;
-        if (countryId != null) data.countryId = countryId;
-        if (address?.state?.id != null) data.stateId = address.state.id;
-        return data;
+    async function noneStreetId(address) {
+        const { Cities, Countries, States, Streets } = sdk.DataModel;
+        const countryId = address?.country?.id ?? (await Countries.getTopCountry())?.id;
+        if (countryId == null) throw new Error('unknown country');
+        let stateId = address?.state?.id ?? address?.city?.stateId;
+        if (stateId == null) {
+            try {
+                stateId = (await States.getTopState())?.id;
+            } catch (e) { /* no top state: the country's default one */ }
+        }
+        const find = async (fn) => {
+            try {
+                return (await fn()) ?? null;
+            } catch (e) {
+                return null;
+            }
+        };
+        let city = null;
+        if (stateId != null) city = await find(() => Cities.getCity({ cityName: '', countryId, stateId }));
+        city ??= await find(() => Cities.getCity({ cityName: '', countryId }));
+        city ??= (await Cities.getAll()).find((c) => c.isEmpty && c.countryId === countryId && (stateId == null || c.stateId === stateId)) ?? null;
+        if (!city) {
+            const data = { cityName: '', countryId };
+            if (stateId != null) data.stateId = stateId;
+            city = await Cities.addCity(data);
+        }
+        if (city?.id == null) throw new Error('"None" city not found');
+        let street = await find(() => Streets.getStreet({ streetName: '', cityId: city.id }));
+        street ??= (await Streets.getAll()).find((st) => st.isEmpty && st.cityId === city.id) ?? null;
+        street ??= await Streets.addStreet({ streetName: '', cityId: city.id });
+        if (street?.id == null) throw new Error('"None" street not found');
+        return street.id;
+    }
+
+    /**
+     * Why the saved segment `segment` may not be put on "None" (English, for the console), or null. Only an unnamed
+     * segment (no `primaryStreetId`): the name of a saved road is never erased (charter). Rights: ADDRESS_PERMISSIONS.
+     */
+    async function savedCleanRefusal(segment) {
+        if (!segment) return 'unknown segment';
+        if (segment.primaryStreetId != null) return 'saved segment with a street (its name is never erased)';
+        if (!(await canModify(segment, ADDRESS_PERMISSIONS))) return `not allowed (${lastRefusal})`;
+        return null;
+    }
+
+    /** Saved unnamed segments the clean step may put on "None": the selection, otherwise the visible segments. */
+    async function savedUnnamedTargets() {
+        const selected = await selectedSegmentIds();
+        const candidates = selected.length
+            ? (await Promise.all(selected.map(segmentById))).filter(Boolean)
+            : [...(await getVisibleSegments()).values()];
+        const targets = [];
+        for (const s of candidates) {
+            if (s.id >= 0 && !(await savedCleanRefusal(s))) targets.push(s);
+        }
+        return targets;
     }
 
     async function cleanNewSegments({ ids }) {
-        // Planned segments: unsaved only (negative id), an existing segment keeps its name and city.
-        const targets = ids.filter((id) => id < 0);
+        // Planned segments: unsaved ones, and saved unnamed ones (an existing name and city are never erased).
+        const targets = ids;
         let cleaned = 0;
         for (const id of targets) {
             try {
                 const address = await readAddress(id);
-                if (!address || isEmptyAddress(address)) continue;
+                const segment = await segmentById(id);
+                if (id >= 0) {
+                    const why = await savedCleanRefusal(segment);
+                    if (why) {
+                        console.log(`[${SCRIPT_ID}] segment ${id} non nettoyé : ${why}`);
+                        continue;
+                    }
+                }
+                if (!needsNoneAddress(address, segment)) continue;
                 if (!reserveEdits([editKey(id)])) break;
-                await sdk.DataModel.Segments.updateAddress({ segmentId: id, addressData: await noneAddressData(address) });
+                await sdk.DataModel.Segments.updateAddress({ segmentId: id, primaryStreetId: await noneStreetId(address) });
                 // Never count a success without checking it: re-read the address.
-                if (!isEmptyAddress(await readAddress(id))) {
+                if (!isEmptyAddress(await readAddress(id), await segmentById(id))) {
                     console.warn(`[${SCRIPT_ID}] segment ${id} : rue ou ville toujours présente après la mise à « Aucune »`);
                     continue;
                 }
@@ -5625,9 +5700,12 @@
             let emptyId = null;
             for (const s of unsaved()) {
                 const address = await readAddress(s.id);
-                if (!address) continue;
-                if (isEmptyAddress(address)) emptyId ??= s.primaryStreetId;
-                else ids.push(s.id);
+                if (needsNoneAddress(address, s)) ids.push(s.id);
+                else if (address && isEmptyAddress(address, s)) emptyId ??= s.primaryStreetId;
+            }
+            // Saved unnamed segments (no street at all: no name is erased) of the selection, otherwise visible.
+            for (const s of await savedUnnamedTargets()) {
+                if (!deleted.has(s.id)) ids.push(s.id);
             }
             for (const id of ids) patch(id, { primaryStreetId: emptyId ?? 'goldfish-none' });
             add('clean', ids);
@@ -5824,12 +5902,18 @@
                 }
                 if (wasDeleted) { log(action, 'ignored: the segment is deleted by the delete step'); continue; }
                 if (action === 'clean' || isAttributeAction(action)) {
+                    if (saved && action === 'clean') {
+                        const why = await savedCleanRefusal(seg);
+                        log(action, why ? `untouched: ${why}` : 'set to "None": saved unnamed segment (no primaryStreetId)');
+                        continue;
+                    }
                     if (saved) { log(action, 'untouched: saved segment (this action only edits unsaved ones)'); continue; }
                     if (action === 'clean') {
                         const address = await readAddress(id);
-                        if (!address) log(action, 'untouched: address cannot be read');
-                        else if (isEmptyAddress(address)) log(action, 'untouched: already "None" street and "None" city');
-                        else log(action, `set to "None": current street "${address.street?.name ?? ''}", city "${address.city?.name ?? ''}"`);
+                        if (seg?.primaryStreetId == null) log(action, `set to "None": unnamed segment (no primaryStreetId, address ${address ? 'readable' : 'unreadable'})`);
+                        else if (!address) log(action, 'untouched: address cannot be read');
+                        else if (isEmptyAddress(address, seg)) log(action, 'untouched: already "None" street and "None" city');
+                        else log(action, `set to "None": primaryStreetId ${seg?.primaryStreetId}, current street "${address.street?.name ?? ''}", city "${address.city?.name ?? ''}"`);
                     } else {
                         const { needs, changed, untouched } = ATTRIBUTE_ACTIONS[action];
                         log(action, needs(seg) ? `changed: ${changed(seg)}` : `untouched: ${untouched}`);
