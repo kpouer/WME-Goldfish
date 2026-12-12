@@ -23,7 +23,7 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 
 | Button | Action | Segments concerned |
 |---|---|---|
-| 🐟 | **Clean**: runs every checked action | Those of the checked actions |
+| 🐟 | **Clean**: merges the useless nodes then simplifies the geometry, after a summary | Those of Simplify geometry |
 | 〰 | Simplify geometry | Selection, otherwise the unsaved segments, otherwise the segments visible on the map |
 | | **Straighten**: keep only the two end points | Selection |
 | | **Align**: put the intermediate nodes of a chain on the line between its two ends | Selection (a single chain) |
@@ -39,7 +39,7 @@ Straighten, align, GPS traces and clone are applied at once, without a summary (
 
 **Simplify geometry** does two things:
 
-1. It merges segments joined by a useless node (exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits, meeting at the node at an angle of at least 120°, and never when the merged segment would join the same two nodes as another segment). By default, and always in France, only unsaved segments are merged.
+1. It merges segments joined by a useless node (exactly two segments with the same road type, street, direction, *unpaved* flag, restrictions and speed limits, whatever the angle at the node, and never when the merged segment would join the same two nodes as another segment). By default, and always in France, only unsaved segments are merged.
 2. It removes useless shape points (Douglas-Peucker, 1 m tolerance). End points are kept, and so are the first and last shape points when they lie within 10 m of their node and turn the line by at least 5°: these micro-doglegs set the junction angle, and therefore the turn instruction. Doglegs are never simplified, whatever their length; other shape points sharper than 20° are always removed. Roundabout segments are never touched.
 
 Saved segments are only touched when they are visible on screen and when your rank (lock level) and editing area allow it.
@@ -116,8 +116,7 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 
 | Bouton | Action | Segments concernés |
 |---|---|---|
-| 🐟 | **Nettoyer** : lance toutes les actions cochées | Ceux des actions cochées |
-| 🗑 | Supprimer les segments de moins de 1 m | Non enregistrés uniquement |
+| 🐟 | **Nettoyer** : fusionne les nœuds inutiles puis simplifie la géométrie, après un résumé | Ceux de Simplifier la géométrie |
 | 〰 | Simplifier la géométrie | Sélection, sinon les segments non enregistrés, sinon les segments visibles |
 | | **Rendre rectiligne** : ne garde que les deux extrémités | Sélection |
 | | **Aligner** : place les nœuds intermédiaires d'une chaîne sur la droite entre ses deux extrémités | Sélection (une seule chaîne) |
@@ -133,7 +132,7 @@ Rendre rectiligne, aligner, traces GPS et cloner s'appliquent directement, sans 
 
 **Simplifier la géométrie** fait deux choses :
 
-1. Elle fusionne les segments reliés par un nœud inutile (exactement deux segments de même type de route, même rue, même sens, même option *non bitumé*, mêmes restrictions et mêmes limitations de vitesse, formant au nœud un angle d'au moins 120°, et jamais si le segment fusionné relierait les mêmes deux nœuds qu'un autre segment). Par défaut, et toujours en France, seuls les segments non enregistrés sont fusionnés.
+1. Elle fusionne les segments reliés par un nœud inutile (exactement deux segments de même type de route, même rue, même sens, même option *non bitumé*, mêmes restrictions et mêmes limitations de vitesse, quel que soit l'angle au nœud, et jamais si le segment fusionné relierait les mêmes deux nœuds qu'un autre segment). Par défaut, et toujours en France, seuls les segments non enregistrés sont fusionnés.
 2. Elle retire les points de forme inutiles (Douglas-Peucker, tolérance 1 m). Les extrémités sont conservées, ainsi que le premier et le dernier point de forme lorsqu'ils sont à moins de 10 m de leur nœud et font tourner la ligne d'au moins 5° : ces micro-doglegs fixent l'angle de l'intersection, et donc l'instruction de navigation. Les doglegs ne sont jamais simplifiés, quelle que soit leur longueur ; les autres points de forme à angle inférieur à 20° sont toujours retirés. Les segments de rond-point ne sont jamais touchés.
 
 Les segments enregistrés ne sont touchés que s'ils sont visibles à l'écran et si votre rang (niveau de verrouillage) et votre zone d'édition le permettent.
