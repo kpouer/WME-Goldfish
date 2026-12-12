@@ -43,6 +43,10 @@
     const HOVER_NODE_LAYER_NAME = 'goldfish-hovered-node';
     const HOVER_HALO_COLOR = '#ff0000'; // halo of the summary row under the mouse
     const GOOGLE_SUGGESTION_LAYER_NAME = 'goldfish-google-suggestions';
+    const SHORT_SUGGESTION_LAYER_NAME = 'goldfish-short-suggestions'; // open suggestions shorter than MAX_LENGTH_M
+    // Rejection reason of the selected short suggestions: SDK ROAD_EXISTS, shown in WME as "Suggestion is nearly
+    // identical to Waze / Looks like a bug" (rejections_menu.reason_6).
+    const SHORT_SUGGESTION_REJECT_REASON = 6;
     const GOOGLE_SUGGESTION_COLOR = '#00c853'; // green halo of the Google segment suggestions above Street
     const GOOGLE_ACCOUNT_PATTERN = /google/i;   // author account of the suggestions to highlight
     const DEFAULT_HALO_COLOR = '#00c853'; // green halo of the segments the summary plans to modify
@@ -175,6 +179,12 @@
     let shiftOpenToken = 0;
     /** Collapse button: hides the actions, keeps the fish and the counters. */
     let collapseButton;
+    /** Image of the fish button: the fish, or the koi while segment suggestions are selected (`updateFishIcon`). */
+    let fishIcon;
+    /** True while segment suggestions are selected: the fish button is the koi (icon and tooltip). */
+    let koiMode = false;
+    /** Suggestions rejected by the koi: ignored from then on by every Goldfish detection and action (`readSuggestions`). */
+    const koiRejected = new Set();
     let collapsed = false;
     /** Position (px from the top-left corner) where the reset button floats the toolbar. */
     const RESET_POSITION_PX = 60;
@@ -207,8 +217,10 @@
     /** True while a summary or a run is being computed. */
     let busyNow = false;
 
-    /** Current result: [{ id, length, geometry }] (unsaved segments < MAX_LENGTH_M) */
+    /** Current result: [{ id, length, geometry, fromSuggestion }] (unsaved segments < MAX_LENGTH_M) */
     let shortSegments = [];
+    /** Open segment suggestions shorter than MAX_LENGTH_M (any author or road type): [{ id, geometry }] */
+    let shortSuggestions = [];
     /** Unconnected nodes of the segments */
     let unconnectedNodes = [];
     /** Segment ends closer than CLOSE_SHAPE_M to the next shape point: [{ segmentId, end, coordinates }] */
@@ -228,6 +240,7 @@
             collapse: 'Réduire la barre',
             expand: 'Afficher toutes les actions',
             cleanTitle: 'Clean : résumé des actions cochées, puis application',
+            koiTitle: (m) => `Koifish : rejette les suggestions sélectionnées de moins de ${m} m (« Looks like a bug ») et ajoute les autres à la carte`,
             cleanTitleCount: (n) => `Clean : résumé des actions cochées, puis application (${n} segment${n > 1 ? 's' : ''} < ${MAX_LENGTH_M} m)`,
             planTitle: 'Goldfish : changements prévus',
             planNone: 'Aucun changement à faire',
@@ -237,6 +250,7 @@
             planApply: 'Appliquer',
             planApplying: 'Goldfish : application en cours…',
             planMergedNote: 'Les segments issus des fusions seront aussi simplifiés.',
+            planSuggestionShort: (n) => `${n} segment(s) de moins d'1 m vien(nen)t d'une suggestion approuvée et pas encore enregistrée : les supprimer ne sert à rien, l'enregistrement les recrée depuis la suggestion (« Segment is too short »). Annulez l'approbation, rejetez cette suggestion puis approuvez les autres.`,
             planVisibleLimit: (n, dropped) => `Ni sélection ni édition en cours : limité à ${n} édition(s), les plus proches du centre de la carte (${dropped} autre(s) modification(s) laissée(s) de côté)`,
             tableExclude: 'Retirer ce segment du résumé',
             tableTitle: (n, saved) => `${n} segment(s) modifié(s), dont ${saved} enregistré(s) :`,
@@ -365,6 +379,11 @@
             analyzeLockedToast: (id) => `Goldfish : segment ${id} non modifiable avec votre rang ou votre zone d'édition`,
             analyzeChanged: (id) => `Goldfish : le segment ${id} a changé depuis l'analyse, relancez-la`,
             analyzeFixFailed: (id) => `Goldfish : sens du segment ${id} non modifié`,
+            suggestionRejected: (n) => `Goldfish : ${n} suggestion(s) de moins d'1 m rejetée(s) (« Looks like a bug »)`,
+            suggestionRejectFailed: (n) => `Goldfish : ${n} suggestion(s) de moins d'1 m non rejetée(s), voir la console`,
+            suggestionAdded: (n) => `Goldfish : ${n} suggestion(s) ajoutée(s) à la carte`,
+            suggestionNothing: (summary) => `Koifish : rien à faire sur la sélection (statuts : ${summary})`,
+            suggestionAddFailed: (n) => `Goldfish : ${n} suggestion(s) non ajoutée(s) à la carte, voir la console`,
             shiftTitle: 'Décaler les segments sélectionnés',
             shiftDistance: 'Distance du décalage (m)',
             shiftArrow: { up: 'le nord (haut)', down: 'le sud (bas)', left: "l'ouest (gauche)", right: "l'est (droite)" },
@@ -434,6 +453,7 @@
             collapse: 'Collapse the bar',
             expand: 'Show all actions',
             cleanTitle: 'Clean: summary of the checked actions, then apply',
+            koiTitle: (m) => `Koifish: rejects the selected suggestions under ${m} m ("Looks like a bug") and adds the others to the map`,
             cleanTitleCount: (n) => `Clean: summary of the checked actions, then apply (${n} segment${n > 1 ? 's' : ''} < ${MAX_LENGTH_M} m)`,
             planTitle: 'Goldfish: planned changes',
             planNone: 'Nothing to change',
@@ -443,6 +463,7 @@
             planApply: 'Apply',
             planApplying: 'Goldfish: applying…',
             planMergedNote: 'The segments created by the merges will also be simplified.',
+            planSuggestionShort: (n) => `${n} segment(s) under 1 m come from a suggestion approved but not saved yet: deleting them is useless, the save recreates them from the suggestion ("Segment is too short"). Undo the approval, reject that suggestion, then approve the others.`,
             planVisibleLimit: (n, dropped) => `No selection and no edits in progress: limited to ${n} edit(s), nearest the map center (${dropped} other change(s) left out)`,
             tableExclude: 'Remove this segment from the summary',
             tableTitle: (n, saved) => `${n} segment(s) modified, ${saved} of them saved:`,
@@ -571,6 +592,11 @@
             analyzeLockedToast: (id) => `Goldfish: segment ${id} is not editable with your rank or editing area`,
             analyzeChanged: (id) => `Goldfish: segment ${id} changed since the analysis, run it again`,
             analyzeFixFailed: (id) => `Goldfish: direction of segment ${id} not changed`,
+            suggestionRejected: (n) => `Goldfish: ${n} suggestion(s) under 1 m rejected ("Looks like a bug")`,
+            suggestionRejectFailed: (n) => `Goldfish: ${n} suggestion(s) under 1 m not rejected, see the console`,
+            suggestionAdded: (n) => `Goldfish: ${n} suggestion(s) added to the map`,
+            suggestionNothing: (summary) => `Koifish: nothing to do on the selection (statuses: ${summary})`,
+            suggestionAddFailed: (n) => `Goldfish: ${n} suggestion(s) not added to the map, see the console`,
             shiftTitle: 'Shift the selected segments',
             shiftDistance: 'Shift distance (m)',
             shiftArrow: { up: 'north (up)', down: 'south (down)', left: 'west (left)', right: 'east (right)' },
@@ -684,6 +710,20 @@
                     strokeColor: '#ff0000',
                     strokeOpacity: 1,
                     strokeWidth: 3,
+                    fillColor: '#ff0000',
+                    fillOpacity: 0,
+                    pointRadius: 24,
+                },
+            }],
+        });
+        await sdk.Map.addLayer({
+            layerName: SHORT_SUGGESTION_LAYER_NAME,
+            styleRules: [{
+                style: {
+                    strokeColor: '#ff0000',
+                    strokeOpacity: 1,
+                    strokeWidth: 3,
+                    strokeDashstyle: 'dash',
                     fillColor: '#ff0000',
                     fillOpacity: 0,
                     pointRadius: 24,
@@ -965,7 +1005,7 @@
      * used when no other shortcut already takes them; the user can change them in the "Scripts" tab.
      */
     const SHORTCUTS = {
-        clean: { defaultKeys: '1', run: () => runClean() },
+        clean: { defaultKeys: '1', run: () => runFish() },
         straighten: { defaultKeys: '2', run: () => runDirect('straighten') },
         align: { defaultKeys: '3', run: () => runDirect('align') },
         trace: { defaultKeys: '4', run: () => runDirect('trace') },
@@ -1173,16 +1213,62 @@
         return lineLength({ coordinates: coords }) <= LONG_SEGMENT_M;
     }
 
-    /** Unsaved segments (negative id) shorter than MAX_LENGTH_M: never an existing segment. */
+    /**
+     * Unsaved segments (negative id) shorter than MAX_LENGTH_M: never an existing segment. `fromSuggestion`: the
+     * segment lies on a short suggestion approved but not saved yet; deleting it is useless, since the save sends the
+     * approval with the suggestion's own geometry and the server recreates it ("Segment is too short").
+     */
     async function findShortSegments() {
         const segments = await sdk.DataModel.Segments.getAll();
+        const approved = (await readSuggestions())
+            .filter((s) => s.status === 'ACCEPTED' && isShortLine(s.geometry))
+            .map((s) => lineMidpoint(s.geometry));
         const result = [];
         for (const segment of segments) {
             if (segment.id >= 0) continue;
             const length = lineLength(segment.geometry);
-            if (length < MAX_LENGTH_M) result.push({ id: segment.id, length, geometry: segment.geometry });
+            if (length >= MAX_LENGTH_M) continue;
+            const mid = lineMidpoint(segment.geometry);
+            const fromSuggestion = approved.some((p) => haversine(p, mid) < MAX_LENGTH_M);
+            result.push({ id: segment.id, length, geometry: segment.geometry, fromSuggestion });
         }
         return result;
+    }
+
+    /** True for a GeoJSON LineString in [lon, lat] shorter than MAX_LENGTH_M. */
+    function isShortLine(geometry) {
+        const c = geometry?.coordinates;
+        if (!Array.isArray(c) || c.length < 2 || !c.every((p) => Math.abs(p?.[0]) <= 180 && Math.abs(p?.[1]) <= 90)) return false;
+        return lineLength(geometry) < MAX_LENGTH_M;
+    }
+
+    /**
+     * Every loaded segment suggestion: [{ id, status, geometry }], from the SDK, completed by the WME model
+     * (`geoJSONGeometry`) for those the SDK does not list (an approval not saved yet leaves them ACCEPTED there).
+     */
+    async function readSuggestions() {
+        const result = new Map();
+        // Rejected by the koi: never OPEN again for Goldfish, whatever the data model still says.
+        const koiRejectedStatus = (s) => (koiRejected.has(s.id) ? { ...s, status: 'REJECTED' } : s);
+        try {
+            const all = await sdk.DataModel.SegmentSuggestions.getAll();
+            if (Array.isArray(all)) for (const s of all) result.set(s.id, { id: s.id, status: s.status, geometry: s.geometry });
+        } catch (e) { /* SDK unavailable: the model below */ }
+        try {
+            for (const s of pageWindow.W?.model?.segmentSuggestions?.getObjectArray?.() ?? []) {
+                const a = s.attributes;
+                if (!a || result.has(a.id)) continue;
+                result.set(a.id, { id: a.id, status: a.status, geometry: a.geoJSONGeometry });
+            }
+        } catch (e) { /* model unreadable: SDK only */ }
+        return [...result.values()].map(koiRejectedStatus);
+    }
+
+    /** Open segment-creation suggestions (any author or road type) shorter than MAX_LENGTH_M: approving one breaks the save. */
+    async function findShortSuggestions() {
+        return (await readSuggestions())
+            .filter((s) => s.status === 'OPEN' && isShortLine(s.geometry))
+            .map(({ id, geometry }) => ({ id, geometry }));
     }
 
     /** True if a segment other than `ownIds` passes within `maxDist` meters of `point` ([lon, lat]). */
@@ -1273,7 +1359,7 @@
         if (!Array.isArray(suggestions)) return [];
         const result = [];
         for (const suggestion of suggestions) {
-            if (suggestion.status !== 'OPEN' || suggestion.segmentId != null) continue;
+            if (suggestion.status !== 'OPEN' || suggestion.segmentId != null || koiRejected.has(suggestion.id)) continue;
             let attributes;
             let userName;
             try {
@@ -1299,6 +1385,19 @@
                     id: `goldfish-suggestion-${id}`,
                     geometry,
                     properties: { suggestionId: id, roadType },
+                })),
+            });
+        }
+        await sdk.Map.removeAllFeaturesFromLayer({ layerName: SHORT_SUGGESTION_LAYER_NAME });
+        if (shortSuggestions.length) {
+            await sdk.Map.addFeaturesToLayer({
+                layerName: SHORT_SUGGESTION_LAYER_NAME,
+                // Invisible suggestion: dashed red circle at its midpoint, to reject it rather than approve it.
+                features: shortSuggestions.map(({ id, geometry }) => ({
+                    type: 'Feature',
+                    id: `goldfish-short-suggestion-${id}`,
+                    geometry: { type: 'Point', coordinates: lineMidpoint(geometry) },
+                    properties: { suggestionId: id },
                 })),
             });
         }
@@ -1956,6 +2055,8 @@
 
     /** Fish icon (inline SVG, served as a data URI to avoid HTML injection). */
     const FISH_ICON_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><g fill="#F37934"><path d="M240.835,288.625c-19.528,25.107-64.51,122.453-145.4,116.873c-80.901-5.579-89.27-58.583-89.27-58.583c13.948,0,69.015,22.068,75.603-22.828c8.684-59.159,90.377-62.252,90.377-62.252c-71.131-2.79-59.039-53.905-84.949-72.347C58.974,169.408,0,199.074,0,199.074c61.503-209.497,234.181,16.781,234.181,16.781c-13.21,10.377-21.59,21.862-21.59,33.954C212.591,263.822,223.847,277.022,240.835,288.625z"/><path d="M428.437,179.378c-14.969-6.111-31.88-9.997-50.67-9.997c-23.305,0-66.008,9.52-102.632,24.89c-41.444-46.708,4.982-63.815,13.981-63.945c17.596-0.25,43.321,0,97.02-20.928C439.834,88.48,428.437,179.378,428.437,179.378z"/><path d="M429.368,367.453c-24.999,18.138-117.351,11.875-116.58-2.725c1.042-19.81,9.965-31.783,19.549-40.586c17.161,3.929,32.673,6.09,43.777,6.09c23.023,0,43.224-5.84,60.483-14.437C442.437,324.305,453.422,346.091,429.368,367.453z"/></g><path fill="#FBA026" d="M512,249.803c0,0-25.313,45.308-73.4,69.243c-17.27,8.608-37.471,14.448-60.494,14.448c-46.22,0-168.77-37.471-168.77-83.69c0-22.914,30.133-43.68,66.138-58.789c36.624-15.37,79.327-24.89,102.632-24.89c18.79,0,35.701,3.886,50.67,9.997C483.235,198.319,512,249.803,512,249.803z"/><g fill="#F37934"><path d="M512,249.803c0,0-25.313,45.308-73.4,69.243h-0.011c-12.841-7.077-36.602-28.515-36.602-69.243s16.89-63.023,26.79-73.682C483.235,198.319,512,249.803,512,249.803z"/><path d="M363.809,226.055c-11.89,0-21.528-9.639-21.528-21.528c0-11.89,9.639-21.528,21.528-21.528V226.055z"/><path d="M363.809,269.113c-11.89,0-21.528-9.639-21.528-21.528c0-11.89,9.639-21.528,21.528-21.528V269.113z"/><path d="M363.809,312.169c-11.89,0-21.528-9.639-21.528-21.528c0-11.89,9.639-21.528,21.528-21.528V312.169z"/><path d="M304.107,233.808c-7.608,0-13.777-6.168-13.777-13.777c0-7.609,6.168-13.777,13.777-13.777V233.808z"/><path d="M304.107,261.361c-7.608,0-13.777-6.168-13.777-13.777c0-7.608,6.168-13.777,13.777-13.777V261.361z"/><path d="M304.107,288.913c-7.608,0-13.777-6.168-13.777-13.777c0-7.608,6.168-13.777,13.777-13.777V288.913z"/></g><circle fill="#CA463D" cx="446.229" cy="238.903" r="8.684"/></svg>')}`;
+    /** Two koi forming a circle: replaces the fish while segment suggestions are selected (`updateFishIcon`). */
+    const KOI_ICON_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><g stroke="#B5402F" stroke-width="7" stroke-linejoin="round"><path fill="#FBA026" d="M358,135L439,167Q381,159 357,207ZM49,227Q35,193 34,128L68,180ZM150,241Q173,232 204,226L151,214Z"/><path fill="#F37934" d="M108,310 L78,310 L65,303 L56,293 L50,283 L45,272 L42,261 L41,249 L41,237 L43,226 L45,214 L49,203 L53,192 L58,181 L63,171 L69,161 L75,152 L82,143 L90,134 L97,126 L106,118 L114,111 L123,104 L132,98 L142,93 L152,88 L161,84 L172,80 L182,77 L192,74 L202,72 L213,71 L223,70 L234,70 L244,70 L254,71 L264,73 L274,75 L283,78 L293,81 L302,84 L311,89 L319,93 L327,98 L335,104 L343,110 L350,116 L356,122 L362,129 L353,141 L345,137 L338,134 L330,131 L323,128 L315,126 L307,124 L300,123 L292,122 L284,122 L277,122 L269,122 L262,123 L255,125 L247,126 L241,128 L234,131 L227,133 L221,136 L215,140 L209,143 L204,147 L199,151 L194,156 L189,160 L185,165 L181,170 L177,175 L173,180 L170,186 L168,191 L165,197 L163,202 L161,208 L160,214 L158,219 L157,225 L157,231 L157,236 L157,242 L156,247 L155,253 L154,258 L152,264 L149,270 L145,277 L140,284 L132,294 L108,310Z"/></g><ellipse fill="#FBA026" cx="133" cy="145" rx="30" ry="22"/><circle fill="#2b1608" cx="74" cy="282" r="8"/><circle fill="#2b1608" cx="125" cy="274" r="8"/><g transform="rotate(180 256 256)"><g stroke="#B5402F" stroke-width="7" stroke-linejoin="round"><path fill="#F37934" d="M358,135L439,167Q381,159 357,207ZM49,227Q35,193 34,128L68,180ZM150,241Q173,232 204,226L151,214Z"/><path fill="#FFF6EC" d="M108,310 L78,310 L65,303 L56,293 L50,283 L45,272 L42,261 L41,249 L41,237 L43,226 L45,214 L49,203 L53,192 L58,181 L63,171 L69,161 L75,152 L82,143 L90,134 L97,126 L106,118 L114,111 L123,104 L132,98 L142,93 L152,88 L161,84 L172,80 L182,77 L192,74 L202,72 L213,71 L223,70 L234,70 L244,70 L254,71 L264,73 L274,75 L283,78 L293,81 L302,84 L311,89 L319,93 L327,98 L335,104 L343,110 L350,116 L356,122 L362,129 L353,141 L345,137 L338,134 L330,131 L323,128 L315,126 L307,124 L300,123 L292,122 L284,122 L277,122 L269,122 L262,123 L255,125 L247,126 L241,128 L234,131 L227,133 L221,136 L215,140 L209,143 L204,147 L199,151 L194,156 L189,160 L185,165 L181,170 L177,175 L173,180 L170,186 L168,191 L165,197 L163,202 L161,208 L160,214 L158,219 L157,225 L157,231 L157,236 L157,242 L156,247 L155,253 L154,258 L152,264 L149,270 L145,277 L140,284 L132,294 L108,310Z"/></g><ellipse fill="#E8452C" cx="133" cy="145" rx="30" ry="22"/><circle fill="#2b1608" cx="74" cy="282" r="8"/><circle fill="#2b1608" cx="125" cy="274" r="8"/></g></svg>')}`;
 
     let updateButton = null;
     /** Rollback button: undoes every unsaved change (WME undo manager). */
@@ -2035,9 +2136,9 @@
         toolbar.id = `${SCRIPT_ID}-toolbar`;
 
         cleanButton = toolbarButton(null, 'gf-clean');
-        cleanButton.addEventListener('click', () => runClean());
+        cleanButton.addEventListener('click', () => runFish());
 
-        const fishIcon = document.createElement('img');
+        fishIcon = document.createElement('img');
         fishIcon.src = FISH_ICON_URL;
         fishIcon.alt = 'Goldfish';
         countLabel = document.createElement('span');
@@ -2413,6 +2514,7 @@
     /** Selection changed: the panel only makes sense with selected segments; the roundabout sections follow it. */
     async function onSelectionChanged() {
         updateCloneButton();
+        updateFishIcon();
         if (!shiftPanelOpen() || busyNow) return;
         let ids = [];
         try {
@@ -2420,6 +2522,169 @@
         } catch (e) { /* unreadable selection: hide */ }
         if (ids.length) await updateRoundaboutSections(ids);
         else hideShiftPanel();
+    }
+
+    /** The fish button shows the koi while segment suggestions are selected, the fish otherwise. */
+    async function updateFishIcon() {
+        if (!fishIcon) return;
+        let suggestions = false;
+        try {
+            const selection = await sdk.Editing.getSelection();
+            suggestions = selection?.objectType === 'segmentSuggestion' && selection.ids?.length > 0;
+        } catch (e) { /* unreadable selection: the fish */ }
+        koiMode = suggestions;
+        const src = suggestions ? KOI_ICON_URL : FISH_ICON_URL;
+        if (fishIcon.src !== src) fishIcon.src = src;
+        fishIcon.alt = suggestions ? 'Koifish' : 'Goldfish';
+        updateFishTitle();
+    }
+
+    /** Tooltip of the fish button: the koi's action while suggestions are selected, the cleanup otherwise. */
+    function updateFishTitle() {
+        if (!cleanButton) return;
+        const n = shortSegments.length;
+        cleanButton.title = koiMode ? t('koiTitle', MAX_LENGTH_M) : n === 0 ? t('cleanTitle') : t('cleanTitleCount', n);
+    }
+
+    /** True while handleSelectedSuggestions is running. */
+    let rejectingSuggestions = false;
+
+    /** The fish (button or shortcut): handles the selected segment suggestions when there are some, else runClean. */
+    async function runFish() {
+        if (await handleSelectedSuggestions()) return;
+        runClean();
+    }
+
+    /**
+     * Selected segment suggestions still open: those shorter than MAX_LENGTH_M are rejected ("Looks like a bug",
+     * `rejectShortSuggestions`), the others are added to the map (`addSuggestionsToMap`, not a scripted edit).
+     * Returns false when no segment suggestion is selected (the fish then runs its cleanup).
+     */
+    async function handleSelectedSuggestions() {
+        let selection;
+        try {
+            selection = await sdk.Editing.getSelection();
+        } catch (e) {
+            return false;
+        }
+        if (selection?.objectType !== 'segmentSuggestion' || !selection.ids?.length) return false;
+        if (rejectingSuggestions || busyNow || cleanRunning || isModal()) return true;
+        let picked = [];
+        try {
+            const selected = new Set(selection.ids);
+            picked = (await readSuggestions()).filter((s) => selected.has(s.id));
+        } catch (e) { /* unreadable suggestions: nothing to do */ }
+        // A short suggestion already added to the map (ACCEPTED, approval not saved yet) is rejected too: saving it
+        // fails ("Segment is too short").
+        const short = picked.filter((s) => (s.status === 'OPEN' || s.status === 'ACCEPTED') && isShortLine(s.geometry)).map((s) => s.id);
+        const others = picked.filter((s) => s.status === 'OPEN' && !isShortLine(s.geometry)).map((s) => s.id);
+        if (!short.length && !others.length) {
+            const found = new Map();
+            for (const s of picked) {
+                const key = koiRejected.has(s.id) ? 'REJECTED (Koifish)' : String(s.status);
+                found.set(key, (found.get(key) ?? 0) + 1);
+            }
+            const missing = selection.ids.length - picked.length;
+            if (missing) found.set('?', missing);
+            const summary = [...found].map(([k, n]) => `${k}: ${n}`).join(', ');
+            console.log(`[${SCRIPT_ID}] koifish: nothing to do on [${selection.ids.join(', ')}] (${summary})`,
+                picked.map((s) => ({ id: s.id, status: s.status, length: isShortLine(s.geometry) ? '< 1 m' : '>= 1 m or no geometry' })));
+            showToast(t('suggestionNothing', summary), 5000);
+            return true;
+        }
+        rejectingSuggestions = true;
+        try {
+            const rejected = short.length ? await rejectShortSuggestions(short) : [];
+            for (const id of rejected) koiRejected.add(id);
+            if (others.length) await addSuggestionsToMap(others);
+            if (rejected.length) await deselectSuggestions(rejected);
+        } finally {
+            rejectingSuggestions = false;
+        }
+        scheduleRefresh();
+        return true;
+    }
+
+    /**
+     * Rejects the suggestions `ids` (open, shorter than MAX_LENGTH_M) with the "Looks like a bug" reason
+     * (SHORT_SUGGESTION_REJECT_REASON): approving one breaks the save ("Segment is too short"). Each one counts as an
+     * edit (key `g<id>`); the rejection is verified by re-reading its status.
+     */
+    async function rejectShortSuggestions(ids) {
+        await refreshCountry();
+        quotaBlocked = false;
+        cleanRunning = true;
+        runLog = new Map();
+        let rejected = [];
+        try {
+            if (!reserveEdits(ids.map((id) => `g${id}`))) return [];
+            await sdk.DataModel.SegmentSuggestions.reject({ segmentSuggestionIds: ids, reason: SHORT_SUGGESTION_REJECT_REASON });
+            // Never count a success without checking it.
+            const status = new Map((await readSuggestions()).map((s) => [s.id, s.status]));
+            rejected = ids.filter((id) => status.has(id) && status.get(id) !== 'OPEN' && status.get(id) !== 'ACCEPTED');
+            if (rejected.length) logChange('rejectSuggestion', rejected);
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] suggestions [${ids.join(', ')}] non rejetées`, e);
+        } finally {
+            runLog = null;
+            cleanRunning = false;
+            updateQuotaLabel();
+        }
+        const failed = ids.filter((id) => !rejected.includes(id));
+        if (failed.length) console.warn(`[${SCRIPT_ID}] suggestions toujours ouvertes après le rejet : [${failed.join(', ')}]`);
+        if (rejected.length) showToast(t('suggestionRejected', rejected.length), 4000);
+        if (failed.length) showToast(t('suggestionRejectFailed', failed.length), 4000);
+        return rejected;
+    }
+
+    /** Removes the suggestions `ids` from the current suggestion selection (cleared when nothing is left). */
+    async function deselectSuggestions(ids) {
+        try {
+            const selection = await sdk.Editing.getSelection();
+            if (selection?.objectType !== 'segmentSuggestion') return;
+            const drop = new Set(ids);
+            const kept = (selection.ids ?? []).filter((id) => !drop.has(id));
+            if (kept.length === selection.ids.length) return;
+            if (kept.length) await sdk.Editing.setSelection({ selection: { ids: kept, objectType: 'segmentSuggestion' } });
+            else await sdk.Editing.clearSelection();
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] suggestions rejetées [${ids.join(', ')}] non désélectionnées`, e);
+        }
+    }
+
+    /**
+     * Adds the suggestions `ids` to the map. The SDK cannot approve a segment suggestion, so the suggestions are
+     * selected alone and WME's own "Add to map" button (`edit.segment_suggestion.add_to_map`, primary button of the
+     * feature panel's primary actions) is clicked. Not a scripted edit: no reservation, no logChange. Verified by
+     * re-reading the statuses (no longer OPEN).
+     */
+    async function addSuggestionsToMap(ids) {
+        let added = [];
+        try {
+            await sdk.Editing.setSelection({ selection: { ids, objectType: 'segmentSuggestion' } });
+            const label = String(pageWindow.I18n?.t?.('edit.segment_suggestion.add_to_map') ?? '').trim();
+            let button = null;
+            for (let i = 0; i < 30 && !button; i++) {
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                const candidates = [...document.querySelectorAll('[class*="primaryActions"] wz-button')].filter((b) => b.offsetParent);
+                button = candidates.find((b) => label && b.textContent.trim() === label)
+                    ?? candidates.find((b) => b.getAttribute('color') === 'primary') ?? null;
+            }
+            if (!button) throw new Error('"Add to map" button not found');
+            button.click();
+            for (let i = 0; i < 30; i++) {
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                const status = new Map((await readSuggestions()).map((s) => [s.id, s.status]));
+                added = ids.filter((id) => status.has(id) && status.get(id) !== 'OPEN');
+                if (added.length === ids.length) break;
+            }
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] suggestions [${ids.join(', ')}] non ajoutées à la carte`, e);
+        }
+        const failed = ids.filter((id) => !added.includes(id));
+        if (failed.length) console.warn(`[${SCRIPT_ID}] suggestions toujours ouvertes après l'ajout à la carte : [${failed.join(', ')}]`);
+        if (added.length) showToast(t('suggestionAdded', added.length), 4000);
+        if (failed.length) showToast(t('suggestionAddFailed', failed.length), 4000);
     }
 
     /** Incremented on each clone button update: an older one still reading the selection gives up. */
@@ -2635,7 +2900,7 @@
     function updateToolbar() {
         const n = shortSegments.length;
         countLabel.textContent = n === 0 ? '' : String(n);
-        cleanButton.title = n === 0 ? t('cleanTitle') : t('cleanTitleCount', n);
+        updateFishTitle();
         // Segment merging depends on the country: the label follows the current country.
         if (optionLabels.geometry) optionLabels.geometry.textContent = actionLabel('geometry');
         if (optionRows.geometry) optionRows.geometry.title = actionTooltip('geometry');
@@ -3158,7 +3423,7 @@
     async function deleteShortSegments({ ids }) {
         // Planned segments only, re-checked so as not to delete based on a stale state.
         const planned = new Set(ids);
-        const targets = (await findShortSegments()).filter((s) => planned.has(s.id));
+        const targets = (await findShortSegments()).filter((s) => planned.has(s.id) && !s.fromSuggestion);
         let deleted = 0;
         for (const { id } of targets) {
             // An unsaved segment (negative id) does not exist server-side: deleting it does not count.
@@ -4806,8 +5071,9 @@
 
     /**
      * Plans the shift of the selection (read-only): every selected segment, its shape points and its end nodes move
-     * by `shift.east`/`shift.north` meters (local equirectangular projection, the map is north up). When one of their
-     * nodes belongs to a roundabout, the whole roundabout is added to the moved segments (`roundaboutSegmentIds`). Unselected
+     * by `shift.east`/`shift.north` meters (local equirectangular projection, the map is north up). When a selected
+     * segment belongs to a roundabout, the whole roundabout is added to the moved segments (`roundaboutSegmentIds`).
+     * A node joining an unselected roundabout stays in place (`fixedNodeIds`): the segment ends there keep it. Unselected
      * segments connected to a moved node follow: only their end on that node moves, or the whole segment when both
      * its nodes move. All-or-nothing, like the alignment: every moved node and every touched segment must be editable
      * (saved segments visible in the map extent), and no segment may become shorter than MAX_LENGTH_M.
@@ -4821,32 +5087,37 @@
         const picked = (await selectedSegmentIds()).filter((id) => !deleted.has(id) && sim.has(id));
         if (!picked.length) return result;
 
-        // Roundabouts: when a node of a moved segment belongs to a roundabout, every segment of that roundabout
-        // moves too, as if selected (repeated, since the added segments bring new nodes).
+        // Roundabouts: when a selected segment belongs to a roundabout, every segment of that roundabout moves too,
+        // as if selected. A node joining a roundabout none of whose segments is selected stays in place.
         const selected = [...picked];
         const inSelection = new Set(picked);
-        const seenJunctions = new Set();
         const nodes = new Map();
         const readNode = async (nodeId) => {
             if (!nodes.has(nodeId)) nodes.set(nodeId, await nodeById(nodeId));
             return nodes.get(nodeId);
         };
-        for (let i = 0; i < selected.length; i++) {
-            const seg = sim.get(selected[i]);
+        const selectedJunctions = new Set(picked.map((id) => sim.get(id).junctionId).filter((j) => j != null));
+        for (const junctionId of selectedJunctions) {
+            const ids = await roundaboutSegmentIds(junctionId, sim);
+            if (!ids || ids.some((rid) => deleted.has(rid))) return refuse('roundabout', junctionId);
+            const added = ids.filter((rid) => !inSelection.has(rid));
+            for (const rid of added) {
+                inSelection.add(rid);
+                selected.push(rid);
+            }
+            result.log.push(`roundabout ${junctionId} [${ids.join(', ')}] moved as a whole${added.length ? ` (added [${added.join(', ')}])` : ''}`);
+        }
+        const fixedNodeIds = new Set();
+        for (const id of selected) {
+            const seg = sim.get(id);
             for (const nodeId of [seg.fromNodeId, seg.toNodeId]) {
-                if (nodeId == null) continue;
-                for (const id of (await readNode(nodeId))?.connectedSegmentIds ?? []) {
-                    const junctionId = (sim.get(id) ?? await segmentById(id))?.junctionId;
-                    if (junctionId == null || seenJunctions.has(junctionId)) continue;
-                    seenJunctions.add(junctionId);
-                    const ids = await roundaboutSegmentIds(junctionId, sim);
-                    if (!ids || ids.some((rid) => deleted.has(rid))) return refuse('roundabout', junctionId);
-                    const added = ids.filter((rid) => !inSelection.has(rid));
-                    for (const rid of added) {
-                        inSelection.add(rid);
-                        selected.push(rid);
-                    }
-                    result.log.push(`node ${nodeId}: roundabout ${junctionId} [${ids.join(', ')}] moved as a whole${added.length ? ` (added [${added.join(', ')}])` : ''}`);
+                if (nodeId == null || fixedNodeIds.has(nodeId)) continue;
+                for (const other of (await readNode(nodeId))?.connectedSegmentIds ?? []) {
+                    const junctionId = (sim.get(other) ?? await segmentById(other))?.junctionId;
+                    if (junctionId == null || selectedJunctions.has(junctionId)) continue;
+                    fixedNodeIds.add(nodeId);
+                    result.log.push(`node ${nodeId}: joins roundabout ${junctionId} (not selected), stays in place`);
+                    break;
                 }
             }
         }
@@ -4858,7 +5129,7 @@
         const dLon = shift.east / (rad * Math.cos(lat0 * rad) * EARTH_RADIUS_M);
         const dLat = shift.north / (rad * EARTH_RADIUS_M);
         const move = ([lon, lat, ...rest]) => [lon + dLon, lat + dLat, ...rest];
-        return planMove(sim, selected, move, refuse, result, readNode, (id) => (picked.includes(id) ? 'selected' : 'part of a roundabout'));
+        return planMove(sim, selected, move, refuse, result, readNode, (id) => (picked.includes(id) ? 'selected' : 'part of a roundabout'), fixedNodeIds);
     }
 
     /**
@@ -4866,13 +5137,13 @@
      * by `move` ([lon, lat] -> [lon, lat]); unselected segments connected to a moved node follow (only their end on
      * that node, or the whole segment when both its nodes move). All-or-nothing: every moved node and every touched
      * segment must be editable (saved segments visible in the map extent), and no segment may become shorter than
-     * MAX_LENGTH_M. Fills and returns `result` ({ ids, selected, moves, geoms: id -> { from, to, whole }, log }),
-     * or a refusal.
+     * MAX_LENGTH_M. The nodes in `fixedNodeIds` never move: the ends of the whole segments on them stay in place.
+     * Fills and returns `result` ({ ids, selected, moves, geoms: id -> { from, to, whole }, log }), or a refusal.
      */
-    async function planMove(sim, wholeIds, move, refuse, result, readNode, whyWhole) {
+    async function planMove(sim, wholeIds, move, refuse, result, readNode, whyWhole, fixedNodeIds = new Set()) {
         const segs = wholeIds.map((id) => sim.get(id));
         const nodeIds = new Set();
-        for (const s of segs) for (const n of [s.fromNodeId, s.toNodeId]) if (n != null) nodeIds.add(n);
+        for (const s of segs) for (const n of [s.fromNodeId, s.toNodeId]) if (n != null && !fixedNodeIds.has(n)) nodeIds.add(n);
         const touched = new Set(wholeIds);
         for (const nodeId of nodeIds) {
             const node = await readNode(nodeId);
@@ -4892,7 +5163,11 @@
             const atFrom = nodeIds.has(seg.fromNodeId);
             const atTo = nodeIds.has(seg.toNodeId);
             const whole = wholeSet.has(id) || (atFrom && atTo);
-            const coords = whole ? c.map(move) : c.map((p, i) => ((i === 0 && atFrom) || (i === c.length - 1 && atTo) ? move(p) : p));
+            const fixedFrom = fixedNodeIds.has(seg.fromNodeId);
+            const fixedTo = fixedNodeIds.has(seg.toNodeId);
+            const coords = whole
+                ? c.map((p, i) => ((i === 0 && fixedFrom) || (i === c.length - 1 && fixedTo) ? p : move(p)))
+                : c.map((p, i) => ((i === 0 && atFrom) || (i === c.length - 1 && atTo) ? move(p) : p));
             const before = lineLength(seg.geometry);
             const after = lineLength({ coordinates: coords });
             if (after < MAX_LENGTH_M && before >= MAX_LENGTH_M) return refuse('shortSegment', id);
@@ -5305,7 +5580,10 @@
         // Segments the user removed from the summary (cross): treated as skipped by every step, like deleted ones.
         const deleted = new Set(excluded);
         if (checked('delete')) {
-            const ids = (await findShortSegments()).map((s) => s.id).filter((id) => !excluded.has(id));
+            const short = (await findShortSegments()).filter((s) => !excluded.has(s.id));
+            const fromSuggestion = short.filter((s) => s.fromSuggestion).length;
+            if (fromSuggestion) plan.notes.push({ text: t('planSuggestionShort', fromSuggestion), color: '#c62828' });
+            const ids = short.filter((s) => !s.fromSuggestion).map((s) => s.id);
             for (const id of ids) deleted.add(id);
             add('delete', ids);
         }
@@ -5509,6 +5787,7 @@
                 if (action === 'delete') {
                     const length = lineLength(seg.geometry);
                     if (saved) log(action, 'not deleted: saved segment (only unsaved ones are ever deleted)');
+                    else if (length < MAX_LENGTH_M && !wasDeleted) log(action, `kept: ${length.toFixed(2)} m < ${MAX_LENGTH_M} m but it comes from a suggestion approved and not saved yet (the save would recreate it)`);
                     else if (length < MAX_LENGTH_M) log(action, `deleted: ${length.toFixed(2)} m < ${MAX_LENGTH_M} m`);
                     else log(action, `kept: ${length.toFixed(2)} m >= ${MAX_LENGTH_M} m`);
                     continue;
@@ -6327,6 +6606,7 @@
                 unconnectedNodes = await findUnconnectedNodes();
                 closeShapeEnds = await findCloseShapeEnds();
                 googleSuggestions = await findGoogleSuggestions();
+                shortSuggestions = await findShortSuggestions();
                 await drawHighlights();
                 updateToolbar();
             } while (refreshAgain);
