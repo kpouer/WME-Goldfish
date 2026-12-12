@@ -2660,6 +2660,7 @@
      */
     async function addSuggestionsToMap(ids) {
         let added = [];
+        let created = [];
         try {
             await sdk.Editing.setSelection({ selection: { ids, objectType: 'segmentSuggestion' } });
             const label = String(pageWindow.I18n?.t?.('edit.segment_suggestion.add_to_map') ?? '').trim();
@@ -2671,12 +2672,19 @@
                     ?? candidates.find((b) => b.getAttribute('color') === 'primary') ?? null;
             }
             if (!button) throw new Error('"Add to map" button not found');
+            const before = new Set((await sdk.DataModel.Segments.getAll()).map((s) => s.id));
             button.click();
             for (let i = 0; i < 30; i++) {
                 await new Promise((resolve) => setTimeout(resolve, 100));
                 const status = new Map((await readSuggestions()).map((s) => [s.id, s.status]));
                 added = ids.filter((id) => status.has(id) && status.get(id) !== 'OPEN');
                 if (added.length === ids.length) break;
+            }
+            // The segments created by the approval (one per suggestion, unsaved) may appear after the status change.
+            for (let i = 0; i < 30 && added.length; i++) {
+                created = (await sdk.DataModel.Segments.getAll()).map((s) => s.id).filter((id) => id < 0 && !before.has(id));
+                if (created.length >= added.length) break;
+                await new Promise((resolve) => setTimeout(resolve, 100));
             }
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] suggestions [${ids.join(', ')}] non ajoutées à la carte`, e);
@@ -2685,6 +2693,25 @@
         if (failed.length) console.warn(`[${SCRIPT_ID}] suggestions toujours ouvertes après l'ajout à la carte : [${failed.join(', ')}]`);
         if (added.length) showToast(t('suggestionAdded', added.length), 4000);
         if (failed.length) showToast(t('suggestionAddFailed', failed.length), 4000);
+        if (created.length) await setNoneAddress(created);
+    }
+
+    /**
+     * Sets "None" street and "None" city on the segments `ids` (unsaved, created by "Add to map", which leaves them
+     * unnamed: no street at all), through the cleanup step `cleanNewSegments` (reserved, verified, logged).
+     */
+    async function setNoneAddress(ids) {
+        await refreshCountry();
+        quotaBlocked = false;
+        cleanRunning = true;
+        runLog = new Map();
+        try {
+            await cleanNewSegments({ ids });
+        } finally {
+            runLog = null;
+            cleanRunning = false;
+            updateQuotaLabel();
+        }
     }
 
     /** Incremented on each clone button update: an older one still reading the selection gives up. */
@@ -3441,11 +3468,14 @@
 
     // ------------------------------------------------------------ clean
 
-    /** True when the address has no street name and no city ("None" street and "None" city in WME). */
+    /**
+     * True when the segment really is on "None" street and "None" city: a street record and a city record, both
+     * empty. An unnamed segment (no street record at all, e.g. created by "Add to map") is not: it must be cleaned.
+     */
     function isEmptyAddress(address) {
-        const streetEmpty = !address?.street || address.street.isEmpty || !address.street.name;
-        const cityEmpty = !address?.city || address.city.isEmpty || !address.city.name;
-        return streetEmpty && cityEmpty;
+        const street = address?.street;
+        const city = address?.city;
+        return Boolean(street && city && (street.isEmpty || !street.name) && (city.isEmpty || !city.name));
     }
 
     /** Address of a segment, or null if it cannot be read. */
