@@ -47,6 +47,8 @@
     // Rejection reason of the selected short suggestions: SDK ROAD_EXISTS, shown in WME as "Suggestion is nearly
     // identical to Waze / Looks like a bug" (rejections_menu.reason_6).
     const SHORT_SUGGESTION_REJECT_REASON = 6;
+    // Rejection reason of the toolbar "reject" button: SDK ROAD_NOT_EXISTS ("There is nothing here").
+    const BUTTON_REJECT_REASON = 0;
     const GOOGLE_SUGGESTION_COLOR = '#00c853'; // green halo of the Google segment suggestions above Street
     const GOOGLE_ACCOUNT_PATTERN = /google/i;   // author account of the suggestions to highlight
     const DEFAULT_HALO_COLOR = '#00c853'; // green halo of the segments the summary plans to modify
@@ -2635,7 +2637,7 @@
         let rejected = [];
         try {
             if (!reserveEdits(ids.map((id) => `g${id}`))) return [];
-            await sdk.DataModel.SegmentSuggestions.reject({ segmentSuggestionIds: ids, reason: SHORT_SUGGESTION_REJECT_REASON });
+            await sdk.DataModel.SegmentSuggestions.reject({ segmentSuggestionIds: ids, reason: generic ? BUTTON_REJECT_REASON : SHORT_SUGGESTION_REJECT_REASON });
             // Never count a success without checking it.
             const status = new Map((await readSuggestions()).map((s) => [s.id, s.status]));
             rejected = ids.filter((id) => status.has(id) && status.get(id) !== 'OPEN' && status.get(id) !== 'ACCEPTED');
@@ -5849,7 +5851,7 @@
             let points = 0;
             for (const id of targets) {
                 const coords = sim.get(id).geometry.coordinates;
-                const simplified = douglasPeucker(coords, DP_EPSILON_M, true);
+                const simplified = douglasPeucker(coords, DP_EPSILON_M, true, !plan.options.targets);
                 const after = simplified.length;
                 const removed = coords.length - after;
                 if (!simplificationWorthIt(coords, removed)) {
@@ -6395,10 +6397,12 @@
      * points where the line folds back sharper than MIN_SHAPE_ANGLE_DEG (dropSharpAngles).
      * With `keepDoglegs` (segment simplification), the micro-doglegs of the original geometry (doglegPoints) are never
      * removed: dropShortDoglegs is skipped, and neither dropSharpAngles nor Douglas-Peucker touches them.
+     * `protectDoglegs` false (with `keepDoglegs`): no dogleg is protected, the whole segment can be simplified.
      */
-    function douglasPeucker(coords, epsilonM, keepDoglegs = false) {
+    function douglasPeucker(coords, epsilonM, keepDoglegs = false, protectDoglegs = true) {
         const start = dropCoincidentPoints(coords);
-        const fixed = keepDoglegs ? doglegPoints(start) : null;
+        // Without protection (segments added from suggestions: no junction angle to preserve), nothing is fixed.
+        const fixed = keepDoglegs ? (protectDoglegs ? doglegPoints(start) : new Set()) : null;
         const dropShort = keepDoglegs ? (c) => c : dropShortDoglegs;
         // A single pass is not idempotent (chords change once points are removed):
         // repeat until a fixed point so that applying it again changes nothing.
@@ -6799,7 +6803,7 @@
                 if (await simplifyRefusal(segment, null)) continue;
                 if (quotaBlocked) break;
                 const coords = segment.geometry.coordinates;
-                const simplified = douglasPeucker(coords, DP_EPSILON_M, true);
+                const simplified = douglasPeucker(coords, DP_EPSILON_M, true, !plan.options?.targets);
                 if (!simplificationWorthIt(coords, coords.length - simplified.length)) continue;
                 if (!reserveEdits([editKey(id)])) break;
                 try {
