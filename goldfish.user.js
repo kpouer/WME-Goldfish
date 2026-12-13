@@ -1237,14 +1237,29 @@
             .map(({ id, geometry }) => ({ id, geometry }));
     }
 
+    /**
+     * Local equirectangular projection around `origin` ([lon, lat]): `kx`/`ky` are meters per degree of longitude and
+     * latitude there, `toXY` gives meters east/north of the origin, `toLonLat` the reverse.
+     */
+    function localFrame(origin) {
+        const rad = Math.PI / 180;
+        const kx = rad * Math.cos(origin[1] * rad) * EARTH_RADIUS_M;
+        const ky = rad * EARTH_RADIUS_M;
+        return {
+            kx,
+            ky,
+            toXY: ([lon, lat]) => [(lon - origin[0]) * kx, (lat - origin[1]) * ky],
+            toLonLat: ([x, y]) => [origin[0] + x / kx, origin[1] + y / ky],
+        };
+    }
+
     /** True if a segment other than `ownIds` passes within `maxDist` meters of `point` ([lon, lat]). */
     function hasSegmentNearby(point, allSegments, ownIds, maxDist) {
-        const rad = Math.PI / 180;
-        const cos = Math.cos(point[1] * rad);
-        const proj = ([lon, lat]) => ({
-            x: (lon - point[0]) * rad * cos * EARTH_RADIUS_M,
-            y: (lat - point[1]) * rad * EARTH_RADIUS_M,
-        });
+        const { toXY } = localFrame(point);
+        const proj = (c) => {
+            const [x, y] = toXY(c);
+            return { x, y };
+        };
         const origin = { x: 0, y: 0 };
         for (const seg of allSegments) {
             if (ownIds.has(seg.id)) continue;
@@ -1839,7 +1854,7 @@
 :root {
     --gf-bg: #fff; --gf-fg: #3c4043; --gf-border: #d5d9de; --gf-border-strong: #c0c0c0;
     --gf-hover-bg: #eef3fb; --gf-hover-fg: #1a73e8; --gf-active-bg: #d6e4f7; --gf-accent: #1a73e8;
-    --gf-danger: #c62828; --gf-warn: #e65100; --gf-on-bg: #e8f0fe;
+    --gf-danger: #c62828; --gf-warn: #e65100;
     --gf-chip-bg: #f1f3f4; --gf-sep: #e0e3e7; --gf-muted: #888; --gf-note: #555;
     --gf-grip: #9aa0a6; --gf-grip-hover: #5f6368; --gf-th-bg: #f5f5f5; --gf-row-border: #eee;
     --gf-table-border: #e0e0e0; --gf-row-hover: #eef4fd; --gf-shadow: rgba(60,64,67,0.25);
@@ -1849,7 +1864,7 @@
 :root.gf-dark {
     --gf-bg: #2b2f33; --gf-fg: #e8eaed; --gf-border: #4a4f55; --gf-border-strong: #5f6368;
     --gf-hover-bg: #394150; --gf-hover-fg: #8ab4f8; --gf-active-bg: #475569; --gf-accent: #8ab4f8;
-    --gf-danger: #ff8a80; --gf-warn: #ffab40; --gf-on-bg: #31405a;
+    --gf-danger: #ff8a80; --gf-warn: #ffab40;
     --gf-chip-bg: #3c4043; --gf-sep: #4a4f55; --gf-muted: #9aa0a6; --gf-note: #bdc1c6;
     --gf-grip: #9aa0a6; --gf-grip-hover: #bdc1c6; --gf-th-bg: #3a3f44; --gf-row-border: #3c4043;
     --gf-table-border: #4a4f55; --gf-row-hover: #38445a; --gf-shadow: rgba(0,0,0,0.6);
@@ -1871,7 +1886,6 @@
 #${SCRIPT_ID}-toolbar .gf-btn:active:not(:disabled) { background: var(--gf-active-bg); transform: scale(0.92); }
 #${SCRIPT_ID}-toolbar .gf-btn:disabled { opacity: 0.45; cursor: default; }
 #${SCRIPT_ID}-toolbar .gf-btn:focus-visible { outline: 2px solid var(--gf-accent); outline-offset: -2px; }
-#${SCRIPT_ID}-toolbar .gf-btn.gf-on { background: var(--gf-on-bg); color: var(--gf-accent); }
 #${SCRIPT_ID}-toolbar .gf-clean { padding: 0 6px 0 4px; }
 #${SCRIPT_ID}-toolbar .gf-clean img { width: 22px; height: 22px; transition: transform 0.15s; }
 #${SCRIPT_ID}-toolbar .gf-clean:hover:not(:disabled) img { transform: rotate(-8deg) scale(1.08); }
@@ -2120,14 +2134,12 @@
         // One button per action: summary of that action alone, then apply.
         for (const key of [...ACTIONS, ...STANDALONE_ACTIONS]) {
             const button = toolbarButton(key);
-            button.dataset.action = key;
             button.title = actionTooltip(key);
             button.addEventListener('click', () => (STANDALONE_ACTIONS.includes(key) ? runDirect(key) : runClean(new Set([key]))));
             actionButtons[key] = button;
         }
         // Direction analysis (read-only): lists the segments whose direction does not match the GPS traces.
         const analyzeButton = toolbarButton('analyze');
-        analyzeButton.dataset.action = 'analyze';
         analyzeButton.title = actionTooltip('analyze');
         analyzeButton.addEventListener('click', () => runAnalyze());
         actionButtons.analyze = analyzeButton;
@@ -2839,14 +2851,6 @@
             handle.addEventListener('pointerup', onUp);
             handle.addEventListener('pointercancel', onUp);
         });
-    }
-
-    /** Places a panel below the bar, keeping it inside the window. */
-    function positionBelowToolbar(panel) {
-        const r = toolbar.getBoundingClientRect();
-        panel.style.top = `${Math.round(r.bottom + 4)}px`;
-        const left = Math.min(r.left, window.innerWidth - panel.offsetWidth - 4);
-        panel.style.left = `${Math.max(4, Math.round(left))}px`;
     }
 
     /** Summary panel: centered in the window (moved up as needed), never taller than the window (the table scrolls, buttons stay reachable). */
@@ -3754,11 +3758,7 @@
         const pos = nodes.map((n, i) => endAt(sim.get(chain[Math.min(i, chain.length - 1)]), n));
         const A = pos[0];
         const B = pos[pos.length - 1];
-        const rad = Math.PI / 180;
-        const kx = rad * Math.cos(A[1] * rad) * EARTH_RADIUS_M;
-        const ky = rad * EARTH_RADIUS_M;
-        const toXY = ([lon, lat]) => [(lon - A[0]) * kx, (lat - A[1]) * ky];
-        const toLonLat = ([x, y]) => [A[0] + x / kx, A[1] + y / ky];
+        const { toXY, toLonLat } = localFrame(A);
         const [bx, by] = toXY(B);
         const len2 = bx * bx + by * by;
         const len = Math.sqrt(len2);
@@ -3809,17 +3809,41 @@
      * each move is verified by re-reading the node.
      */
     async function alignSegments({ ids, moves, chain }) {
-        const stop = (why) => console.warn(`[${SCRIPT_ID}] alignement abandonné : ${why}`);
+        const chainIds = new Set(chain);
+        await writeNodeMoves({ ids, moves }, {
+            label: 'alignement',
+            reserve: true,
+            nodeChange: 'alignNode',
+            segmentChange: 'align',
+            countRemoved: true,
+            coordsFor: (id, c, from, to) => (!from || !to ? null : chainIds.has(id) ? [from, to] : [from, ...c.slice(1, -1), to]),
+        });
+    }
+
+    /**
+     * Shared write of the node-moving actions (align, GPS traces, move actions). Re-checks every segment (still
+     * editable, and unchanged since the plan when `geoms` is given) and every moved node (unchanged, movable), then
+     * reserves them all at once when `reserve`, so that the cap or a refusal never leaves a half-done change. Moves the
+     * nodes (each move verified by re-reading the node), then rewrites every touched segment with `coordsFor(id,
+     * current coordinates, re-read from node, re-read to node)` (null skips it; `logChange` gets the points removed
+     * when `countRemoved`).
+     */
+    async function writeNodeMoves({ ids, moves, geoms }, { label, reserve, nodeChange, segmentChange, countRemoved, coordsFor }) {
+        const stop = (why) => console.warn(`[${SCRIPT_ID}] ${label} abandonné : ${why}`);
         for (const id of ids) {
             const seg = await segmentById(id);
             if (await geometryRefusal(seg, null)) return stop(`segment ${id} absent ou non modifiable`);
+            if (!geoms) continue;
+            const c = seg.geometry.coordinates;
+            const planned = geoms.get(id).from;
+            if (c.length !== planned.length || c.some((p, i) => haversine(p, planned[i]) > 0.01)) return stop(`segment ${id} modifié depuis le plan`);
         }
         for (const { nodeId, from } of moves) {
             const node = await nodeById(nodeId);
             if (!node || haversine(node.geometry.coordinates, from) > 0.01) return stop(`nœud ${nodeId} absent ou déplacé depuis le plan`);
             if (!(await canMoveNode(nodeId))) return stop(`nœud ${nodeId} non modifiable`);
         }
-        if (!reserveEdits([...ids.map(editKey), ...moves.map(({ nodeId }) => `n${nodeId}`)])) return;
+        if (reserve && !reserveEdits([...ids.map(editKey), ...moves.map(({ nodeId }) => `n${nodeId}`)])) return;
 
         for (const { nodeId, to } of moves) {
             try {
@@ -3830,10 +3854,9 @@
             }
             const node = await nodeById(nodeId);
             if (!node || haversine(node.geometry.coordinates, to) > 0.05) return stop(`nœud ${nodeId} non déplacé`);
-            logChange('alignNode', [nodeId]);
+            logChange(nodeChange, [nodeId]);
         }
 
-        const chainIds = new Set(chain);
         let done = 0;
         for (const id of ids) {
             const seg = await segmentById(id);
@@ -3841,18 +3864,25 @@
             const c = seg.geometry.coordinates;
             const from = (await nodeById(seg.fromNodeId))?.geometry?.coordinates;
             const to = (await nodeById(seg.toNodeId))?.geometry?.coordinates;
-            if (!from || !to) continue;
-            const coords = chainIds.has(id) ? [from, to] : [from, ...c.slice(1, -1), to];
-            if (coords.length === c.length && coords.every((p, i) => haversine(p, c[i]) < 0.01)) continue;
+            const coords = coordsFor(id, c, from, to);
+            if (!coords || (coords.length === c.length && coords.every((p, i) => haversine(p, c[i]) < 0.01))) continue;
             try {
                 await sdk.DataModel.Segments.updateSegment({ segmentId: id, geometry: { type: 'LineString', coordinates: coords } });
-                logChange('align', [id], c.length - coords.length);
+                logChange(segmentChange, [id], countRemoved ? c.length - coords.length : 0);
                 done++;
             } catch (e) {
-                console.warn(`[${SCRIPT_ID}] alignement impossible du segment ${id}`, e);
+                console.warn(`[${SCRIPT_ID}] ${label} impossible du segment ${id}`, e);
             }
         }
-        console.log(`[${SCRIPT_ID}] alignement : ${moves.length} nœud(s) déplacé(s), ${done} segment(s) réécrit(s)`);
+        console.log(`[${SCRIPT_ID}] ${label} : ${moves.length} nœud(s) déplacé(s), ${done} segment(s) réécrit(s)`);
+    }
+
+    /** Planned geometry of a touched segment, its ends on the re-read nodes (the planned ends when a node is unreadable). */
+    function plannedCoords(geoms) {
+        return (id, c, from, to) => {
+            const planned = geoms.get(id).to;
+            return [from ?? planned[0], ...planned.slice(1, -1), to ?? planned[planned.length - 1]];
+        };
     }
 
     // ------------------------------------------------------- GPS traces
@@ -3991,11 +4021,7 @@
      */
     async function measureTraces(coords, headings, template, onProgress = () => {}) {
         const rad = Math.PI / 180;
-        const [lon0, lat0] = coords[0];
-        const kx = rad * Math.cos(lat0 * rad) * EARTH_RADIUS_M;
-        const ky = rad * EARTH_RADIUS_M;
-        const toXY = ([lon, lat]) => [(lon - lon0) * kx, (lat - lat0) * ky];
-        const toLonLat = ([x, y]) => [lon0 + x / kx, lat0 + y / ky];
+        const { toXY, toLonLat } = localFrame(coords[0]);
         const pts = [];
         for (const c of coords.map(toXY)) {
             const last = pts[pts.length - 1];
@@ -4222,10 +4248,7 @@
 
     /** Distance in meters from a position to a polyline (local equirectangular projection around the position). */
     function distanceToLine(p, line) {
-        const rad = Math.PI / 180;
-        const kx = rad * Math.cos(p[1] * rad) * EARTH_RADIUS_M;
-        const ky = rad * EARTH_RADIUS_M;
-        const xy = ([lon, lat]) => [(lon - p[0]) * kx, (lat - p[1]) * ky];
+        const { toXY: xy } = localFrame(p);
         let best = Infinity;
         for (let i = 1; i < line.length; i++) {
             const [a, b] = [xy(line[i - 1]), xy(line[i])];
@@ -4400,52 +4423,13 @@
      * re-read nodes.
      */
     async function traceSegments({ ids, moves, geoms }) {
-        const stop = (why) => console.warn(`[${SCRIPT_ID}] alignement sur les traces GPS abandonné : ${why}`);
-        for (const id of ids) {
-            const seg = await segmentById(id);
-            if (await geometryRefusal(seg, null)) return stop(`segment ${id} absent ou non modifiable`);
-            const c = seg.geometry.coordinates;
-            const planned = geoms.get(id).from;
-            if (c.length !== planned.length || c.some((p, i) => haversine(p, planned[i]) > 0.01)) return stop(`segment ${id} modifié depuis le plan`);
-        }
-        for (const { nodeId, from } of moves) {
-            const node = await nodeById(nodeId);
-            if (!node || haversine(node.geometry.coordinates, from) > 0.01) return stop(`nœud ${nodeId} absent ou déplacé depuis le plan`);
-            if (!(await canMoveNode(nodeId))) return stop(`nœud ${nodeId} non modifiable`);
-        }
-        if (!reserveEdits([...ids.map(editKey), ...moves.map(({ nodeId }) => `n${nodeId}`)])) return;
-
-        for (const { nodeId, to } of moves) {
-            try {
-                await sdk.DataModel.Nodes.moveNode({ id: nodeId, geometry: { type: 'Point', coordinates: to } });
-            } catch (e) {
-                console.warn(`[${SCRIPT_ID}] déplacement impossible du nœud ${nodeId}`, e);
-                return;
-            }
-            const node = await nodeById(nodeId);
-            if (!node || haversine(node.geometry.coordinates, to) > 0.05) return stop(`nœud ${nodeId} non déplacé`);
-            logChange('traceNode', [nodeId]);
-        }
-
-        let done = 0;
-        for (const id of ids) {
-            const seg = await segmentById(id);
-            if (!seg) continue;
-            const planned = geoms.get(id).to;
-            const from = (await nodeById(seg.fromNodeId))?.geometry?.coordinates ?? planned[0];
-            const to = (await nodeById(seg.toNodeId))?.geometry?.coordinates ?? planned[planned.length - 1];
-            const coords = [from, ...planned.slice(1, -1), to];
-            const c = seg.geometry.coordinates;
-            if (coords.length === c.length && coords.every((p, i) => haversine(p, c[i]) < 0.01)) continue;
-            try {
-                await sdk.DataModel.Segments.updateSegment({ segmentId: id, geometry: { type: 'LineString', coordinates: coords } });
-                logChange('trace', [id]);
-                done++;
-            } catch (e) {
-                console.warn(`[${SCRIPT_ID}] alignement sur les traces GPS impossible du segment ${id}`, e);
-            }
-        }
-        console.log(`[${SCRIPT_ID}] traces GPS : ${moves.length} nœud(s) déplacé(s), ${done} segment(s) réécrit(s)`);
+        await writeNodeMoves({ ids, moves, geoms }, {
+            label: 'alignement sur les traces GPS',
+            reserve: true,
+            nodeChange: 'traceNode',
+            segmentChange: 'trace',
+            coordsFor: plannedCoords(geoms),
+        });
     }
 
     // ------------------------------------------------ direction analysis
@@ -4827,8 +4811,7 @@
 
         const rad = Math.PI / 180;
         const lat0 = segs.reduce((sum, s) => sum + s.geometry.coordinates[0][1], 0) / segs.length;
-        const kx = rad * Math.cos(lat0 * rad) * EARTH_RADIUS_M;
-        const ky = rad * EARTH_RADIUS_M;
+        const { kx, ky } = localFrame([0, lat0]);
         let dx = 0;
         let dy = 0;
         for (const s of segs) {
@@ -5211,9 +5194,9 @@
 
         // Constant offset in degrees, computed at the mean latitude of the selection.
         const lat0 = segs.reduce((sum, s) => sum + s.geometry.coordinates[0][1], 0) / segs.length;
-        const rad = Math.PI / 180;
-        const dLon = shift.east / (rad * Math.cos(lat0 * rad) * EARTH_RADIUS_M);
-        const dLat = shift.north / (rad * EARTH_RADIUS_M);
+        const { kx, ky } = localFrame([0, lat0]);
+        const dLon = shift.east / kx;
+        const dLat = shift.north / ky;
         const move = ([lon, lat, ...rest]) => [lon + dLon, lat + dLat, ...rest];
         return planMove(sim, selected, move, refuse, result, readNode, (id) => (picked.includes(id) ? 'selected' : 'part of a roundabout'), fixedNodeIds);
     }
@@ -5286,11 +5269,7 @@
     function roundaboutFrame(ids, sim) {
         const points = ids.flatMap((id) => sim.get(id).geometry.coordinates.slice(0, -1));
         const ref = points[0];
-        const rad = Math.PI / 180;
-        const kx = rad * Math.cos(ref[1] * rad) * EARTH_RADIUS_M;
-        const ky = rad * EARTH_RADIUS_M;
-        const toXY = ([lon, lat]) => [(lon - ref[0]) * kx, (lat - ref[1]) * ky];
-        const toLonLat = ([x, y]) => [ref[0] + x / kx, ref[1] + y / ky];
+        const { toXY, toLonLat } = localFrame(ref);
         const xy = points.map(toXY);
         const cx = xy.reduce((sum, [x]) => sum + x, 0) / xy.length;
         const cy = xy.reduce((sum, [, y]) => sum + y, 0) / xy.length;
@@ -5437,52 +5416,14 @@
      * never count toward the scripted-edit cap (no reserveEdits).
      */
     async function moveSegments({ ids, moves, geoms }) {
-        const stop = (why) => console.warn(`[${SCRIPT_ID}] décalage abandonné : ${why}`);
-        for (const id of ids) {
-            const seg = await segmentById(id);
-            if (await geometryRefusal(seg, null)) return stop(`segment ${id} absent ou non modifiable`);
-            const c = seg.geometry.coordinates;
-            const planned = geoms.get(id).from;
-            if (c.length !== planned.length || c.some((p, i) => haversine(p, planned[i]) > 0.01)) return stop(`segment ${id} modifié depuis le plan`);
-        }
-        for (const { nodeId, from } of moves) {
-            const node = await nodeById(nodeId);
-            if (!node || haversine(node.geometry.coordinates, from) > 0.01) return stop(`nœud ${nodeId} absent ou déplacé depuis le plan`);
-            if (!(await canMoveNode(nodeId))) return stop(`nœud ${nodeId} non modifiable`);
-        }
         // Shifting segments and reshaping roundabouts never count toward the scripted-edit cap: no reserveEdits here.
-
-        for (const { nodeId, to } of moves) {
-            try {
-                await sdk.DataModel.Nodes.moveNode({ id: nodeId, geometry: { type: 'Point', coordinates: to } });
-            } catch (e) {
-                console.warn(`[${SCRIPT_ID}] déplacement impossible du nœud ${nodeId}`, e);
-                return;
-            }
-            const node = await nodeById(nodeId);
-            if (!node || haversine(node.geometry.coordinates, to) > 0.05) return stop(`nœud ${nodeId} non déplacé`);
-            logChange('moveNode', [nodeId]);
-        }
-
-        let done = 0;
-        for (const id of ids) {
-            const seg = await segmentById(id);
-            if (!seg) continue;
-            const c = seg.geometry.coordinates;
-            const planned = geoms.get(id).to;
-            const from = (await nodeById(seg.fromNodeId))?.geometry?.coordinates ?? planned[0];
-            const to = (await nodeById(seg.toNodeId))?.geometry?.coordinates ?? planned[planned.length - 1];
-            const coords = [from, ...planned.slice(1, -1), to];
-            if (coords.length === c.length && coords.every((p, i) => haversine(p, c[i]) < 0.01)) continue;
-            try {
-                await sdk.DataModel.Segments.updateSegment({ segmentId: id, geometry: { type: 'LineString', coordinates: coords } });
-                logChange('move', [id]);
-                done++;
-            } catch (e) {
-                console.warn(`[${SCRIPT_ID}] décalage impossible du segment ${id}`, e);
-            }
-        }
-        console.log(`[${SCRIPT_ID}] décalage : ${moves.length} nœud(s) déplacé(s), ${done} segment(s) réécrit(s)`);
+        await writeNodeMoves({ ids, moves, geoms }, {
+            label: 'décalage',
+            reserve: false,
+            nodeChange: 'moveNode',
+            segmentChange: 'move',
+            coordsFor: plannedCoords(geoms),
+        });
     }
 
     /** Greys out the Clean and action buttons while the summary is computed or the plan is applied. */
@@ -6341,11 +6282,11 @@
         const last = coords.length - 1;
         if (last < 2) return result;
         const rad = Math.PI / 180;
-        const lat0 = coords[0][1] * rad;
-        const pts = coords.map(([lon, lat]) => ({
-            x: lon * rad * Math.cos(lat0) * EARTH_RADIUS_M,
-            y: lat * rad * EARTH_RADIUS_M,
-        }));
+        const { toXY } = localFrame(coords[0]);
+        const pts = coords.map((c) => {
+            const [x, y] = toXY(c);
+            return { x, y };
+        });
         const same = (i, j) => coords[i][0] === coords[j][0] && coords[i][1] === coords[j][1];
         // First index from `start` in direction `step` whose point differs from coords[ref], or -1.
         const nextDistinct = (start, step, ref) => {
@@ -6373,12 +6314,11 @@
     /** One Douglas-Peucker pass; the points in `kept` (Set of position arrays: micro-doglegs) stay whatever their offset. */
     function douglasPeuckerPass(coords, epsilonM, kept) {
         if (coords.length < 3) return coords;
-        const rad = Math.PI / 180;
-        const lat0 = coords[0][1] * rad;
-        const pts = coords.map(([lon, lat]) => ({
-            x: lon * rad * Math.cos(lat0) * EARTH_RADIUS_M,
-            y: lat * rad * EARTH_RADIUS_M,
-        }));
+        const { toXY } = localFrame(coords[0]);
+        const pts = coords.map((c) => {
+            const [x, y] = toXY(c);
+            return { x, y };
+        });
         const last = coords.length - 1;
         const keep = coords.map((c, i) => i === 0 || i === last || kept.has(c));
         // Douglas-Peucker on each stretch between two kept points.
