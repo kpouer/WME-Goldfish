@@ -115,7 +115,7 @@
     const CENTER_ZOOM = 17;        // zoom level when a summary/analysis row centers the map on a segment
     const CENTER_FIT = 0.8;        // ...the segment must fill at most this share of the map extent, else zoom out
     const CENTER_MIN_ZOOM = 12;    // lowest zoom used to fit a long segment
-    const DP_EPSILON_M = 1;        // Douglas-Peucker tolerance in meters
+    const DP_EPSILON_M = 0.5;       // Douglas-Peucker tolerance in meters
     const LONG_SEGMENT_M = 50;     // a simplified segment longer than this must lose at least LONG_SEGMENT_MIN_REMOVED points, else it is ignored
     const LONG_SEGMENT_MIN_REMOVED = 10;
     const MIN_SHAPE_ANGLE_DEG = 20; // a recomputed geometry never keeps a shape point whose two pieces meet at a sharper angle (spike)
