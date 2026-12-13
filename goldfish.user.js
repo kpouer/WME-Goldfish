@@ -256,6 +256,8 @@
             tableNew: 'nouveau',
             nodesTitle: (n) => `${n} nœud(s) supprimé(s) (survolez une ligne pour le voir sur la carte) :`,
             nodeRow: (nodeId, a, b) => `Nœud ${nodeId} (entre les segments ${a} et ${b})`,
+            pointsToggle: (n) => `${n} point(s) supprimé(s)`,
+            pointRow: (index) => `Point n°${index}`,
             nodeExclude: 'Garder ce nœud : ne pas fusionner ces deux segments',
             savedNoName: '(sans nom)',
             savedSelect: 'Cliquer pour centrer la carte sur ce segment et le sélectionner',
@@ -456,6 +458,8 @@
             tableNew: 'new',
             nodesTitle: (n) => `${n} node(s) removed (hover a line to see it on the map):`,
             nodeRow: (nodeId, a, b) => `Node ${nodeId} (between segments ${a} and ${b})`,
+            pointsToggle: (n) => `${n} point(s) removed`,
+            pointRow: (index) => `Point #${index}`,
             nodeExclude: 'Keep this node: do not merge these two segments',
             savedNoName: '(no name)',
             savedSelect: 'Click to center the map on this segment and select it',
@@ -3289,7 +3293,7 @@
             head.appendChild(th);
         }
         const tbody = table.createTBody();
-        for (const { id, name, length, changes } of rows) {
+        for (const { id, name, length, changes, removedPoints } of rows) {
             const row = tbody.insertRow();
             row.title = `${t('savedSelect')} (${id})`;
             row.style.cursor = 'pointer';
@@ -3334,10 +3338,53 @@
                 line.textContent = text;
                 cell.appendChild(line);
             }
+            if (removedPoints?.length) cell.appendChild(removedPointsToggle(removedPoints));
         }
         scroller.appendChild(table);
         section.append(heading, scroller);
         return section;
+    }
+
+    /**
+     * Collapsible list of the shape points the simplification removes from a segment: hovering a line circles the
+     * point on the map, a click centers on it (without selecting the segment).
+     */
+    function removedPointsToggle(points) {
+        const box = document.createElement('div');
+        const toggle = document.createElement('button');
+        Object.assign(toggle.style, { border: 'none', background: 'none', cursor: 'pointer', font: '12px sans-serif', padding: '0', color: 'var(--gf-muted)' });
+        const list = document.createElement('div');
+        Object.assign(list.style, { display: 'none', marginLeft: '10px', maxHeight: '90px', overflowY: 'auto' });
+        const refresh = () => {
+            toggle.textContent = `${list.style.display === 'none' ? '\u25b8' : '\u25be'} ${t('pointsToggle', points.length)}`;
+        };
+        toggle.addEventListener('click', (e) => {
+            e.stopPropagation();
+            list.style.display = list.style.display === 'none' ? 'block' : 'none';
+            if (list.style.display === 'none') showHoverNode(null);
+            refresh();
+        });
+        for (const { index, coords } of points) {
+            const line = document.createElement('div');
+            line.textContent = t('pointRow', index);
+            Object.assign(line.style, { cursor: 'pointer', padding: '0 2px' });
+            line.addEventListener('mouseenter', () => {
+                line.style.background = 'var(--gf-row-hover)';
+                showHoverNode(coords);
+            });
+            line.addEventListener('mouseleave', () => {
+                line.style.background = '';
+                showHoverNode(null);
+            });
+            line.addEventListener('click', (e) => {
+                e.stopPropagation();
+                try { sdk.Map.setMapCenter({ lonLat: { lon: coords[0], lat: coords[1] } }); } catch (err) { /* ignored */ }
+            });
+            list.appendChild(line);
+        }
+        refresh();
+        box.append(toggle, list);
+        return box;
     }
 
     /**
@@ -3668,8 +3715,18 @@
         }
     }
 
+    /** True if the node is virtual (a "phantom" node): it must never be moved nor merged away. An SDK error counts as not virtual. */
+    async function isVirtualNode(nodeId) {
+        try {
+            return (await sdk.DataModel.Nodes.isVirtual({ nodeId })) === true;
+        } catch (e) {
+            return false;
+        }
+    }
+
     /** True if the editor may move this node: always for an unsaved one, `Nodes.canEdit` must say true otherwise. */
     async function canMoveNode(nodeId) {
+        if (await isVirtualNode(nodeId)) return false;
         if (nodeId < 0) return true;
         try {
             return (await sdk.DataModel.Nodes.canEdit({ nodeId })) === true;
@@ -5636,7 +5693,8 @@
             let points = 0;
             for (const id of targets) {
                 const coords = sim.get(id).geometry.coordinates;
-                const after = douglasPeucker(coords, DP_EPSILON_M, true).length;
+                const simplified = douglasPeucker(coords, DP_EPSILON_M, true);
+                const after = simplified.length;
                 const removed = coords.length - after;
                 if (!simplificationWorthIt(coords, removed)) {
                     console.log(`[${SCRIPT_ID}] geometry: segment ${id} ignored (${removed} point(s) to remove${removed > 0 ? `, under ${LONG_SEGMENT_MIN_REMOVED} on a segment over ${LONG_SEGMENT_M} m` : ''}; ${coords.length} points)`,
@@ -5644,7 +5702,10 @@
                     continue;
                 }
                 ids.push(id);
-                perId.set(id, { before: coords.length, after });
+                const kept = new Set(simplified);
+                const removedPoints = [];
+                coords.forEach((c, index) => { if (!kept.has(c)) removedPoints.push({ index, coords: c }); });
+                perId.set(id, { before: coords.length, after, removedPoints });
                 points += removed;
             }
             if (visibleFallback) {
@@ -5912,6 +5973,7 @@
         const describe = t('change');
         const typeName = await roadTypeNames();
         const changesById = new Map(); // id -> [text]
+        const removedPointsById = new Map(); // id -> [{ index, coords }] shape points the simplification removes
         const push = (id, text) => {
             if (!changesById.has(id)) changesById.set(id, []);
             changesById.get(id).push(text);
@@ -5977,6 +6039,7 @@
                 else if (kind === 'geometry' || kind === 'straighten') {
                     const { before, after } = step.perId?.get(id) ?? {};
                     push(id, describe[kind](before ?? '?', after ?? '?'));
+                    if (kind === 'geometry' && step.perId?.get(id)?.removedPoints?.length) removedPointsById.set(id, step.perId.get(id).removedPoints);
                 } else push(id, describe[kind]?.() ?? kind);
             }
         }
@@ -5988,6 +6051,7 @@
                 name: await nameOf(id),
                 length: segment ? lineLength(segment.geometry) : 0,
                 changes,
+                removedPoints: removedPointsById.get(id) ?? [],
             });
         }
         return rows.sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
@@ -6467,6 +6531,17 @@
     async function findMergeableNodes(ids, segments, excludedNodes = new Set()) {
         const result = [];
         const seen = new Set();
+        // Second phantom-node test, independent of Nodes.isVirtual: ends of every loaded segment, by node.
+        const endsAt = new Map();
+        try {
+            for (const seg of await sdk.DataModel.Segments.getAll()) {
+                for (const n of [seg.fromNodeId, seg.toNodeId]) {
+                    if (n == null) continue;
+                    if (!endsAt.has(n)) endsAt.set(n, new Set());
+                    endsAt.get(n).add(seg.id);
+                }
+            }
+        } catch (e) { /* no second test */ }
         for (const id of ids) {
             const segment = segments.get(id);
             if (!segment) continue;
@@ -6476,6 +6551,8 @@
                 if (excludedNodes.has(nodeId)) { console.log(`[${SCRIPT_ID}] merge: node ${nodeId} not merged: kept by the user (removed from the summary)`); continue; }
                 const node = await sdk.DataModel.Nodes.getById({ nodeId });
                 const connected = node?.connectedSegmentIds ?? [];
+                if (connected.length === 2 && await isVirtualNode(nodeId)) { console.log(`[${SCRIPT_ID}] merge: node ${nodeId} not merged: virtual (phantom) node`); continue; }
+                if (connected.length === 2 && [...(endsAt.get(nodeId) ?? [])].some((c) => !connected.includes(c))) { console.log(`[${SCRIPT_ID}] merge: node ${nodeId} not merged: it is the end of another segment (phantom node)`); continue; }
                 if (connected.length !== 2 || !connected.every((c) => ids.has(c))) {
                     if (connected.length === 2) console.log(`[${SCRIPT_ID}] merge: node ${nodeId} (segments ${connected.join(', ')}) not merged: a segment is not eligible (saved segment in a country where only unsaved ones may be merged, rights, lock, or not targeted)`);
                     continue;
