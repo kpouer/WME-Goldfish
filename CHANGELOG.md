@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (since 0.30.0)
+## Unreleased (since 0.29.2)
 
 ### New
 
@@ -14,31 +14,34 @@
 
 **Summary**
 - Hovering a row circles its segment in red, a click centers the map on it (zoom 17, or enough to show the whole segment) and selects it.
-- A cross removes a segment from the plan. The nodes removed by merges are listed below the table, and a cross keeps a node (its merge is dropped).
+- A cross removes a segment from the plan. The nodes removed by merges are listed below the table (hover circles the node, click centers on it), and a cross keeps a node (its merge is dropped). The shape points removed by a simplification are listed per segment.
 - The map can be panned and zoomed while the summary is open.
 
 **Detection**
 - Segment ends less than 1 m from the next shape point are circled in purple (roundabouts excluded).
-- Unconnected nodes of non-routable paths are ignored by default (option in the Scripts tab).
 
 **Interface**
 - Scripts tab: actions run by the fish, buttons shown in the toolbar, toolbar orientation (horizontal or vertical), button to bring the toolbar back into view.
 - The move panel opens above the toolbar when it sits in the lower half of the window.
 - The clone button is always shown; the selection-only buttons (straighten, align, GPS traces, clone) are disabled while nothing is selected.
-- The fish is the script icon.
+- The fish is the script icon. Its tooltip and shortcut label say what it does.
 
 ### Changes
+- Simplification is gentler: Douglas-Peucker tolerance 1 m -> 0.5 m, doglegs are never simplified (before, those under 5 m from a node were dropped).
 - Merging no longer depends on the angle at the node (120° limit removed).
-- Doglegs are never simplified.
 - A segment over 50 m is only simplified when it loses at least 10 shape points.
 - While edits are in progress, only new segments are simplified. Without a selection nor edits in progress, the visible segments are limited to 20 changed objects, nearest the map center first.
+- Phantom (virtual) nodes are never merged away nor moved.
+- Dead-end detection only involves routable segments: dangling non-routable paths are ignored and a non-routable segment nearby is not a connection target.
 - The rollback button undoes only Goldfish's own actions, not the editor's.
 - Hourly cap: a segment created by the script counts with the one it comes from, a whole roundabout counts once, and undone edits release their reservation (taken back on redo).
 - Shift and roundabout changes no longer require saved segments to be visible on screen.
 - The "None" street and city, Street type, unpaved and two-way changes are only made by the koi (no button nor checkbox anymore).
+- The fish options moved from the toolbar to the Scripts tab; the summary no longer has action checkboxes (use the crosses).
+- Unnamed segments (no street) are put on "None" street and city too.
 
 ### Removed
-- The short segment delete action (short unsaved segments come from suggestions, which the koi rejects).
+- The short segment delete action (short unsaved segments come from suggestions, which the koi rejects; they are still circled and counted).
 
 ## Since 0.22 (version 0.29.2)
 

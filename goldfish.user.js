@@ -2,9 +2,9 @@
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
 // @version      0.30.0
-// @description  Goldfish, a fish to help you manage Koifish. Koi: segments added from suggestions get no name, Street, two-way. Merges segments joined by a useless node, simplifies geometry (1 m, micro-doglegs kept). Realigns the selected segments on the GPS traces. Saved segments only touched when visible and allowed by your rank and area. Flags unconnected nodes. Summary before cleanup; never saves, max 500 scripted edits per hour.
-// @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Koï : segments ajoutés depuis les suggestions sans nom, en Street, double sens. Fusionne les nœuds inutiles, simplifie la géométrie (1 m, micro-doglegs gardés). Réaligne les segments sélectionnés sur les traces GPS. Segments enregistrés modifiés si visibles et permis par rang et zone. Signale les nœuds non connectés. Résumé avant nettoyage, n'enregistre jamais, 500 éditions/h max.
-// @description:en  Goldfish, a fish to help you manage Koifish. Koi: segments added from suggestions get no name, Street, two-way. Merges segments joined by a useless node, simplifies geometry (1 m, micro-doglegs kept). Realigns the selected segments on the GPS traces. Saved segments only touched when visible and allowed by your rank and area. Flags unconnected nodes. Summary before cleanup; never saves, max 500 scripted edits per hour.
+// @description  Goldfish, a fish to help you manage Koifish. Koi: rejects short suggestions, cleans the segments it adds (no name, Street, two-way). Merges useless nodes, simplifies geometry. Realigns segments on GPS traces, checks direction, clones, shifts. Flags short segments and unconnected nodes. Saved segments only touched if visible and allowed by your rank and area. Summary first, never saves, 500 scripted edits/h max.
+// @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Koï : rejette les suggestions trop courtes, nettoie les segments ajoutés (sans nom, Street, double sens). Fusionne les nœuds inutiles, simplifie la géométrie. Réaligne sur les traces GPS, vérifie le sens, clone, décale. Signale segments courts et nœuds non connectés. Segments enregistrés modifiés si visibles et permis par rang et zone. Résumé d'abord, n'enregistre jamais, 500 éditions/h max.
+// @description:en  Goldfish, a fish to help you manage Koifish. Koi: rejects short suggestions, cleans the segments it adds (no name, Street, two-way). Merges useless nodes, simplifies geometry. Realigns segments on GPS traces, checks direction, clones, shifts. Flags short segments and unconnected nodes. Saved segments only touched if visible and allowed by your rank and area. Summary first, never saves, 500 scripted edits/h max.
 // @author       kpouer
 // @icon         data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20512%20512%22%3E%3Cg%20fill%3D%22%23F37934%22%3E%3Cpath%20d%3D%22M240.835%2C288.625c-19.528%2C25.107-64.51%2C122.453-145.4%2C116.873c-80.901-5.579-89.27-58.583-89.27-58.583c13.948%2C0%2C69.015%2C22.068%2C75.603-22.828c8.684-59.159%2C90.377-62.252%2C90.377-62.252c-71.131-2.79-59.039-53.905-84.949-72.347C58.974%2C169.408%2C0%2C199.074%2C0%2C199.074c61.503-209.497%2C234.181%2C16.781%2C234.181%2C16.781c-13.21%2C10.377-21.59%2C21.862-21.59%2C33.954C212.591%2C263.822%2C223.847%2C277.022%2C240.835%2C288.625z%22%2F%3E%3Cpath%20d%3D%22M428.437%2C179.378c-14.969-6.111-31.88-9.997-50.67-9.997c-23.305%2C0-66.008%2C9.52-102.632%2C24.89c-41.444-46.708%2C4.982-63.815%2C13.981-63.945c17.596-0.25%2C43.321%2C0%2C97.02-20.928C439.834%2C88.48%2C428.437%2C179.378%2C428.437%2C179.378z%22%2F%3E%3Cpath%20d%3D%22M429.368%2C367.453c-24.999%2C18.138-117.351%2C11.875-116.58-2.725c1.042-19.81%2C9.965-31.783%2C19.549-40.586c17.161%2C3.929%2C32.673%2C6.09%2C43.777%2C6.09c23.023%2C0%2C43.224-5.84%2C60.483-14.437C442.437%2C324.305%2C453.422%2C346.091%2C429.368%2C367.453z%22%2F%3E%3C%2Fg%3E%3Cpath%20fill%3D%22%23FBA026%22%20d%3D%22M512%2C249.803c0%2C0-25.313%2C45.308-73.4%2C69.243c-17.27%2C8.608-37.471%2C14.448-60.494%2C14.448c-46.22%2C0-168.77-37.471-168.77-83.69c0-22.914%2C30.133-43.68%2C66.138-58.789c36.624-15.37%2C79.327-24.89%2C102.632-24.89c18.79%2C0%2C35.701%2C3.886%2C50.67%2C9.997C483.235%2C198.319%2C512%2C249.803%2C512%2C249.803z%22%2F%3E%3Cg%20fill%3D%22%23F37934%22%3E%3Cpath%20d%3D%22M512%2C249.803c0%2C0-25.313%2C45.308-73.4%2C69.243h-0.011c-12.841-7.077-36.602-28.515-36.602-69.243s16.89-63.023%2C26.79-73.682C483.235%2C198.319%2C512%2C249.803%2C512%2C249.803z%22%2F%3E%3Cpath%20d%3D%22M363.809%2C226.055c-11.89%2C0-21.528-9.639-21.528-21.528c0-11.89%2C9.639-21.528%2C21.528-21.528V226.055z%22%2F%3E%3Cpath%20d%3D%22M363.809%2C269.113c-11.89%2C0-21.528-9.639-21.528-21.528c0-11.89%2C9.639-21.528%2C21.528-21.528V269.113z%22%2F%3E%3Cpath%20d%3D%22M363.809%2C312.169c-11.89%2C0-21.528-9.639-21.528-21.528c0-11.89%2C9.639-21.528%2C21.528-21.528V312.169z%22%2F%3E%3Cpath%20d%3D%22M304.107%2C233.808c-7.608%2C0-13.777-6.168-13.777-13.777c0-7.609%2C6.168-13.777%2C13.777-13.777V233.808z%22%2F%3E%3Cpath%20d%3D%22M304.107%2C261.361c-7.608%2C0-13.777-6.168-13.777-13.777c0-7.608%2C6.168-13.777%2C13.777-13.777V261.361z%22%2F%3E%3Cpath%20d%3D%22M304.107%2C288.913c-7.608%2C0-13.777-6.168-13.777-13.777c0-7.608%2C6.168-13.777%2C13.777-13.777V288.913z%22%2F%3E%3C%2Fg%3E%3Ccircle%20fill%3D%22%23CA463D%22%20cx%3D%22446.229%22%20cy%3D%22238.903%22%20r%3D%228.684%22%2F%3E%3C%2Fsvg%3E
 // @license      MIT
@@ -43,7 +43,7 @@
     const HOVER_NODE_LAYER_NAME = 'goldfish-hovered-node';
     const HOVER_HALO_COLOR = '#ff0000'; // halo of the summary row under the mouse
     const GOOGLE_SUGGESTION_LAYER_NAME = 'goldfish-google-suggestions';
-    const SHORT_SUGGESTION_LAYER_NAME = 'goldfish-short-suggestions'; // open suggestions shorter than MAX_LENGTH_M
+    const SHORT_SUGGESTION_LAYER_NAME = 'goldfish-short-suggestions'; // open suggestions of zero length
     // Rejection reason of the selected short suggestions: SDK ROAD_EXISTS, shown in WME as "Suggestion is nearly
     // identical to Waze / Looks like a bug" (rejections_menu.reason_6).
     const SHORT_SUGGESTION_REJECT_REASON = 6;
@@ -57,7 +57,7 @@
     // Road types (WME ids) that are not routable: Walking Trail, Pedestrian Boardwalk, Stairway, Railroad,
     // Runway/Taxiway. Dead-end detection ignores them (as dangling segments and as neighbours).
     const NON_ROUTABLE_ROAD_TYPES = new Set([5, 10, 16, 18, 19]);
-    const MAX_LENGTH_M = 1;        // segments strictly shorter than 1 m
+    const ZERO_LENGTH_M = 0.001;  // a segment of at most 1 mm counts as zero-length
     const REFRESH_DELAY_MS = 250;  // refresh debounce
     const STREET_ROAD_TYPE = 1;    // WME id of the "Street" road type
     // Road types (WME ids) above Street: Primary Street, Freeway, Ramp, Major Highway, Minor Highway.
@@ -216,9 +216,9 @@
     /** True while a summary or a run is being computed. */
     let busyNow = false;
 
-    /** Current result: [{ id, length, geometry }] (unsaved segments < MAX_LENGTH_M) */
+    /** Current result: [{ id, length, geometry }] (unsaved segments of zero length) */
     let shortSegments = [];
-    /** Open segment suggestions shorter than MAX_LENGTH_M (any author or road type): [{ id, geometry }] */
+    /** Open segment suggestions of zero length (any author or road type): [{ id, geometry }] */
     let shortSuggestions = [];
     /** Unconnected nodes of the segments */
     let unconnectedNodes = [];
@@ -239,8 +239,8 @@
             collapse: 'Réduire la barre',
             expand: 'Afficher toutes les actions',
             cleanTitle: 'Clean : fusionne les nœuds inutiles puis simplifie la géométrie (résumé, puis application)',
-            koiTitle: (m) => `Koifish : rejette les suggestions sélectionnées de moins de ${m} m (« Looks like a bug ») et ajoute les autres à la carte (type Rue, rue et ville « Aucune », non revêtu retiré, double sens, puis fusion des nœuds inutiles et simplification)`,
-            cleanTitleCount: (n) => `Clean : fusionne les nœuds inutiles puis simplifie la géométrie (résumé, puis application ; ${n} segment${n > 1 ? 's' : ''} < ${MAX_LENGTH_M} m)`,
+            koiTitle: () => `Koifish : rejette les suggestions sélectionnées de longueur nulle (« Looks like a bug ») et ajoute les autres à la carte (type Rue, rue et ville « Aucune », non revêtu retiré, double sens, puis fusion des nœuds inutiles et simplification)`,
+            cleanTitleCount: (n) => `Clean : fusionne les nœuds inutiles puis simplifie la géométrie (résumé, puis application ; ${n} segment${n > 1 ? 's' : ''} de longueur nulle)`,
             planTitle: 'Goldfish : changements prévus',
             planNone: 'Aucun changement à faire',
             planNoneToast: 'Goldfish : aucun changement à faire',
@@ -328,7 +328,7 @@
                 tooManyTiles: 'segment trop long, sélectionnez-en une partie',
                 fetchFailed: 'lecture des traces GPS impossible',
                 noTraces: `pas assez de traces GPS fiables sur les segments sélectionnés (au moins ${TRACE_MIN_LENGTH_M} m, hors rond-point, tunnel et niveau souterrain, sans route empilée ou parallèle trop proche)`,
-                shortSegment: `un segment ferait moins de ${MAX_LENGTH_M} m`,
+                shortSegment: `un segment serait de longueur nulle`,
                 locked: (kind, id) => `${kind === 'node' ? 'le nœud' : 'le segment'} ${id} n'est pas visible à l'écran ou pas modifiable`,
             },
             clone: `Cloner les segments sélectionnés à ${CLONE_OFFSET_M} m`,
@@ -367,8 +367,8 @@
             analyzeLockedToast: (id) => `Goldfish : segment ${id} non modifiable avec votre rang ou votre zone d'édition`,
             analyzeChanged: (id) => `Goldfish : le segment ${id} a changé depuis l'analyse, relancez-la`,
             analyzeFixFailed: (id) => `Goldfish : sens du segment ${id} non modifié`,
-            suggestionRejected: (n) => `Goldfish : ${n} suggestion(s) de moins d'1 m rejetée(s) (« Looks like a bug »)`,
-            suggestionRejectFailed: (n) => `Goldfish : ${n} suggestion(s) de moins d'1 m non rejetée(s), voir la console`,
+            suggestionRejected: (n) => `Goldfish : ${n} suggestion(s) de longueur nulle rejetée(s) (« Looks like a bug »)`,
+            suggestionRejectFailed: (n) => `Goldfish : ${n} suggestion(s) de longueur nulle non rejetée(s), voir la console`,
             suggestionAdded: (n) => `Goldfish : ${n} suggestion(s) ajoutée(s) à la carte`,
             suggestionNothing: (summary) => `Koifish : rien à faire sur la sélection (statuts : ${summary})`,
             suggestionAddFailed: (n) => `Goldfish : ${n} suggestion(s) non ajoutée(s) à la carte, voir la console`,
@@ -398,7 +398,7 @@
             shiftRefused: (why) => `Goldfish : décalage impossible (${why})`,
             shiftWhy: {
                 distance: `la distance doit être comprise entre 0 et ${SHIFT_MAX_M} m`,
-                shortSegment: (id) => `le segment ${id} ferait moins de ${MAX_LENGTH_M} m une fois décalé`,
+                shortSegment: (id) => `le segment ${id} serait de longueur nulle une fois décalé`,
                 roundabout: (id) => `le rond-point ${id} n'est pas entièrement chargé`,
                 notRoundabout: 'les segments sélectionnés doivent appartenir à un même rond-point',
                 singleRoundabout: 'un seul segment de rond-point doit être sélectionné',
@@ -421,7 +421,7 @@
                 notChain: 'la sélection doit former une seule chaîne de segments, sans embranchement ni boucle',
                 tooShort: 'les extrémités de la chaîne sont trop proches',
                 fold: 'un nœud intermédiaire tomberait hors de la ligne ou reviendrait en arrière',
-                shortSegment: `un segment ferait moins de ${MAX_LENGTH_M} m une fois aligné`,
+                shortSegment: `un segment serait de longueur nulle une fois aligné`,
                 locked: (kind, id) => `${kind === 'node' ? 'le nœud' : 'le segment'} ${id} n'est pas visible à l'écran ou pas modifiable`,
             },
             descNote: 'Un résumé des changements est affiché avant toute modification.',
@@ -441,8 +441,8 @@
             collapse: 'Collapse the bar',
             expand: 'Show all actions',
             cleanTitle: 'Clean: merges useless nodes then simplifies geometry (summary, then apply)',
-            koiTitle: (m) => `Koifish: rejects the selected suggestions under ${m} m ("Looks like a bug") and adds the others to the map (Street type, "None" street and city, unpaved removed, two-way, then useless nodes merged and geometry simplified)`,
-            cleanTitleCount: (n) => `Clean: merges useless nodes then simplifies geometry (summary, then apply; ${n} segment${n > 1 ? 's' : ''} < ${MAX_LENGTH_M} m)`,
+            koiTitle: () => `Koifish: rejects the selected suggestions of zero length ("Looks like a bug") and adds the others to the map (Street type, "None" street and city, unpaved removed, two-way, then useless nodes merged and geometry simplified)`,
+            cleanTitleCount: (n) => `Clean: merges useless nodes then simplifies geometry (summary, then apply; ${n} segment${n > 1 ? 's' : ''} of zero length)`,
             planTitle: 'Goldfish: planned changes',
             planNone: 'Nothing to change',
             planNoneToast: 'Goldfish: nothing to change',
@@ -530,7 +530,7 @@
                 tooManyTiles: 'segment too long, select part of it',
                 fetchFailed: 'cannot read the GPS traces',
                 noTraces: `not enough reliable GPS traces on the selected segments (at least ${TRACE_MIN_LENGTH_M} m long, no roundabout, tunnel or underground level, no stacked or close parallel road)`,
-                shortSegment: `a segment would be shorter than ${MAX_LENGTH_M} m`,
+                shortSegment: `a segment would have zero length`,
                 locked: (kind, id) => `${kind === 'node' ? 'node' : 'segment'} ${id} is not visible on screen or not editable`,
             },
             clone: `Clone the selected segments ${CLONE_OFFSET_M} m away`,
@@ -569,8 +569,8 @@
             analyzeLockedToast: (id) => `Goldfish: segment ${id} is not editable with your rank or editing area`,
             analyzeChanged: (id) => `Goldfish: segment ${id} changed since the analysis, run it again`,
             analyzeFixFailed: (id) => `Goldfish: direction of segment ${id} not changed`,
-            suggestionRejected: (n) => `Goldfish: ${n} suggestion(s) under 1 m rejected ("Looks like a bug")`,
-            suggestionRejectFailed: (n) => `Goldfish: ${n} suggestion(s) under 1 m not rejected, see the console`,
+            suggestionRejected: (n) => `Goldfish: ${n} suggestion(s) of zero length rejected ("Looks like a bug")`,
+            suggestionRejectFailed: (n) => `Goldfish: ${n} suggestion(s) of zero length not rejected, see the console`,
             suggestionAdded: (n) => `Goldfish: ${n} suggestion(s) added to the map`,
             suggestionNothing: (summary) => `Koifish: nothing to do on the selection (statuses: ${summary})`,
             suggestionAddFailed: (n) => `Goldfish: ${n} suggestion(s) not added to the map, see the console`,
@@ -600,7 +600,7 @@
             shiftRefused: (why) => `Goldfish: cannot shift (${why})`,
             shiftWhy: {
                 distance: `the distance must be between 0 and ${SHIFT_MAX_M} m`,
-                shortSegment: (id) => `segment ${id} would be shorter than ${MAX_LENGTH_M} m once shifted`,
+                shortSegment: (id) => `segment ${id} would have zero length once shifted`,
                 roundabout: (id) => `roundabout ${id} is not fully loaded`,
                 notRoundabout: 'the selected segments must belong to a single roundabout',
                 singleRoundabout: 'a single roundabout segment must be selected',
@@ -623,7 +623,7 @@
                 notChain: 'the selection must form a single chain of segments, without branch or loop',
                 tooShort: 'the ends of the chain are too close',
                 fold: 'an intermediate node would fall outside the line or go backwards',
-                shortSegment: `a segment would be shorter than ${MAX_LENGTH_M} m once aligned`,
+                shortSegment: `a segment would have zero length once aligned`,
                 locked: (kind, id) => `${kind} ${id} is not visible on screen or not editable`,
             },
             descNote: 'A summary of the changes is shown before anything is modified.',
@@ -1170,24 +1170,24 @@
         return lineLength({ coordinates: coords }) <= LONG_SEGMENT_M;
     }
 
-    /** Unsaved segments (negative id) shorter than MAX_LENGTH_M: never an existing segment (circled in red). */
+    /** Unsaved segments (negative id) of zero length: never an existing segment (circled in red). */
     async function findShortSegments() {
         const segments = await sdk.DataModel.Segments.getAll();
         const result = [];
         for (const segment of segments) {
             if (segment.id >= 0) continue;
             const length = lineLength(segment.geometry);
-            if (length >= MAX_LENGTH_M) continue;
+            if (length > ZERO_LENGTH_M) continue;
             result.push({ id: segment.id, length, geometry: segment.geometry });
         }
         return result;
     }
 
-    /** True for a GeoJSON LineString in [lon, lat] shorter than MAX_LENGTH_M. */
+    /** True for a GeoJSON LineString in [lon, lat] of zero length. */
     function isShortLine(geometry) {
         const c = geometry?.coordinates;
         if (!Array.isArray(c) || c.length < 2 || !c.every((p) => Math.abs(p?.[0]) <= 180 && Math.abs(p?.[1]) <= 90)) return false;
-        return lineLength(geometry) < MAX_LENGTH_M;
+        return lineLength(geometry) <= ZERO_LENGTH_M;
     }
 
     /**
@@ -1212,7 +1212,7 @@
         return [...result.values()].map(koiRejectedStatus);
     }
 
-    /** Open segment-creation suggestions (any author or road type) shorter than MAX_LENGTH_M: approving one breaks the save. */
+    /** Open segment-creation suggestions (any author or road type) of zero length: approving one breaks the save. */
     async function findShortSuggestions() {
         return (await readSuggestions())
             .filter((s) => s.status === 'OPEN' && isShortLine(s.geometry))
@@ -1391,7 +1391,7 @@
         for (const { id, geometry } of shortSegments) {
             await sdk.Map.addFeatureToLayer({
                 layerName: LAYER_NAME,
-                // A segment < 1 m is invisible: circle it in red, centered on its midpoint.
+                // A zero-length segment is invisible: circle it in red, centered on its midpoint.
                 feature: { type: 'Feature', id: `goldfish-${id}`, geometry: { type: 'Point', coordinates: lineMidpoint(geometry) }, properties: { segmentId: id } },
             });
         }
@@ -2499,7 +2499,7 @@
     function updateFishTitle() {
         if (!cleanButton) return;
         const n = shortSegments.length;
-        cleanButton.title = koiMode ? t('koiTitle', MAX_LENGTH_M) : n === 0 ? t('cleanTitle') : t('cleanTitleCount', n);
+        cleanButton.title = koiMode ? t('koiTitle') : n === 0 ? t('cleanTitle') : t('cleanTitleCount', n);
     }
 
     /** True while handleSelectedSuggestions is running. */
@@ -2512,7 +2512,7 @@
     }
 
     /**
-     * Selected segment suggestions still open: those shorter than MAX_LENGTH_M are rejected ("Looks like a bug",
+     * Selected segment suggestions still open: those of zero length are rejected ("Looks like a bug",
      * `rejectShortSuggestions`), the others are added to the map (`addSuggestionsToMap`, not a scripted edit).
      * Returns false when no segment suggestion is selected (the fish then runs its cleanup).
      */
@@ -2544,7 +2544,7 @@
             if (missing) found.set('?', missing);
             const summary = [...found].map(([k, n]) => `${k}: ${n}`).join(', ');
             console.log(`[${SCRIPT_ID}] koifish: nothing to do on [${selection.ids.join(', ')}] (${summary})`,
-                picked.map((s) => ({ id: s.id, status: s.status, length: isShortLine(s.geometry) ? '< 1 m' : '>= 1 m or no geometry' })));
+                picked.map((s) => ({ id: s.id, status: s.status, length: isShortLine(s.geometry) ? 'zero length' : 'not zero length or no geometry' })));
             showToast(t('suggestionNothing', summary), 5000);
             return true;
         }
@@ -2562,7 +2562,7 @@
     }
 
     /**
-     * Rejects the suggestions `ids` (open, shorter than MAX_LENGTH_M) with the "Looks like a bug" reason
+     * Rejects the suggestions `ids` (open, of zero length) with the "Looks like a bug" reason
      * (SHORT_SUGGESTION_REJECT_REASON): approving one breaks the save ("Segment is too short"). Each one counts as an
      * edit (key `g<id>`); the rejection is verified by re-reading its status.
      */
@@ -3739,7 +3739,7 @@
      * Plans the alignment of the selection (read-only). The selected segments must form a single chain (no branch,
      * no loop). Its two end nodes stay where they are; every intermediate node is projected perpendicularly onto
      * the straight line joining them (local equirectangular projection), and must keep its order along the line
-     * with every segment at least MAX_LENGTH_M long. A node closer than ALIGN_TOLERANCE_M to the line is not moved.
+     * with every segment of non-zero length. A node closer than ALIGN_TOLERANCE_M to the line is not moved.
      * Moving a node also moves the end of the unselected segments connected to it: every touched segment (chain
      * segment changed, or connected to a moved node) and every moved node must be editable, saved segments visible,
      * otherwise nothing is planned (a partial alignment would not be on a line).
@@ -3796,18 +3796,18 @@
         const [bx, by] = toXY(B);
         const len2 = bx * bx + by * by;
         const len = Math.sqrt(len2);
-        if (len < MAX_LENGTH_M) return refuse('tooShort');
+        if (len <= ZERO_LENGTH_M) return refuse('tooShort');
         const targets = [A];
         let lastT = 0;
         for (let i = 1; i < nodes.length - 1; i++) {
             const [x, y] = toXY(pos[i]);
             const tt = (x * bx + y * by) / len2;
             if (tt <= lastT || tt >= 1) return refuse('fold');
-            if ((tt - lastT) * len < MAX_LENGTH_M) return refuse('shortSegment');
+            if ((tt - lastT) * len <= ZERO_LENGTH_M) return refuse('shortSegment');
             lastT = tt;
             targets.push(toLonLat([tt * bx, tt * by]));
         }
-        if ((1 - lastT) * len < MAX_LENGTH_M) return refuse('shortSegment');
+        if ((1 - lastT) * len <= ZERO_LENGTH_M) return refuse('shortSegment');
         targets.push(B);
 
         // Moves, then every segment they touch.
@@ -4304,7 +4304,7 @@
      * an aligned one) (not a node of a roundabout, not under
      * TRACE_TOLERANCE_M); unselected segments connected to a moved node follow by that end. All-or-nothing like the
      * alignment: every moved node and every touched segment editable (saved ones visible), none shorter than
-     * MAX_LENGTH_M. Returns { ids, moves, geoms: id -> { from, to }, stats: id -> { mean, max, coverage, before,
+     * zero length. Returns { ids, moves, geoms: id -> { from, to }, stats: id -> { mean, max, coverage, before,
      * after }, maxOffset, log }, or { refusal (translated), why (English) }.
      */
     async function planTrace(sim, deleted) {
@@ -4440,7 +4440,7 @@
             } else {
                 to = [start, ...c.slice(1, -1), end];
             }
-            if (lineLength({ coordinates: to }) < MAX_LENGTH_M) return refuse('shortSegment');
+            if (lineLength({ coordinates: to }) <= ZERO_LENGTH_M) return refuse('shortSegment');
             result.geoms.set(id, { from: c, to });
         }
 
@@ -5179,7 +5179,7 @@
      * A node joining an unselected roundabout stays in place (`fixedNodeIds`): the segment ends there keep it. Unselected
      * segments connected to a moved node follow: only their end on that node moves, or the whole segment when both
      * its nodes move. All-or-nothing, like the alignment: every moved node and every touched segment must be editable
-     * (saved segments visible in the map extent), and no segment may become shorter than MAX_LENGTH_M.
+     * (saved segments visible in the map extent), and no segment may become of zero length.
      * Returns { ids, selected, moves: [{ nodeId, from, to, distance, segmentIds }], geoms: id -> { from, to, whole },
      * log } (see planMove), or { refusal (translated), why (English, for the console) }.
      */
@@ -5240,7 +5240,7 @@
      * by `move` ([lon, lat] -> [lon, lat]); unselected segments connected to a moved node follow (only their end on
      * that node, or the whole segment when both its nodes move). All-or-nothing: every moved node and every touched
      * segment must be editable (saved segments need not be visible), and no segment may become shorter than
-     * MAX_LENGTH_M. The nodes in `fixedNodeIds` never move: the ends of the whole segments on them stay in place.
+     * zero length. The nodes in `fixedNodeIds` never move: the ends of the whole segments on them stay in place.
      * Fills and returns `result` ({ ids, selected, moves, geoms: id -> { from, to, whole }, log }), or a refusal.
      */
     async function planMove(sim, wholeIds, move, refuse, result, readNode, whyWhole, fixedNodeIds = new Set()) {
@@ -5273,7 +5273,7 @@
                 : c.map((p, i) => ((i === 0 && atFrom) || (i === c.length - 1 && atTo) ? move(p) : p));
             const before = lineLength(seg.geometry);
             const after = lineLength({ coordinates: coords });
-            if (after < MAX_LENGTH_M && before >= MAX_LENGTH_M) return refuse('shortSegment', id);
+            if (after <= ZERO_LENGTH_M && before > ZERO_LENGTH_M) return refuse('shortSegment', id);
             result.geoms.set(id, { from: c, to: coords, whole });
             result.log.push(whole
                 ? `segment ${id}: ${wholeSet.has(id) ? whyWhole(id) : 'both nodes moved'}, moved as a whole`
@@ -5317,7 +5317,7 @@
      * that of the selected segment for "in" (the segment gets shorter, its ring neighbour gains the node's old
      * position as a geometry point) or that of the neighbouring ring segment for "out" (the reverse). The node must
      * join exactly two ring segments, the segment giving the point must have one between its nodes, and both must stay
-     * at least MAX_LENGTH_M long; the other segments connected to the node follow by their end. Same rights as planMove.
+     * of non-zero length; the other segments connected to the node follow by their end. Same rights as planMove.
      */
     async function planRoundaboutNode(sim, deleted, op) {
         const result = { ids: [], selected: [], moves: [], geoms: new Map(), log: [] };
@@ -5354,7 +5354,7 @@
         const newTaker = [target, ...takerPts];
         for (const [s, pts] of [[giver, newGiver], [taker, newTaker]]) {
             const len = lineLength({ coordinates: pts });
-            if (len < MAX_LENGTH_M && lineLength(s.geometry) >= MAX_LENGTH_M) return moveRefusal('shortSegment', s.id);
+            if (len <= ZERO_LENGTH_M && lineLength(s.geometry) > ZERO_LENGTH_M) return moveRefusal('shortSegment', s.id);
             result.geoms.set(s.id, { from: s.geometry.coordinates, to: back(s, pts), whole: true });
         }
         result.moves.push({ nodeId, from, to: target, distance: haversine(from, target), segmentIds: connected });
@@ -5366,7 +5366,7 @@
             if (!s) return moveRefusal('locked', 'segment', id);
             const c = s.geometry.coordinates;
             const coords = c.map((p, i) => ((i === 0 && s.fromNodeId === nodeId) || (i === c.length - 1 && s.toNodeId === nodeId) ? target : p));
-            if (lineLength({ coordinates: coords }) < MAX_LENGTH_M && lineLength(s.geometry) >= MAX_LENGTH_M) return moveRefusal('shortSegment', id);
+            if (lineLength({ coordinates: coords }) <= ZERO_LENGTH_M && lineLength(s.geometry) > ZERO_LENGTH_M) return moveRefusal('shortSegment', id);
             result.geoms.set(id, { from: c, to: coords, whole: false });
             result.log.push(`segment ${id}: not on the roundabout, its end on node ${nodeId} follows`);
         }

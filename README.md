@@ -12,10 +12,10 @@ Layers are added to the map to spot problems. Detection updates automatically wh
 
 | Detection | Criterion | Display |
 |---|---|---|
-| Segments that are too short | Unsaved segments shorter than 1 m (haversine length). Existing segments are never reported. | Red circle at the segment's midpoint (a segment under 1 m is invisible). A badge on the fish shows their count. |
+| Zero-length segments | Unsaved segments of zero length. Existing segments are never reported. | Red circle at the segment's midpoint (a segment under 1 m is invisible). A badge on the fish shows their count. |
 | Unconnected nodes | Dangling node (on a new or existing segment) with another segment closer than 5 m (at any distance for Primary Street, Minor/Major Highway, Freeway and Ramp). Non-routable paths (trail, pedestrian boardwalk, stairway, railroad, runway) are ignored unless enabled in the settings. | A marker on the node. |
 | Shape point too close to a node | Segment (saved or not, roundabouts excluded) whose end lies less than 1 m from the next shape point: a dogleg to fix by hand (the simplification never removes it). | Purple circle at that end. |
-| Short suggestions | Open segment suggestions shorter than 1 m (any author), to be rejected rather than added (WME refuses to save them). | Dashed red circle at the midpoint. |
+| Short suggestions | Open segment suggestions of zero length (any author), to be rejected rather than added (WME refuses to save them). | Dashed red circle at the midpoint. |
 | Google segment suggestions | Open segment-creation suggestions whose author account contains "Google", with a road type above Street (Primary Street, Minor/Major Highway, Freeway, Ramp). Read only. | Green halo along the suggestion. |
 
 ### 2. The toolbar
@@ -35,7 +35,7 @@ A halo around the bar compares your version with the one published on [Greasy Fo
 
 When segment suggestions are selected, the fish becomes the **koi** (its icon turns into two koi):
 
-- the selected suggestions shorter than 1 m (open, or added to the map but not saved) are rejected with the reason "Looks like a bug", and Goldfish never touches them again;
+- the selected suggestions of zero length (open, or added to the map but not saved) are rejected with the reason "Looks like a bug", and Goldfish never touches them again;
 - the others are added to the map with WME's own "Add to map" button; the segments this creates get "None" street and city, the Street road type, no *unpaved* flag and two-way (only the koi makes these changes), then the useless nodes between them are merged and their geometry simplified, without a summary. Pieces of an existing segment cut by the suggestion keep their name and road type.
 
 Otherwise the fish runs the cleanup below, after a summary (§7):
