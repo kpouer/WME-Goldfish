@@ -57,6 +57,7 @@
     // Road types (WME ids) that are not routable: Walking Trail, Pedestrian Boardwalk, Stairway, Railroad,
     // Runway/Taxiway. Dead-end detection ignores them (as dangling segments and as neighbours).
     const NON_ROUTABLE_ROAD_TYPES = new Set([5, 10, 16, 18, 19]);
+    const SUGGESTION_JOIN_M = 1;  // suggestion ends this close (m) to another suggestion are connected
     const ZERO_LENGTH_M = 0.001;  // a segment of at most 1 mm counts as zero-length
     const REFRESH_DELAY_MS = 250;  // refresh debounce
     const STREET_ROAD_TYPE = 1;    // WME id of the "Street" road type
@@ -342,6 +343,10 @@
                 selfLoop: (id) => `le segment ${id} commence et finit au même nœud`,
                 junction: (id) => `plus de 4 segments sélectionnés se rejoignent au nœud ${id}`,
             },
+            connectedSuggestions: 'Sélectionner les suggestions connectées',
+            connectedSuggestionsDesc: `Avec des segments suggérés sélectionnés, ajoute à la sélection les autres suggestions ouvertes de la zone visible qui s'y rattachent, de proche en proche (extrémités à moins de ${SUGGESTION_JOIN_M} m). N'écrit rien.`,
+            connectedSuggestionsNone: 'Goldfish : aucune autre suggestion connectée dans la zone visible',
+            connectedSuggestionsDone: (n, total) => `Goldfish : ${n} suggestion(s) ajoutée(s) à la sélection (${total} au total)`,
             analyze: 'Analyser le sens de circulation sur les traces GPS',
             analyzeDesc: `Lit le calque des traces GPS de WME sur les segments sélectionnés, sinon sur les segments visibles (au plus ${ANALYZE_MAX_SEGMENTS}, les plus proches du centre), et compte les flèches dans chaque sens près de la route (à ${ANALYZE_BAND_M} m de leur pic : l'autre chaussée d'une 2x2 voies n'est pas comptée). Liste les segments dont le sens ne correspond pas : sens unique avec au moins ${Math.round(ANALYZE_REVERSE_SHARE * 100)} % des traces dans l'autre sens (inversé) ou au moins ${Math.round(ANALYZE_BOTH_SHARE * 100)} % (double sens), double sens avec moins de ${Math.round(ANALYZE_ONE_WAY_SHARE * 100)} % des traces dans un sens, sens inconnu. Ignore les segments de moins de ${TRACE_MIN_LENGTH_M} m, de rond-point, en tunnel, souterrains, non routables et les ferries. N'écrit rien : chaque segment a son bouton « Corriger » ; survoler une ligne entoure le segment en rouge sur la carte.`,
             analyzeProgress: (i, n, pct) => `Goldfish : analyse des traces GPS, segment ${i}/${n} (${pct} %)…`,
@@ -544,6 +549,10 @@
                 selfLoop: (id) => `segment ${id} starts and ends at the same node`,
                 junction: (id) => `more than 4 selected segments meet at node ${id}`,
             },
+            connectedSuggestions: 'Select connected suggestions',
+            connectedSuggestionsDesc: `With suggested segments selected, adds to the selection the other open suggestions of the visible area that connect to them, step by step (ends within ${SUGGESTION_JOIN_M} m). Writes nothing.`,
+            connectedSuggestionsNone: 'Goldfish: no other connected suggestion in the visible area',
+            connectedSuggestionsDone: (n, total) => `Goldfish: ${n} suggestion(s) added to the selection (${total} in total)`,
             analyze: 'Check the direction against the GPS traces',
             analyzeDesc: `Reads WME's GPS traces layer on the selected segments, otherwise on the visible ones (at most ${ANALYZE_MAX_SEGMENTS}, nearest the center), and counts the arrows heading each way near the road (within ${ANALYZE_BAND_M} m of their peak: the other side of a dual carriageway is not counted). Lists the segments whose direction does not match: one-way with at least ${Math.round(ANALYZE_REVERSE_SHARE * 100)}% of the traces the other way (reversed) or at least ${Math.round(ANALYZE_BOTH_SHARE * 100)}% (two-way), two-way with less than ${Math.round(ANALYZE_ONE_WAY_SHARE * 100)}% of the traces one way, unknown direction. Ignores segments shorter than ${TRACE_MIN_LENGTH_M} m, roundabout, tunnel, underground and non-routable segments and ferries. Writes nothing: each segment has its own "Fix" button; hovering a row circles the segment in red on the map.`,
             analyzeProgress: (i, n, pct) => `Goldfish: analyzing the GPS traces, segment ${i}/${n} (${pct}%)…`,
@@ -862,7 +871,7 @@
     }
 
     /** Buttons of the bar that can be hidden in the settings, in toolbar order. */
-    const toolbarButtonKeys = () => [...STANDALONE_ACTIONS, 'analyze', ...ACTIONS, 'rollback'];
+    const toolbarButtonKeys = () => [...STANDALONE_ACTIONS, 'analyze', 'connectedSuggestions', ...ACTIONS, 'rollback'];
 
     /** True unless the button was disabled in the settings (pref `hiddenButtons`). */
     function buttonEnabled(key) {
@@ -1781,6 +1790,7 @@
         align: { d: 'M3.5 18.5L20.5 5.5M5.5 5.5l3.5 3.5M9 6v3H6', dots: [[3.5, 18.5, 1.8], [12, 12, 1.8], [20.5, 5.5, 1.8]] },
         clone: { d: 'M3 14L14 3M10 21L21 10M15.5 15.5l3 3M18.5 15.5v3h-3' },
         analyze: { d: 'M10.5 3.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15.5 15.5L21 21M7 10.5h6.5M11.5 8l2.5 2.5-2.5 2.5' },
+        connectedSuggestions: { d: 'M4 18L10 9l5 5 5-8', dots: [[4, 18, 1.8], [10, 9, 1.8], [15, 14, 1.8], [20, 6, 1.8]] },
         trace: { d: 'M3 19L21 5', dots: [[4.5, 13.5, 1.1], [8, 15.5, 1.1], [9.5, 9.5, 1.1], [13.5, 12.5, 1.1], [15, 6.5, 1.1], [19, 9.5, 1.1]] },
         rollback: { d: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
         collapse: { d: 'M11 7l-5 5 5 5M18 7l-5 5 5 5' },
@@ -2124,6 +2134,12 @@
         analyzeButton.title = actionTooltip('analyze');
         analyzeButton.addEventListener('click', () => runAnalyze());
         actionButtons.analyze = analyzeButton;
+        // Selects the open suggestions connected to the selected ones (enabled while suggestions are selected).
+        const connectedButton = toolbarButton('connectedSuggestions');
+        connectedButton.title = actionTooltip('connectedSuggestions');
+        connectedButton.disabled = true;
+        connectedButton.addEventListener('click', () => selectConnectedSuggestions());
+        actionButtons.connectedSuggestions = connectedButton;
 
         rollbackButton = toolbarButton('rollback');
         rollbackButton.title = t('rollbackTitle');
@@ -2157,7 +2173,7 @@
             span.append(separator(), ...children);
             return span;
         };
-        actionsGroup.append(group(...[...STANDALONE_ACTIONS, 'analyze'].map((key) => actionButtons[key])),
+        actionsGroup.append(group(...[...STANDALONE_ACTIONS, 'analyze', 'connectedSuggestions'].map((key) => actionButtons[key])),
             group(...ACTIONS.map((key) => actionButtons[key])), group(rollbackButton));
 
         toolbar.append(grip, cleanButton, updateButton, actionsGroup, collapseButton);
@@ -2489,6 +2505,7 @@
             suggestions = selection?.objectType === 'segmentSuggestion' && selection.ids?.length > 0;
         } catch (e) { /* unreadable selection: the fish */ }
         koiMode = suggestions;
+        if (actionButtons.connectedSuggestions) actionButtons.connectedSuggestions.disabled = busyNow || !suggestions;
         const src = suggestions ? KOI_ICON_URL : FISH_ICON_URL;
         if (fishIcon.src !== src) fishIcon.src = src;
         fishIcon.alt = suggestions ? 'Koifish' : 'Goldfish';
@@ -2591,6 +2608,63 @@
         if (rejected.length) showToast(t('suggestionRejected', rejected.length), 4000);
         if (failed.length) showToast(t('suggestionRejectFailed', failed.length), 4000);
         return rejected;
+    }
+
+    /** True when an end of one polyline lies within SUGGESTION_JOIN_M of the other polyline (local frame). */
+    function suggestionsTouch(a, b) {
+        const ca = a.geometry?.coordinates;
+        const cb = b.geometry?.coordinates;
+        if (!Array.isArray(ca) || !Array.isArray(cb) || ca.length < 2 || cb.length < 2) return false;
+        const frame = localFrame(ca[0]);
+        const toPts = (c) => c.map((p) => { const [x, y] = frame.toXY(p); return { x, y }; });
+        const pa = toPts(ca);
+        const pb = toPts(cb);
+        const near = (p, line) => {
+            for (let i = 0; i < line.length - 1; i++) if (pointToSegmentDist(p, line[i], line[i + 1]) <= SUGGESTION_JOIN_M) return true;
+            return false;
+        };
+        return near(pa[0], pb) || near(pa[pa.length - 1], pb) || near(pb[0], pa) || near(pb[pb.length - 1], pa);
+    }
+
+    /**
+     * Adds to the selected segment suggestions the other open ones of the visible area that connect to them,
+     * recursively (ends within SUGGESTION_JOIN_M, `suggestionsTouch`). Read-only: only the selection changes.
+     */
+    async function selectConnectedSuggestions() {
+        if (busyNow || cleanRunning || isModal()) return;
+        try {
+            const selection = await sdk.Editing.getSelection();
+            if (selection?.objectType !== 'segmentSuggestion' || !selection.ids?.length) return;
+            let extent = null;
+            try {
+                extent = await sdk.Map.getMapExtent();
+            } catch (e) { /* no extent: every loaded suggestion */ }
+            const inView = (s) => !extent || (s.geometry?.coordinates ?? []).some(([lon, lat]) =>
+                lon >= extent[0] && lon <= extent[2] && lat >= extent[1] && lat <= extent[3]);
+            const all = await readSuggestions();
+            const byId = new Map(all.map((s) => [s.id, s]));
+            const chosen = new Set(selection.ids);
+            const candidates = all.filter((s) => s.status === 'OPEN' && !chosen.has(s.id) && inView(s));
+            const queue = selection.ids.map((id) => byId.get(id)).filter(Boolean);
+            while (queue.length) {
+                const current = queue.pop();
+                for (let i = candidates.length - 1; i >= 0; i--) {
+                    if (!suggestionsTouch(current, candidates[i])) continue;
+                    const [found] = candidates.splice(i, 1);
+                    chosen.add(found.id);
+                    queue.push(found);
+                }
+            }
+            const added = chosen.size - selection.ids.length;
+            if (!added) {
+                showToast(t('connectedSuggestionsNone'), 4000);
+                return;
+            }
+            await sdk.Editing.setSelection({ selection: { ids: [...chosen], objectType: 'segmentSuggestion' } });
+            showToast(t('connectedSuggestionsDone', added, chosen.size), 4000);
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] sélection des suggestions connectées impossible`, e);
+        }
     }
 
     /** Removes the suggestions `ids` from the current suggestion selection (cleared when nothing is left). */
@@ -5471,6 +5545,7 @@
         }
         // Without a selection, the selection-only buttons stay disabled.
         if (!busy) for (const key of SELECTION_ACTIONS) if (actionButtons[key]) actionButtons[key].disabled = !hasSelection;
+        if (!busy && actionButtons.connectedSuggestions) actionButtons.connectedSuggestions.disabled = !koiMode;
     }
 
     /**
