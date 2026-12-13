@@ -345,6 +345,11 @@
             },
             connectedSuggestions: 'Sélectionner les suggestions connectées',
             connectedSuggestionsDesc: `Avec des segments suggérés sélectionnés, ajoute à la sélection les autres suggestions ouvertes de la zone visible qui s'y rattachent, de proche en proche (extrémités à moins de ${SUGGESTION_JOIN_M} m). N'écrit rien.`,
+            rejectSuggestions: 'Refuser les suggestions sélectionnées',
+            rejectSuggestionsDesc: 'Avec des segments suggérés sélectionnés, refuse les suggestions ouvertes (motif « Looks like a bug »). Les suggestions refusées sont désélectionnées.',
+            rejectSuggestionsNone: 'Goldfish : aucune suggestion ouverte à refuser dans la sélection',
+            suggestionRejectedAny: (n) => `Goldfish : ${n} suggestion(s) refusée(s)`,
+            suggestionRejectFailedAny: (n) => `Goldfish : ${n} suggestion(s) non refusée(s), voir la console`,
             connectedSuggestionsNone: 'Goldfish : aucune autre suggestion connectée dans la zone visible',
             connectedSuggestionsDone: (n, total) => `Goldfish : ${n} suggestion(s) ajoutée(s) à la sélection (${total} au total)`,
             analyze: 'Analyser le sens de circulation sur les traces GPS',
@@ -551,6 +556,11 @@
             },
             connectedSuggestions: 'Select connected suggestions',
             connectedSuggestionsDesc: `With suggested segments selected, adds to the selection the other open suggestions of the visible area that connect to them, step by step (ends within ${SUGGESTION_JOIN_M} m). Writes nothing.`,
+            rejectSuggestions: 'Reject the selected suggestions',
+            rejectSuggestionsDesc: 'With suggested segments selected, rejects the open suggestions ("Looks like a bug" reason). Rejected suggestions are deselected.',
+            rejectSuggestionsNone: 'Goldfish: no open suggestion to reject in the selection',
+            suggestionRejectedAny: (n) => `Goldfish: ${n} suggestion(s) rejected`,
+            suggestionRejectFailedAny: (n) => `Goldfish: ${n} suggestion(s) not rejected, see the console`,
             connectedSuggestionsNone: 'Goldfish: no other connected suggestion in the visible area',
             connectedSuggestionsDone: (n, total) => `Goldfish: ${n} suggestion(s) added to the selection (${total} in total)`,
             analyze: 'Check the direction against the GPS traces',
@@ -871,7 +881,10 @@
     }
 
     /** Buttons of the bar that can be hidden in the settings, in toolbar order. */
-    const toolbarButtonKeys = () => [...STANDALONE_ACTIONS, 'analyze', 'connectedSuggestions', ...ACTIONS, 'rollback'];
+    /** Buttons only shown while segment suggestions are selected. */
+    const SUGGESTION_BUTTONS = ['connectedSuggestions', 'rejectSuggestions'];
+
+    const toolbarButtonKeys = () => [...SUGGESTION_BUTTONS, ...STANDALONE_ACTIONS, 'analyze', ...ACTIONS, 'rollback'];
 
     /** True unless the button was disabled in the settings (pref `hiddenButtons`). */
     function buttonEnabled(key) {
@@ -884,7 +897,7 @@
         const buttons = { ...actionButtons, rollback: rollbackButton };
         for (const key of toolbarButtonKeys()) buttons[key]?.classList.toggle('gf-disabled', !buttonEnabled(key));
         for (const group of toolbar.querySelectorAll('.gf-group')) {
-            group.classList.toggle('gf-empty', !group.querySelector('.gf-btn:not(.gf-disabled)'));
+            group.classList.toggle('gf-empty', !group.querySelector('.gf-btn:not(.gf-disabled):not(.gf-hidden)'));
         }
     }
 
@@ -1790,6 +1803,7 @@
         align: { d: 'M3.5 18.5L20.5 5.5M5.5 5.5l3.5 3.5M9 6v3H6', dots: [[3.5, 18.5, 1.8], [12, 12, 1.8], [20.5, 5.5, 1.8]] },
         clone: { d: 'M3 14L14 3M10 21L21 10M15.5 15.5l3 3M18.5 15.5v3h-3' },
         analyze: { d: 'M10.5 3.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15.5 15.5L21 21M7 10.5h6.5M11.5 8l2.5 2.5-2.5 2.5' },
+        rejectSuggestions: { d: 'M5 5l14 14M19 5L5 19' },
         connectedSuggestions: { d: 'M4 18L10 9l5 5 5-8', dots: [[4, 18, 1.8], [10, 9, 1.8], [15, 14, 1.8], [20, 6, 1.8]] },
         trace: { d: 'M3 19L21 5', dots: [[4.5, 13.5, 1.1], [8, 15.5, 1.1], [9.5, 9.5, 1.1], [13.5, 12.5, 1.1], [15, 6.5, 1.1], [19, 9.5, 1.1]] },
         rollback: { d: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
@@ -1892,7 +1906,7 @@
 #${SCRIPT_ID}-toolbar .gf-actions { display: inline-flex; align-items: center; }
 #${SCRIPT_ID}-toolbar.gf-collapsed .gf-actions { display: none; }
 #${SCRIPT_ID}-toolbar .gf-group { display: inline-flex; align-items: center; }
-#${SCRIPT_ID}-toolbar .gf-group.gf-empty, #${SCRIPT_ID}-toolbar .gf-btn.gf-disabled { display: none; }
+#${SCRIPT_ID}-toolbar .gf-group.gf-empty, #${SCRIPT_ID}-toolbar .gf-btn.gf-disabled, #${SCRIPT_ID}-toolbar .gf-btn.gf-hidden { display: none; }
 #${SCRIPT_ID}-toolbar.gf-vertical .gf-group { flex-direction: column; }
 #${SCRIPT_ID}-toolbar .gf-grip {
     display: inline-flex; align-items: center; height: 26px; padding: 0 1px; border-radius: 6px;
@@ -2139,7 +2153,14 @@
         connectedButton.title = actionTooltip('connectedSuggestions');
         connectedButton.disabled = true;
         connectedButton.addEventListener('click', () => selectConnectedSuggestions());
+        connectedButton.classList.add('gf-hidden');
         actionButtons.connectedSuggestions = connectedButton;
+        // Rejects the selected open suggestions (shown while suggestions are selected).
+        const rejectButton = toolbarButton('rejectSuggestions');
+        rejectButton.title = actionTooltip('rejectSuggestions');
+        rejectButton.classList.add('gf-hidden');
+        rejectButton.addEventListener('click', () => rejectSelectedSuggestions());
+        actionButtons.rejectSuggestions = rejectButton;
 
         rollbackButton = toolbarButton('rollback');
         rollbackButton.title = t('rollbackTitle');
@@ -2173,7 +2194,8 @@
             span.append(separator(), ...children);
             return span;
         };
-        actionsGroup.append(group(...[...STANDALONE_ACTIONS, 'analyze', 'connectedSuggestions'].map((key) => actionButtons[key])),
+        actionsGroup.append(group(...SUGGESTION_BUTTONS.map((key) => actionButtons[key])),
+            group(...[...STANDALONE_ACTIONS, 'analyze'].map((key) => actionButtons[key])),
             group(...ACTIONS.map((key) => actionButtons[key])), group(rollbackButton));
 
         toolbar.append(grip, cleanButton, updateButton, actionsGroup, collapseButton);
@@ -2505,7 +2527,13 @@
             suggestions = selection?.objectType === 'segmentSuggestion' && selection.ids?.length > 0;
         } catch (e) { /* unreadable selection: the fish */ }
         koiMode = suggestions;
-        if (actionButtons.connectedSuggestions) actionButtons.connectedSuggestions.disabled = busyNow || !suggestions;
+        for (const key of SUGGESTION_BUTTONS) {
+            const button = actionButtons[key];
+            if (!button) continue;
+            button.classList.toggle('gf-hidden', !suggestions);
+            button.disabled = busyNow;
+        }
+        applyButtonVisibility();
         const src = suggestions ? KOI_ICON_URL : FISH_ICON_URL;
         if (fishIcon.src !== src) fishIcon.src = src;
         fishIcon.alt = suggestions ? 'Koifish' : 'Goldfish';
@@ -2583,7 +2611,7 @@
      * (SHORT_SUGGESTION_REJECT_REASON): approving one breaks the save ("Segment is too short"). Each one counts as an
      * edit (key `g<id>`); the rejection is verified by re-reading its status.
      */
-    async function rejectShortSuggestions(ids) {
+    async function rejectShortSuggestions(ids, generic = false) {
         await refreshCountry();
         quotaBlocked = false;
         cleanRunning = true;
@@ -2605,9 +2633,33 @@
         }
         const failed = ids.filter((id) => !rejected.includes(id));
         if (failed.length) console.warn(`[${SCRIPT_ID}] suggestions toujours ouvertes après le rejet : [${failed.join(', ')}]`);
-        if (rejected.length) showToast(t('suggestionRejected', rejected.length), 4000);
-        if (failed.length) showToast(t('suggestionRejectFailed', failed.length), 4000);
+        if (rejected.length) showToast(t(generic ? 'suggestionRejectedAny' : 'suggestionRejected', rejected.length), 4000);
+        if (failed.length) showToast(t(generic ? 'suggestionRejectFailedAny' : 'suggestionRejectFailed', failed.length), 4000);
         return rejected;
+    }
+
+    /** Toolbar "reject": rejects every open (or added but unsaved) selected suggestion, then deselects them. */
+    async function rejectSelectedSuggestions() {
+        if (rejectingSuggestions || busyNow || cleanRunning || isModal()) return;
+        rejectingSuggestions = true;
+        try {
+            const selection = await sdk.Editing.getSelection();
+            if (selection?.objectType !== 'segmentSuggestion' || !selection.ids?.length) return;
+            const selected = new Set(selection.ids);
+            const ids = (await readSuggestions()).filter((s) => selected.has(s.id) && (s.status === 'OPEN' || s.status === 'ACCEPTED')).map((s) => s.id);
+            if (!ids.length) {
+                showToast(t('rejectSuggestionsNone'), 4000);
+                return;
+            }
+            const rejected = await rejectShortSuggestions(ids, true);
+            for (const id of rejected) koiRejected.add(id);
+            if (rejected.length) await deselectSuggestions(rejected);
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] rejet des suggestions sélectionnées impossible`, e);
+        } finally {
+            rejectingSuggestions = false;
+        }
+        scheduleRefresh();
     }
 
     /** True when an end of one polyline lies within SUGGESTION_JOIN_M of the other polyline (local frame). */
