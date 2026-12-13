@@ -103,7 +103,8 @@
     const TRACE_MIN_SHARE = 0.35;  // share of them that must lie around the peak (else too scattered)
     const TRACE_MIN_COVERAGE = 0.6; // share of the measures needed to align a segment
     const TRACE_TOLERANCE_M = 2;   // a segment (or node) closer than this to the traces is aligned (traces are noisy)
-    const TRACE_SMOOTH_SAMPLES = 2; // offsets averaged over this many samples on each side (a single noisy sample does not bend the segment)
+    const TRACE_SMOOTH_WAVELENGTH_M = 80; // offset bends shorter than this are smoothed out (Whittaker smoother): no waves from the GPS noise
+    const TRACE_FILLED_WEIGHT = 0.1; // weight of an interpolated offset (sample without traces) in the smoother
     const TRACE_PEAK_RATIO = 0.5;  // a local peak at least this high (relative to the highest) can be the road: the nearest one wins
     const TRACE_MIN_LENGTH_M = 10; // shorter segments are not measured
     // Direction analysis: the same GPS tiles, the trace pixels counted by heading (A to B or B to A) near the road.
@@ -4369,8 +4370,11 @@
 
     /**
      * Offsets of every sample: the missing ones interpolated between their measured neighbours (the nearest one past
-     * the ends), then a moving average over TRACE_SMOOTH_SAMPLES samples on each side so that a single noisy sample
-     * does not bend the segment.
+     * the ends), then smoothed so that the GPS noise never bends the segment into waves. The smoothing (whittakerSmooth)
+     * penalizes the curvature of the offsets only: a shift or a rotation of the segment costs nothing, bends shorter
+     * than TRACE_SMOOTH_WAVELENGTH_M are flattened. When the smoothed offsets stay within TRACE_TOLERANCE_M of their
+     * straight-line fit (linearFit), the straight-line fit is used: the segment keeps its shape and is only shifted and
+     * rotated, its shape changes only where the traces really demand it.
      */
     function fillTraceOffsets(raw) {
         const known = raw.map((v, i) => (v == null ? -1 : i)).filter((i) => i >= 0);
@@ -4382,10 +4386,59 @@
             if (after == null) return raw[before];
             return raw[before] + (raw[after] - raw[before]) * (i - before) / (after - before);
         });
-        return filled.map((v, i) => {
-            const window = filled.slice(Math.max(0, i - TRACE_SMOOTH_SAMPLES), i + TRACE_SMOOTH_SAMPLES + 1);
-            return window.reduce((a, b) => a + b, 0) / window.length;
+        const weights = raw.map((v) => (v == null ? TRACE_FILLED_WEIGHT : 1));
+        const lambda = (TRACE_SMOOTH_WAVELENGTH_M / (2 * Math.PI * TRACE_SAMPLE_M)) ** 4;
+        const smooth = whittakerSmooth(filled, weights, lambda);
+        const linear = linearFit(filled, weights);
+        return smooth.every((v, i) => Math.abs(v - linear[i]) <= TRACE_TOLERANCE_M) ? linear : smooth;
+    }
+
+    /** Weighted least-squares straight line through the values (index as abscissa), evaluated at every index. */
+    function linearFit(values, weights) {
+        let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+        values.forEach((y, x) => {
+            const w = weights[x];
+            sw += w; sx += w * x; sy += w * y; sxx += w * x * x; sxy += w * x * y;
         });
+        const det = sw * sxx - sx * sx;
+        const slope = Math.abs(det) < 1e-12 ? 0 : (sw * sxy - sx * sy) / det;
+        const intercept = (sy - slope * sx) / sw;
+        return values.map((_, x) => intercept + slope * x);
+    }
+
+    /**
+     * Whittaker smoother: the values z minimizing sum(w_i (z_i - y_i)^2) + lambda * sum((z_{i-1} - 2 z_i + z_{i+1})^2).
+     * Only the second differences are penalized, so a straight line (shift and rotation of the segment) passes
+     * unchanged. Solves the pentadiagonal system (W + lambda D'D) z = W y by banded Gaussian elimination (symmetric
+     * positive definite, no pivoting needed).
+     */
+    function whittakerSmooth(values, weights, lambda) {
+        const n = values.length;
+        if (n < 3) return values.slice();
+        // band[i][k] holds A[i][i + k - 2], k = 0..4.
+        const band = values.map(() => new Float64Array(5));
+        const rhs = values.map((v, i) => weights[i] * v);
+        weights.forEach((w, i) => { band[i][2] += w; });
+        const c = [1, -2, 1];
+        for (let r = 0; r + 2 < n; r++) {
+            for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) band[r + a][b - a + 2] += lambda * c[a] * c[b];
+        }
+        for (let i = 0; i < n; i++) {
+            const pivot = band[i][2];
+            for (let j = i + 1; j <= Math.min(n - 1, i + 2); j++) {
+                const factor = band[j][i - j + 2] / pivot;
+                if (!factor) continue;
+                for (let col = i; col <= Math.min(n - 1, i + 2); col++) band[j][col - j + 2] -= factor * band[i][col - i + 2];
+                rhs[j] -= factor * rhs[i];
+            }
+        }
+        const z = new Array(n);
+        for (let i = n - 1; i >= 0; i--) {
+            let sum = rhs[i];
+            for (let col = i + 1; col <= Math.min(n - 1, i + 2); col++) sum -= band[i][col - i + 2] * z[col];
+            z[i] = sum / band[i][2];
+        }
+        return z;
     }
 
     /**
