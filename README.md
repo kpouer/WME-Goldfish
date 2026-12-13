@@ -81,7 +81,7 @@ Hovering the fish while segments are selected opens a panel below it:
 - when every selected segment belongs to the same roundabout, a **Rotation** section turns the whole roundabout around its center (angle in degrees, left = counterclockwise, right = clockwise) and a **Diameter** section shrinks or grows it by the distance in the field (never below 5 m);
 - with a single roundabout segment selected, a **Nodes** section moves node A or node B one geometry point along the ring ("in" shortens the selected segment, "out" lengthens it); the roundabout's shape does not change.
 
-These moves are applied directly and never count toward the hourly cap. Nothing moves when a segment would become shorter than 1 m, or when a touched segment or node is not editable with your rank and editing area (unlike the standalone buttons, saved segments need not be visible on screen).
+These moves are applied directly and never count toward the hourly cap. Nothing moves when a segment would become zero-length, or when a touched segment or node is not editable with your rank and editing area (unlike the standalone buttons, saved segments need not be visible on screen).
 
 ### 7. Summary before applying
 

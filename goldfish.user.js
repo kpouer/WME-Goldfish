@@ -2691,6 +2691,8 @@
     async function addSuggestionsToMap(ids) {
         let added = [];
         let created = [];
+        let before = new Set();
+        let pieces = new Set();
         try {
             await sdk.Editing.setSelection({ selection: { ids, objectType: 'segmentSuggestion' } });
             const label = String(pageWindow.I18n?.t?.('edit.segment_suggestion.add_to_map') ?? '').trim();
@@ -2703,7 +2705,7 @@
             }
             if (!button) throw new Error('"Add to map" button not found');
             const beforeSegments = new Map((await sdk.DataModel.Segments.getAll()).map((s) => [s.id, s]));
-            const before = new Set(beforeSegments.keys());
+            before = new Set(beforeSegments.keys());
             button.click();
             for (let i = 0; i < 30; i++) {
                 await new Promise((resolve) => setTimeout(resolve, 100));
@@ -2719,7 +2721,9 @@
                 if (created.length >= added.length) break;
                 await new Promise((resolve) => setTimeout(resolve, 100));
             }
-            created = suggestionSegments(created, after, beforeSegments);
+            const kept = suggestionSegments(created, after, beforeSegments);
+            pieces = new Set(created.filter((id) => !kept.includes(id)));
+            created = kept;
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] suggestions [${ids.join(', ')}] non ajoutées à la carte`, e);
         }
@@ -2729,6 +2733,15 @@
         if (failed.length) showToast(t('suggestionAddFailed', failed.length), 4000);
         if (added.length && !created.length) console.warn(`[${SCRIPT_ID}] suggestions [${added.join(', ')}] ajoutées mais aucun nouveau segment trouvé : segments non nettoyés`);
         if (created.length) await cleanSuggestionSegments(created);
+        // The segments of the suggestions stay selected at the end (merges and simplification may have replaced some).
+        if (created.length) {
+            try {
+                const final = (await sdk.DataModel.Segments.getAll()).map((s) => s.id).filter((id) => id < 0 && !before.has(id) && !pieces.has(id));
+                await selectSegments(final);
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] segments des suggestions non sélectionnés`, e);
+            }
+        }
     }
 
     /**
