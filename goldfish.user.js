@@ -1157,8 +1157,14 @@
             shortcutsTitle.textContent = t('shortcutsTitle');
             const buttonsTitle = document.createElement('h5');
             buttonsTitle.textContent = t('settingsButtons');
+            tabVersionText = document.createElement('div');
+            tabVersionText.style.margin = '4px 0';
+            tabUpdateButton = document.createElement('button');
+            tabUpdateButton.type = 'button';
+            tabUpdateButton.style.cssText = 'display:none;margin:4px 0 8px';
+            tabUpdateButton.addEventListener('click', () => window.open(updateUrl, '_blank', 'noopener'));
             for (const heading of [title, actionsTitle, buttonsTitle, shortcutsTitle]) heading.style.fontSize = '1.1em';
-            tabPane.append(title, actionsTitle, ...ACTIONS.map(createActionSetting), buttonsTitle, ...toolbarButtonKeys().map(createButtonSetting), createHaloSetting(), createOrientationSetting(), createResetPositionSetting(), createDebugSetting(), shortcutsTitle,
+            tabPane.append(title, tabVersionText, tabUpdateButton, actionsTitle, ...ACTIONS.map(createActionSetting), buttonsTitle, ...toolbarButtonKeys().map(createButtonSetting), createHaloSetting(), createOrientationSetting(), createResetPositionSetting(), createDebugSetting(), shortcutsTitle,
                 ...Object.keys(SHORTCUTS).map(createShortcutSetting));
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] impossible d'enregistrer l'onglet Scripts`, e);
@@ -2041,6 +2047,9 @@
     const KOI_ICON_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><g stroke="#B5402F" stroke-width="7" stroke-linejoin="round"><path fill="#FBA026" d="M358,135L439,167Q381,159 357,207ZM49,227Q35,193 34,128L68,180ZM150,241Q173,232 204,226L151,214Z"/><path fill="#F37934" d="M108,310 L78,310 L65,303 L56,293 L50,283 L45,272 L42,261 L41,249 L41,237 L43,226 L45,214 L49,203 L53,192 L58,181 L63,171 L69,161 L75,152 L82,143 L90,134 L97,126 L106,118 L114,111 L123,104 L132,98 L142,93 L152,88 L161,84 L172,80 L182,77 L192,74 L202,72 L213,71 L223,70 L234,70 L244,70 L254,71 L264,73 L274,75 L283,78 L293,81 L302,84 L311,89 L319,93 L327,98 L335,104 L343,110 L350,116 L356,122 L362,129 L353,141 L345,137 L338,134 L330,131 L323,128 L315,126 L307,124 L300,123 L292,122 L284,122 L277,122 L269,122 L262,123 L255,125 L247,126 L241,128 L234,131 L227,133 L221,136 L215,140 L209,143 L204,147 L199,151 L194,156 L189,160 L185,165 L181,170 L177,175 L173,180 L170,186 L168,191 L165,197 L163,202 L161,208 L160,214 L158,219 L157,225 L157,231 L157,236 L157,242 L156,247 L155,253 L154,258 L152,264 L149,270 L145,277 L140,284 L132,294 L108,310Z"/></g><ellipse fill="#FBA026" cx="133" cy="145" rx="30" ry="22"/><circle fill="#2b1608" cx="74" cy="282" r="8"/><circle fill="#2b1608" cx="125" cy="274" r="8"/><g transform="rotate(180 256 256)"><g stroke="#B5402F" stroke-width="7" stroke-linejoin="round"><path fill="#F37934" d="M358,135L439,167Q381,159 357,207ZM49,227Q35,193 34,128L68,180ZM150,241Q173,232 204,226L151,214Z"/><path fill="#FFF6EC" d="M108,310 L78,310 L65,303 L56,293 L50,283 L45,272 L42,261 L41,249 L41,237 L43,226 L45,214 L49,203 L53,192 L58,181 L63,171 L69,161 L75,152 L82,143 L90,134 L97,126 L106,118 L114,111 L123,104 L132,98 L142,93 L152,88 L161,84 L172,80 L182,77 L192,74 L202,72 L213,71 L223,70 L234,70 L244,70 L254,71 L264,73 L274,75 L283,78 L293,81 L302,84 L311,89 L319,93 L327,98 L335,104 L343,110 L350,116 L356,122 L362,129 L353,141 L345,137 L338,134 L330,131 L323,128 L315,126 L307,124 L300,123 L292,122 L284,122 L277,122 L269,122 L262,123 L255,125 L247,126 L241,128 L234,131 L227,133 L221,136 L215,140 L209,143 L204,147 L199,151 L194,156 L189,160 L185,165 L181,170 L177,175 L173,180 L170,186 L168,191 L165,197 L163,202 L161,208 L160,214 L158,219 L157,225 L157,231 L157,236 L157,242 L156,247 L155,253 L154,258 L152,264 L149,270 L145,277 L140,284 L132,294 L108,310Z"/></g><ellipse fill="#E8452C" cx="133" cy="145" rx="30" ry="22"/><circle fill="#2b1608" cx="74" cy="282" r="8"/><circle fill="#2b1608" cx="125" cy="274" r="8"/></g></svg>')}`;
 
     let updateButton = null;
+    // "Scripts" tab: version status line and update button (set by registerScriptTab, filled by showVersionState).
+    let tabVersionText = null;
+    let tabUpdateButton = null;
     /** Rollback button: undoes every unsaved change (WME undo manager). */
     let rollbackButton = null;
     /** Install URL of the published version (the manager offers the update when it is opened). */
@@ -2100,13 +2109,20 @@
     function showVersionState(info) {
         const latest = info?.version;
         console.info(`[goldfish] version: installed ${SCRIPT_VERSION}, published ${latest ?? '?'}`);
-        if (!toolbar || !latest) return;
+        if (!latest) return;
         if (info.code_url) updateUrl = info.code_url;
         const cmp = compareVersions(SCRIPT_VERSION, latest);
         const state = cmp < 0 ? 'outdated' : cmp > 0 ? 'ahead' : 'current';
+        const message = t(`version${state[0].toUpperCase()}${state.slice(1)}`, latest);
+        if (tabVersionText) tabVersionText.textContent = message;
+        if (tabUpdateButton) {
+            tabUpdateButton.textContent = t('updateButton', latest);
+            tabUpdateButton.style.display = state === 'outdated' ? 'inline-block' : 'none';
+        }
+        if (!toolbar) return;
         toolbar.classList.remove('gf-version-current', 'gf-version-outdated', 'gf-version-ahead');
         toolbar.classList.add(`gf-version-${state}`);
-        toolbar.title = t(`version${state[0].toUpperCase()}${state.slice(1)}`, latest);
+        toolbar.title = message;
         updateButton.title = t('updateButton', latest);
     }
 
