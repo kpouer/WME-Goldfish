@@ -6414,7 +6414,36 @@
         };
     }
 
-    /** All loaded segments with a part inside the map extent (ignoring the selection). */
+    /**
+     * True when the piece [a, b] ([lon, lat]) has a part inside the extent [minLon, minLat, maxLon, maxLat]
+     * (Liang-Barsky clipping), so a piece crossing the screen with both ends outside counts.
+     */
+    function pieceInExtent(a, b, extent) {
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        let t0 = 0;
+        let t1 = 1;
+        for (const [p, q] of [[-dx, a[0] - extent[0]], [dx, extent[2] - a[0]], [-dy, a[1] - extent[1]], [dy, extent[3] - a[1]]]) {
+            if (p === 0) {
+                if (q < 0) return false;
+                continue;
+            }
+            const r = q / p;
+            if (p < 0) t0 = Math.max(t0, r);
+            else t1 = Math.min(t1, r);
+            if (t0 > t1) return false;
+        }
+        return true;
+    }
+
+    /** True when some part of the line (not only one of its points) lies inside the extent. */
+    function lineInExtent(coords, extent) {
+        if (coords.length === 1) return pieceInExtent(coords[0], coords[0], extent);
+        for (let i = 1; i < coords.length; i++) if (pieceInExtent(coords[i - 1], coords[i], extent)) return true;
+        return false;
+    }
+
+    /** All loaded segments with a part inside the map extent, even when none of their points is (ignoring the selection). */
     async function getVisibleSegments() {
         const targets = new Map();
         let extent = null;
@@ -6422,8 +6451,7 @@
             extent = await sdk.Map.getMapExtent(); // [minLon, minLat, maxLon, maxLat]
         } catch (e) { /* no extent: take all loaded segments */ }
         for (const segment of await sdk.DataModel.Segments.getAll()) {
-            if (extent && !segment.geometry.coordinates.some(([lon, lat]) =>
-                lon >= extent[0] && lon <= extent[2] && lat >= extent[1] && lat <= extent[3])) continue;
+            if (extent && !lineInExtent(segment.geometry.coordinates, extent)) continue;
             targets.set(segment.id, segment);
         }
         return targets;
