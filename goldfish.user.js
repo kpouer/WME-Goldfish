@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.30.0
+// @version      0.31.0
 // @description  Goldfish, a fish to help you manage Koifish. Koi: rejects short suggestions, cleans the segments it adds (no name, Street, two-way). Merges useless nodes, simplifies geometry. Realigns segments on GPS traces, checks direction, clones, shifts. Flags short segments and unconnected nodes. Saved segments only touched if visible and allowed by your rank and area. Summary first, never saves, 500 scripted edits/h max.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Koï : rejette les suggestions trop courtes, nettoie les segments ajoutés (sans nom, Street, double sens). Fusionne les nœuds inutiles, simplifie la géométrie. Réaligne sur les traces GPS, vérifie le sens, clone, décale. Signale segments courts et nœuds non connectés. Segments enregistrés modifiés si visibles et permis par rang et zone. Résumé d'abord, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. Koi: rejects short suggestions, cleans the segments it adds (no name, Street, two-way). Merges useless nodes, simplifies geometry. Realigns segments on GPS traces, checks direction, clones, shifts. Flags short segments and unconnected nodes. Saved segments only touched if visible and allowed by your rank and area. Summary first, never saves, 500 scripted edits/h max.
