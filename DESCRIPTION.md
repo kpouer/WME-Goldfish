@@ -76,12 +76,11 @@ lists the segments whose direction does not match: one-way roads driven the othe
 one way only, unknown directions. Nothing is written until you click a row's fix button; the list stays open while you
 move and edit the map. Check before fixing: some traces may come from a nearby road or from isolated wrong-way drivers.
 
-### Move the selection
+### Shifting segments and roundabouts
 
-Hover the fish with segments selected: a panel offers four arrows to **shift** the selection by a chosen distance (1 m
-by default). When the selection is a roundabout, it also offers **rotation**, **diameter** change (shrink / grow) and,
-for a single roundabout segment, moving each of its two nodes one shape point in or out. Moves never count toward the
-hourly cap.
+Goldfish no longer has its own panel for this. If [WME Segment Shift Utility](https://greasyfork.org/scripts/537258-wme-segment-shift-utility)
+or [WME RA Util](https://greasyfork.org/scripts/23616-wme-ra-util) is installed, its window is attached to the Goldfish
+toolbar (optional, see the *Integration* settings in the WME *Scripts* tab; it can also be shown only while the fish is hovered).
 
 ### Summary before applying
 
@@ -235,13 +234,12 @@ parcourus dans un seul sens, sens inconnus. Rien n'est écrit avant de cliquer s
 la liste reste ouverte pendant que vous déplacez et modifiez la carte. Vérifiez avant de corriger : certaines traces
 peuvent venir d'une route voisine ou de rares conducteurs à contresens.
 
-### Déplacer la sélection
+### Décaler des segments, manipuler des ronds-points
 
-Survolez le poisson avec des segments sélectionnés : un panneau propose quatre flèches pour **décaler** la sélection
-d'une distance choisie (1 m par défaut). Si la sélection est un rond-point, il propose aussi la **rotation**, le
-changement de **diamètre** (réduire / agrandir) et, pour un seul segment de rond-point, le déplacement de chacun de ses
-deux nœuds d'un point de forme vers l'intérieur ou l'extérieur. Ces déplacements ne comptent jamais dans le plafond
-horaire.
+Goldfish n'a plus de panneau pour cela. Si [WME Segment Shift Utility](https://greasyfork.org/scripts/537258-wme-segment-shift-utility)
+ou [WME RA Util](https://greasyfork.org/scripts/23616-wme-ra-util) est installé, sa fenêtre est rattachée à la barre
+d'outils de Goldfish (optionnel, voir *Intégration* dans l'onglet *Scripts* de WME ; elle peut aussi n'apparaître qu'au
+survol du poisson).
 
 ### Résumé avant application
 
