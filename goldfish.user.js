@@ -306,10 +306,12 @@
             orientationHorizontal: 'Horizontale',
             orientationVertical: 'Verticale',
             settingsIntegration: 'Intégration',
-            settingsRaUtil: 'RA Util',
             raUtilIntegration: 'Utiliser WME RA Util pour les ronds-points s\'il est installé (sa fenêtre remplace mon panneau et se place sous la barre)',
             raUtilMissing: 'WME RA Util n\'est pas installé : il permet de déplacer, tourner et redimensionner les ronds-points.',
-            raUtilInstall: 'Installer depuis Greasy Fork',
+            companionInstall: 'Installer depuis Greasy Fork',
+            ssUtilIntegration: 'Utiliser WME Segment Shift Utility pour décaler les segments s\'il est installé (sa fenêtre remplace mon panneau et se place sous la barre)',
+            ssUtilMissing: 'WME Segment Shift Utility n\'est pas installé : il décale des segments ou leurs nœuds sans les déconnecter.',
+            ssUtilOnHover: 'Afficher Segment Shift Utility seulement après le survol du poisson',
             raUtilOnHover: 'Afficher RA Util seulement après le survol du poisson',
             settingsDebug: 'Mode debug : expliquer dans la console pourquoi les segments sélectionnés sont modifiés, fusionnés ou non',
             shortcutsTitle: 'Raccourcis clavier',
@@ -531,10 +533,12 @@
             orientationHorizontal: 'Horizontal',
             orientationVertical: 'Vertical',
             settingsIntegration: 'Integration',
-            settingsRaUtil: 'RA Util',
             raUtilIntegration: 'Use WME RA Util for roundabouts when installed (its window replaces my panel and sits below the bar)',
             raUtilMissing: 'WME RA Util is not installed: it moves, rotates and resizes roundabouts.',
-            raUtilInstall: 'Install from Greasy Fork',
+            companionInstall: 'Install from Greasy Fork',
+            ssUtilIntegration: 'Use WME Segment Shift Utility to shift segments when installed (its window replaces my panel and sits below the bar)',
+            ssUtilMissing: 'WME Segment Shift Utility is not installed: it shifts segments or their nodes without disconnecting them.',
+            ssUtilOnHover: 'Show Segment Shift Utility only after hovering the fish',
             raUtilOnHover: 'Show RA Util only after hovering the fish',
             settingsDebug: 'Debug mode: explain in the console why the selected segments are changed, merged or not',
             shortcutsTitle: 'Keyboard shortcuts',
@@ -794,12 +798,12 @@
         // Started when the script loaded; the halo is set whenever the answer arrives (never awaited).
         publishedVersion.then(showVersionState);
         registerEvents();
-        // WME RA Util window follows the toolbar, frame by frame (cheap check while it is hidden).
-        const followRaUtil = () => {
-            placeRaUtilWindow();
-            requestAnimationFrame(followRaUtil);
+        // Companion script windows (RA Util, Segment Shift Utility) follow the toolbar, frame by frame (cheap check while it is hidden).
+        const followCompanions = () => {
+            for (const companion of COMPANIONS) placeCompanionWindow(companion);
+            requestAnimationFrame(followCompanions);
         };
-        requestAnimationFrame(followRaUtil);
+        requestAnimationFrame(followCompanions);
         // Display only: old edits leave the one-hour window, or another tab saved them.
         setInterval(() => {
             publishPending(); // heartbeat: keeps this tab's reservations alive for the other tabs
@@ -959,10 +963,20 @@
         return label;
     }
 
-    const RA_UTIL_HIDE_DELAY_MS = 1000; // hover mode: delay before the RA Util window hides once the mouse left
-    const RA_UTIL_URL = 'https://greasyfork.org/scripts/23616-wme-ra-util';
-    let raUtilNotice = null; // Scripts tab message suggesting to install RA Util (absent)
-    let raUtilOptions = null; // Scripts tab RA Util options (installed)
+    const COMPANION_HIDE_DELAY_MS = 1000; // hover mode: delay before a companion window hides once the mouse left
+    /**
+     * Optional scripts whose own floating window replaces part of our shift panel and is kept attached to the toolbar.
+     * `key` names the prefs (`<key>`: integration, on by default; `<key>OnHover`: show only after hovering the fish) and
+     * the messages (`<key>Integration`, `<key>Missing`, `<key>OnHover`). `revealed`: the fish was hovered since the
+     * selection changed; `shownFor`: the `selectionKind` it is shown for (hidden otherwise); `collapse`: ids of its collapsible body, caret icon and toggle link (never left collapsed);
+     * `notice`/`options`: Scripts tab elements.
+     */
+    const COMPANIONS = [
+        { key: 'raUtil', title: 'RA Util', windowId: 'RAUtilWindow', shownFor: 'roundabout', collapse: ['divWrappers', 'collapser', 'collapserLink'], url: 'https://greasyfork.org/scripts/23616-wme-ra-util', hideTimer: 0, revealed: false, notice: null, options: null },
+        { key: 'ssUtil', title: 'Segment Shift Utility', windowId: 'SSUtilWindow', shownFor: 'segments', collapse: ['divWrappers1', 'collapser1', 'collapserLink1'], url: 'https://greasyfork.org/scripts/537258-wme-segment-shift-utility', hideTimer: 0, revealed: false, notice: null, options: null },
+    ];
+    const RA_UTIL = COMPANIONS[0];
+    const SS_UTIL = COMPANIONS[1];
 
     /** True when the debug mode is on (pref `debug`): the summary explains its decisions for the selected segments. */
     function debugEnabled() {
@@ -1012,14 +1026,24 @@
         return button;
     }
 
-    /** True when WME RA Util replaces our roundabout panel when installed (pref `raUtil`, on by default). */
-    function raUtilIntegration() {
-        return loadPrefs().raUtil !== false;
+    /** True when the companion script replaces part of our panel when installed (pref `<key>`, on by default). */
+    function companionIntegration(companion) {
+        return loadPrefs()[companion.key] !== false;
     }
 
-    /** True when the RA Util window only shows after the fish was hovered (pref `raUtilOnHover`, off by default). */
-    function raUtilOnHover() {
-        return loadPrefs().raUtilOnHover === true;
+    /** True when the companion window only shows after the fish was hovered (pref `<key>OnHover`, off by default). */
+    function companionOnHover(companion) {
+        return loadPrefs()[`${companion.key}OnHover`] === true;
+    }
+
+    /** True when the companion script is installed (it creates its window at startup). */
+    function companionInstalled(companion) {
+        return document.getElementById(companion.windowId) != null;
+    }
+
+    /** True when the companion script is installed and its integration is on. */
+    function companionActive(companion) {
+        return companionIntegration(companion) && companionInstalled(companion);
     }
 
     /** Settings of the "Scripts" tab: a checkbox stored in the prefs under `key`. */
@@ -1056,28 +1080,33 @@
     }
 
     /**
-     * "Integration" card, "RA Util" group: the options only exist while that script is installed, otherwise the
-     * group suggests installing it (its window appears when that script starts, possibly after this tab:
-     * `placeRaUtilWindow` switches between the two).
+     * "Integration" card, one group per companion script: the options only exist while that script is installed,
+     * otherwise the group suggests installing it (its window appears when that script starts, possibly after this tab:
+     * `placeCompanionWindow` switches between the two).
      */
     function createIntegrationSection() {
-        raUtilOptions = document.createElement('div');
-        raUtilOptions.append(createPrefCheckbox('raUtil', 'raUtilIntegration', true), createPrefCheckbox('raUtilOnHover', 'raUtilOnHover', false));
-        raUtilNotice = document.createElement('div');
-        raUtilNotice.style.margin = '4px 0';
-        const link = document.createElement('a');
-        link.href = RA_UTIL_URL;
-        link.target = '_blank';
-        link.rel = 'noopener';
-        link.textContent = t('raUtilInstall');
-        raUtilNotice.append(document.createTextNode(`${t('raUtilMissing')} `), link);
-        updateRaUtilSettings(raUtilInstalled());
-        return settingsSection('settingsIntegration', settingsSubtitle(t('settingsRaUtil')), raUtilOptions, raUtilNotice);
+        const groups = [];
+        for (const companion of COMPANIONS) {
+            companion.options = document.createElement('div');
+            companion.options.append(createPrefCheckbox(companion.key, `${companion.key}Integration`, true),
+                createPrefCheckbox(`${companion.key}OnHover`, `${companion.key}OnHover`, false));
+            companion.notice = document.createElement('div');
+            companion.notice.style.margin = '4px 0';
+            const link = document.createElement('a');
+            link.href = companion.url;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            link.textContent = t('companionInstall');
+            companion.notice.append(document.createTextNode(`${t(`${companion.key}Missing`)} `), link);
+            updateCompanionSettings(companion, companionInstalled(companion));
+            groups.push(settingsSubtitle(companion.title), companion.options, companion.notice);
+        }
+        return settingsSection('settingsIntegration', ...groups);
     }
 
-    function updateRaUtilSettings(installed) {
-        if (raUtilOptions) raUtilOptions.style.display = installed ? 'block' : 'none';
-        if (raUtilNotice) raUtilNotice.style.display = installed ? 'none' : 'block';
+    function updateCompanionSettings(companion, installed) {
+        if (companion.options) companion.options.style.display = installed ? 'block' : 'none';
+        if (companion.notice) companion.notice.style.display = installed ? 'none' : 'block';
     }
 
     /** Settings of the "Scripts" tab: debug mode checkbox. */
@@ -2347,10 +2376,12 @@
         createShiftPanel();
         cleanButton.addEventListener('mouseenter', openShiftPanel);
         cleanButton.addEventListener('mouseenter', () => {
-            raUtilRevealed = true;
-            clearTimeout(raUtilHideTimer);
+            for (const companion of COMPANIONS) {
+                companion.revealed = true;
+                clearTimeout(companion.hideTimer);
+            }
         });
-        cleanButton.addEventListener('mouseleave', scheduleHideRaUtil);
+        cleanButton.addEventListener('mouseleave', () => COMPANIONS.forEach(scheduleHideCompanion));
         cleanButton.addEventListener('mouseleave', scheduleHideShift);
 
         window.addEventListener('resize', positionOptions);
@@ -2577,54 +2608,74 @@
         return junctions.size === 1 && junctionId != null ? junctionId : null;
     }
 
-    /** True when the "WME RA Util" script is installed (it creates its #RAUtilWindow widget at startup). */
-    function raUtilInstalled() {
-        return document.getElementById('RAUtilWindow') != null;
-    }
-
-    /** Keeps the WME RA Util window attached to the toolbar: below it (above or beside it like the shift panel), following its moves.
-     * The position is forced with !important so that the window's own dragging cannot override it. */
-    let raUtilHideTimer = 0;
-
-    /** Hover mode: hides the RA Util window again `RA_UTIL_HIDE_DELAY_MS` after the mouse left both the fish and the window. */
-    function scheduleHideRaUtil() {
-        clearTimeout(raUtilHideTimer);
-        if (!raUtilOnHover()) return;
-        raUtilHideTimer = setTimeout(() => {
-            const win = document.getElementById('RAUtilWindow');
+    /** Hover mode: hides the companion window again `COMPANION_HIDE_DELAY_MS` after the mouse left both the fish and the window. */
+    function scheduleHideCompanion(companion) {
+        clearTimeout(companion.hideTimer);
+        if (!companionOnHover(companion)) return;
+        companion.hideTimer = setTimeout(() => {
+            const win = document.getElementById(companion.windowId);
             if (cleanButton.matches(':hover') || win?.matches(':hover') || win?.contains(document.activeElement)) return;
-            raUtilRevealed = false;
-        }, RA_UTIL_HIDE_DELAY_MS);
+            companion.revealed = false;
+        }, COMPANION_HIDE_DELAY_MS);
     }
 
-    let raUtilRevealed = false; // the fish was hovered since the selection changed (pref `raUtilOnHover`)
+    /**
+     * Keeps a companion window expanded while integrated: its body is forced open (`!important` beats the slide
+     * animation of its own toggle), the caret shows the open state (it is what the script saves) and the toggle link
+     * is hidden. `on` false gives the script its own behavior back.
+     */
+    function forceCompanionExpanded(companion, win, on) {
+        const [bodyId, caretId, linkId] = companion.collapse;
+        const body = win.querySelector(`#${bodyId}`);
+        const link = win.querySelector(`#${linkId}`);
+        if (body) {
+            if (on) {
+                if (body.style.getPropertyValue('display') !== 'block' || body.style.getPropertyPriority('display') !== 'important') {
+                    body.style.setProperty('display', 'block', 'important');
+                }
+            } else if (body.style.getPropertyPriority('display') === 'important') {
+                body.style.removeProperty('display');
+            }
+        }
+        if (link) link.style.display = on ? 'none' : '';
+        const caret = win.querySelector(`#${caretId}`);
+        if (on && caret?.classList.contains('fa-caret-square-o-down')) {
+            caret.classList.remove('fa-caret-square-o-down');
+            caret.classList.add('fa-caret-square-o-up');
+        }
+    }
 
-    function placeRaUtilWindow() {
-        const win = document.getElementById('RAUtilWindow');
-        updateRaUtilSettings(!!win);
+    /** Keeps a companion script's window attached to the toolbar: below it (above or beside it like the shift panel), following its moves.
+     * The position is forced with !important so that the window's own dragging cannot override it. */
+    function placeCompanionWindow(companion) {
+        const win = document.getElementById(companion.windowId);
+        updateCompanionSettings(companion, !!win);
         if (!win || !toolbar) return;
-        if (!raUtilIntegration()) {
+        if (!companionIntegration(companion)) {
             if (win.dataset.gfHid) {
                 win.style.removeProperty('visibility');
                 delete win.dataset.gfHid;
             }
+            forceCompanionExpanded(companion, win, false);
             return;
         }
+        forceCompanionExpanded(companion, win, true);
         if (!win.dataset.gfFixed) {
             // Its own dragging (jQuery UI, bound on mousedown/touchstart) is cut off: the window only follows the toolbar.
             // Capture phase, default actions kept (fields still take the focus); its buttons only use click.
             win.dataset.gfFixed = '1';
-            win.addEventListener('mouseenter', () => clearTimeout(raUtilHideTimer));
-            win.addEventListener('mouseleave', scheduleHideRaUtil);
+            win.addEventListener('mouseenter', () => clearTimeout(companion.hideTimer));
+            win.addEventListener('mouseleave', () => scheduleHideCompanion(companion));
             for (const type of ['mousedown', 'touchstart']) {
-                win.addEventListener(type, (e) => raUtilIntegration() && e.stopPropagation(), true);
+                win.addEventListener(type, (e) => companionIntegration(companion) && e.stopPropagation(), true);
             }
         }
-        // Hover mode: the window RA Util wants visible stays hidden (forced) until the fish is hovered.
+        // The window the script wants visible stays hidden (forced) when the selection is not its kind (RA Util: roundabout,
+        // Segment Shift Utility: other segments), and in hover mode until the fish is hovered.
         const wanted = win.style.visibility === 'visible' || !!win.dataset.gfHid && win.style.visibility === 'hidden'
             && win.style.getPropertyPriority('visibility') === 'important';
         if (!wanted) delete win.dataset.gfHid;
-        if (wanted && raUtilOnHover() && !raUtilRevealed) {
+        if (wanted && (companionOnHover(companion) && !companion.revealed || selectionKind !== companion.shownFor)) {
             win.dataset.gfHid = '1';
             win.style.setProperty('visibility', 'hidden', 'important');
             return;
@@ -2665,7 +2716,8 @@
         try {
             junctionId = await selectedRoundabout(ids);
         } catch (e) { /* unreadable: no roundabout controls */ }
-        if (junctionId != null && raUtilInstalled() && raUtilIntegration()) {
+        // RA Util replaces the roundabout panel; Segment Shift Utility the plain shift one (it knows no roundabout section).
+        if (junctionId != null ? companionActive(RA_UTIL) : companionActive(SS_UTIL)) {
             hideShiftPanel();
             return;
         }
@@ -2741,7 +2793,7 @@
 
     /** Selection changed: the panel only makes sense with selected segments; the roundabout sections follow it. */
     async function onSelectionChanged() {
-        raUtilRevealed = false;
+        for (const companion of COMPANIONS) companion.revealed = false;
         updateSelectionButtons();
         updateFishIcon();
         if (!shiftPanelOpen() || busyNow) return;
@@ -3184,13 +3236,19 @@
     let selectionButtonsToken = 0;
 
     /** Disables the buttons of the actions that need a selection while no segment is selected (always shown). */
+    let selectionKind = 'none'; // 'none' | 'segments' | 'roundabout' (read by placeCompanionWindow)
+
     async function updateSelectionButtons() {
         const token = ++selectionButtonsToken;
         let selected = false;
+        let kind = 'none';
         try {
-            selected = (await selectedSegmentIds()).length > 0;
+            const ids = await selectedSegmentIds();
+            selected = ids.length > 0;
+            if (selected) kind = (await selectedRoundabout(ids)) != null ? 'roundabout' : 'segments';
         } catch (e) { /* unreadable selection: no selection */ }
         if (token !== selectionButtonsToken) return;
+        selectionKind = kind;
         hasSelection = selected;
         for (const key of SELECTION_ACTIONS) {
             const button = actionButtons[key];
