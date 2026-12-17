@@ -242,6 +242,8 @@
         fr: {
             grip: 'Déplacer (double-clic : réinitialiser)',
             settingsActions: 'Actions exécutées par le poisson',
+            settingsToolbar: 'Barre d\'outils',
+            settingsAdvanced: 'Avancé',
             settingsButtons: 'Boutons affichés dans la barre',
             rollback: 'Annuler les actions de Goldfish',
             reloadData: 'Libérer et recharger les données',
@@ -303,6 +305,12 @@
             resetPosition: 'Remettre la barre en vue',
             orientationHorizontal: 'Horizontale',
             orientationVertical: 'Verticale',
+            settingsIntegration: 'Intégration',
+            settingsRaUtil: 'RA Util',
+            raUtilIntegration: 'Utiliser WME RA Util pour les ronds-points s\'il est installé (sa fenêtre remplace mon panneau et se place sous la barre)',
+            raUtilMissing: 'WME RA Util n\'est pas installé : il permet de déplacer, tourner et redimensionner les ronds-points.',
+            raUtilInstall: 'Installer depuis Greasy Fork',
+            raUtilOnHover: 'Afficher RA Util seulement après le survol du poisson',
             settingsDebug: 'Mode debug : expliquer dans la console pourquoi les segments sélectionnés sont modifiés, fusionnés ou non',
             shortcutsTitle: 'Raccourcis clavier',
             shortcut_clean: 'Lancer le poisson (fusion des nœuds inutiles puis simplification, après résumé)',
@@ -459,6 +467,8 @@
         en: {
             grip: 'Move (double-click: reset)',
             settingsActions: 'Actions run by the fish',
+            settingsToolbar: 'Toolbar',
+            settingsAdvanced: 'Advanced',
             settingsButtons: 'Buttons shown in the toolbar',
             rollback: 'Undo Goldfish actions',
             reloadData: 'Free and reload the data',
@@ -520,6 +530,12 @@
             resetPosition: 'Bring the toolbar back into view',
             orientationHorizontal: 'Horizontal',
             orientationVertical: 'Vertical',
+            settingsIntegration: 'Integration',
+            settingsRaUtil: 'RA Util',
+            raUtilIntegration: 'Use WME RA Util for roundabouts when installed (its window replaces my panel and sits below the bar)',
+            raUtilMissing: 'WME RA Util is not installed: it moves, rotates and resizes roundabouts.',
+            raUtilInstall: 'Install from Greasy Fork',
+            raUtilOnHover: 'Show RA Util only after hovering the fish',
             settingsDebug: 'Debug mode: explain in the console why the selected segments are changed, merged or not',
             shortcutsTitle: 'Keyboard shortcuts',
             shortcut_clean: 'Run the fish (merge useless nodes then simplify, after a summary)',
@@ -778,6 +794,12 @@
         // Started when the script loaded; the halo is set whenever the answer arrives (never awaited).
         publishedVersion.then(showVersionState);
         registerEvents();
+        // WME RA Util window follows the toolbar, frame by frame (cheap check while it is hidden).
+        const followRaUtil = () => {
+            placeRaUtilWindow();
+            requestAnimationFrame(followRaUtil);
+        };
+        requestAnimationFrame(followRaUtil);
         // Display only: old edits leave the one-hour window, or another tab saved them.
         setInterval(() => {
             publishPending(); // heartbeat: keeps this tab's reservations alive for the other tabs
@@ -937,6 +959,11 @@
         return label;
     }
 
+    const RA_UTIL_HIDE_DELAY_MS = 1000; // hover mode: delay before the RA Util window hides once the mouse left
+    const RA_UTIL_URL = 'https://greasyfork.org/scripts/23616-wme-ra-util';
+    let raUtilNotice = null; // Scripts tab message suggesting to install RA Util (absent)
+    let raUtilOptions = null; // Scripts tab RA Util options (installed)
+
     /** True when the debug mode is on (pref `debug`): the summary explains its decisions for the selected segments. */
     function debugEnabled() {
         return loadPrefs().debug === true;
@@ -983,6 +1010,74 @@
         button.style.margin = '6px 0';
         button.addEventListener('click', () => toolbar && floatAt(RESET_POSITION_PX, RESET_POSITION_PX));
         return button;
+    }
+
+    /** True when WME RA Util replaces our roundabout panel when installed (pref `raUtil`, on by default). */
+    function raUtilIntegration() {
+        return loadPrefs().raUtil !== false;
+    }
+
+    /** True when the RA Util window only shows after the fish was hovered (pref `raUtilOnHover`, off by default). */
+    function raUtilOnHover() {
+        return loadPrefs().raUtilOnHover === true;
+    }
+
+    /** Settings of the "Scripts" tab: a checkbox stored in the prefs under `key`. */
+    function createPrefCheckbox(key, label, def) {
+        const row = document.createElement('label');
+        Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: '6px', margin: '6px 0' });
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = def ? loadPrefs()[key] !== false : loadPrefs()[key] === true;
+        input.addEventListener('change', () => savePrefs({ ...loadPrefs(), [key]: input.checked }));
+        row.append(input, document.createTextNode(t(label)));
+        return row;
+    }
+
+    /** Card of the "Scripts" tab: a titled block grouping related settings. */
+    function settingsSection(titleKey, ...children) {
+        const card = document.createElement('section');
+        Object.assign(card.style, {
+            border: '1px solid rgba(128, 128, 128, 0.35)', borderRadius: '8px', padding: '8px 10px', margin: '0 0 10px',
+        });
+        const heading = document.createElement('h5');
+        heading.textContent = t(titleKey);
+        Object.assign(heading.style, { margin: '0 0 6px', fontSize: '1.05em', fontWeight: '700' });
+        card.append(heading, ...children);
+        return card;
+    }
+
+    /** Small bold label splitting a card into groups. */
+    function settingsSubtitle(text) {
+        const el = document.createElement('div');
+        el.textContent = text;
+        Object.assign(el.style, { fontWeight: '600', opacity: '0.75', margin: '8px 0 2px' });
+        return el;
+    }
+
+    /**
+     * "Integration" card, "RA Util" group: the options only exist while that script is installed, otherwise the
+     * group suggests installing it (its window appears when that script starts, possibly after this tab:
+     * `placeRaUtilWindow` switches between the two).
+     */
+    function createIntegrationSection() {
+        raUtilOptions = document.createElement('div');
+        raUtilOptions.append(createPrefCheckbox('raUtil', 'raUtilIntegration', true), createPrefCheckbox('raUtilOnHover', 'raUtilOnHover', false));
+        raUtilNotice = document.createElement('div');
+        raUtilNotice.style.margin = '4px 0';
+        const link = document.createElement('a');
+        link.href = RA_UTIL_URL;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.textContent = t('raUtilInstall');
+        raUtilNotice.append(document.createTextNode(`${t('raUtilMissing')} `), link);
+        updateRaUtilSettings(raUtilInstalled());
+        return settingsSection('settingsIntegration', settingsSubtitle(t('settingsRaUtil')), raUtilOptions, raUtilNotice);
+    }
+
+    function updateRaUtilSettings(installed) {
+        if (raUtilOptions) raUtilOptions.style.display = installed ? 'block' : 'none';
+        if (raUtilNotice) raUtilNotice.style.display = installed ? 'none' : 'block';
     }
 
     /** Settings of the "Scripts" tab: debug mode checkbox. */
@@ -1170,21 +1265,24 @@
             tabPane.style.fontSize = '12px';
             const title = document.createElement('h4');
             title.textContent = `${SCRIPT_NAME} v${SCRIPT_VERSION}`;
-            const actionsTitle = document.createElement('h5');
-            actionsTitle.textContent = t('settingsActions');
-            const shortcutsTitle = document.createElement('h5');
-            shortcutsTitle.textContent = t('shortcutsTitle');
-            const buttonsTitle = document.createElement('h5');
-            buttonsTitle.textContent = t('settingsButtons');
             tabVersionText = document.createElement('div');
             tabVersionText.style.margin = '4px 0';
             tabUpdateButton = document.createElement('button');
             tabUpdateButton.type = 'button';
             tabUpdateButton.style.cssText = 'display:none;margin:4px 0 8px';
             tabUpdateButton.addEventListener('click', () => window.open(updateUrl, '_blank', 'noopener'));
-            for (const heading of [title, actionsTitle, buttonsTitle, shortcutsTitle]) heading.style.fontSize = '1.1em';
-            tabPane.append(title, tabVersionText, tabUpdateButton, actionsTitle, ...ACTIONS.map(createActionSetting), buttonsTitle, ...toolbarButtonKeys().map(createButtonSetting), createHaloSetting(), createOrientationSetting(), createResetPositionSetting(), createDebugSetting(), shortcutsTitle,
-                ...Object.keys(SHORTCUTS).map(createShortcutSetting));
+            title.style.fontSize = '1.2em';
+            title.style.margin = '0 0 4px';
+            tabPane.append(
+                title, tabVersionText, tabUpdateButton,
+                settingsSection('settingsActions', ...ACTIONS.map(createActionSetting)),
+                settingsSection('settingsToolbar',
+                    createOrientationSetting(), createHaloSetting(), createResetPositionSetting(),
+                    settingsSubtitle(t('settingsButtons')), ...toolbarButtonKeys().map(createButtonSetting)),
+                createIntegrationSection(),
+                settingsSection('shortcutsTitle', ...Object.keys(SHORTCUTS).map(createShortcutSetting)),
+                settingsSection('settingsAdvanced', createDebugSetting()),
+            );
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] impossible d'enregistrer l'onglet Scripts`, e);
         }
@@ -2248,6 +2346,11 @@
         // Shift panel: opened when the mouse is over the fish and segments are selected.
         createShiftPanel();
         cleanButton.addEventListener('mouseenter', openShiftPanel);
+        cleanButton.addEventListener('mouseenter', () => {
+            raUtilRevealed = true;
+            clearTimeout(raUtilHideTimer);
+        });
+        cleanButton.addEventListener('mouseleave', scheduleHideRaUtil);
         cleanButton.addEventListener('mouseleave', scheduleHideShift);
 
         window.addEventListener('resize', positionOptions);
@@ -2474,12 +2577,98 @@
         return junctions.size === 1 && junctionId != null ? junctionId : null;
     }
 
-    /** Shows the roundabout sections when the selection is a single roundabout (the panel width changes: recentered). */
+    /** True when the "WME RA Util" script is installed (it creates its #RAUtilWindow widget at startup). */
+    function raUtilInstalled() {
+        return document.getElementById('RAUtilWindow') != null;
+    }
+
+    /** Keeps the WME RA Util window attached to the toolbar: below it (above or beside it like the shift panel), following its moves.
+     * The position is forced with !important so that the window's own dragging cannot override it. */
+    let raUtilHideTimer = 0;
+
+    /** Hover mode: hides the RA Util window again `RA_UTIL_HIDE_DELAY_MS` after the mouse left both the fish and the window. */
+    function scheduleHideRaUtil() {
+        clearTimeout(raUtilHideTimer);
+        if (!raUtilOnHover()) return;
+        raUtilHideTimer = setTimeout(() => {
+            const win = document.getElementById('RAUtilWindow');
+            if (cleanButton.matches(':hover') || win?.matches(':hover') || win?.contains(document.activeElement)) return;
+            raUtilRevealed = false;
+        }, RA_UTIL_HIDE_DELAY_MS);
+    }
+
+    let raUtilRevealed = false; // the fish was hovered since the selection changed (pref `raUtilOnHover`)
+
+    function placeRaUtilWindow() {
+        const win = document.getElementById('RAUtilWindow');
+        updateRaUtilSettings(!!win);
+        if (!win || !toolbar) return;
+        if (!raUtilIntegration()) {
+            if (win.dataset.gfHid) {
+                win.style.removeProperty('visibility');
+                delete win.dataset.gfHid;
+            }
+            return;
+        }
+        if (!win.dataset.gfFixed) {
+            // Its own dragging (jQuery UI, bound on mousedown/touchstart) is cut off: the window only follows the toolbar.
+            // Capture phase, default actions kept (fields still take the focus); its buttons only use click.
+            win.dataset.gfFixed = '1';
+            win.addEventListener('mouseenter', () => clearTimeout(raUtilHideTimer));
+            win.addEventListener('mouseleave', scheduleHideRaUtil);
+            for (const type of ['mousedown', 'touchstart']) {
+                win.addEventListener(type, (e) => raUtilIntegration() && e.stopPropagation(), true);
+            }
+        }
+        // Hover mode: the window RA Util wants visible stays hidden (forced) until the fish is hovered.
+        const wanted = win.style.visibility === 'visible' || !!win.dataset.gfHid && win.style.visibility === 'hidden'
+            && win.style.getPropertyPriority('visibility') === 'important';
+        if (!wanted) delete win.dataset.gfHid;
+        if (wanted && raUtilOnHover() && !raUtilRevealed) {
+            win.dataset.gfHid = '1';
+            win.style.setProperty('visibility', 'hidden', 'important');
+            return;
+        }
+        if (win.dataset.gfHid) {
+            delete win.dataset.gfHid;
+            win.style.setProperty('visibility', 'visible');
+        }
+        if (win.style.visibility !== 'visible') return;
+        const bar = toolbar.getBoundingClientRect();
+        const width = win.offsetWidth;
+        const height = win.offsetHeight;
+        let x;
+        let y;
+        if (isVertical()) {
+            const leftSide = bar.left + bar.width / 2 > window.innerWidth / 2 && bar.left - width - 4 >= 0;
+            x = leftSide ? bar.left - width - 4 : bar.right + 4;
+            y = bar.top;
+        } else {
+            const above = bar.top + bar.height / 2 > window.innerHeight / 2 && bar.top - height - 4 >= 0;
+            x = bar.left;
+            y = above ? bar.top - height - 4 : bar.bottom + 4;
+        }
+        x = Math.round(Math.max(4, Math.min(x, window.innerWidth - width - 4)));
+        y = Math.round(Math.max(4, Math.min(y, window.innerHeight - height - 4)));
+        if (win.style.getPropertyValue('left') !== `${x}px` || win.style.getPropertyPriority('left') !== 'important') {
+            win.style.setProperty('left', `${x}px`, 'important');
+        }
+        if (win.style.getPropertyValue('top') !== `${y}px` || win.style.getPropertyPriority('top') !== 'important') {
+            win.style.setProperty('top', `${y}px`, 'important');
+        }
+    }
+
+    /** Shows the roundabout sections when the selection is a single roundabout (the panel width changes: recentered).
+     * With WME RA Util installed, that script's own widget replaces ours for a roundabout: the panel closes. */
     async function updateRoundaboutSections(ids) {
         let junctionId = null;
         try {
             junctionId = await selectedRoundabout(ids);
         } catch (e) { /* unreadable: no roundabout controls */ }
+        if (junctionId != null && raUtilInstalled() && raUtilIntegration()) {
+            hideShiftPanel();
+            return;
+        }
         shiftPanel.classList.toggle('gf-roundabout', junctionId != null);
         shiftPanel.classList.toggle('gf-ra-single', ids.length === 1);
         positionShiftPanel();
@@ -2552,6 +2741,7 @@
 
     /** Selection changed: the panel only makes sense with selected segments; the roundabout sections follow it. */
     async function onSelectionChanged() {
+        raUtilRevealed = false;
         updateSelectionButtons();
         updateFishIcon();
         if (!shiftPanelOpen() || busyNow) return;
