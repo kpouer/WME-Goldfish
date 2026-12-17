@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.32.0
+// @version      0.33.0
 // @description  Goldfish, a fish to help you manage Koifish. Koi: rejects short suggestions, cleans the segments it adds (no name, Street, two-way). Merges useless nodes, simplifies geometry. Realigns segments on GPS traces, checks direction, clones, shifts. Flags short segments and unconnected nodes. Saved segments only touched if visible and allowed by your rank and area. Summary first, never saves, 500 scripted edits/h max.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Koï : rejette les suggestions trop courtes, nettoie les segments ajoutés (sans nom, Street, double sens). Fusionne les nœuds inutiles, simplifie la géométrie. Réaligne sur les traces GPS, vérifie le sens, clone, décale. Signale segments courts et nœuds non connectés. Segments enregistrés modifiés si visibles et permis par rang et zone. Résumé d'abord, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. Koi: rejects short suggestions, cleans the segments it adds (no name, Street, two-way). Merges useless nodes, simplifies geometry. Realigns segments on GPS traces, checks direction, clones, shifts. Flags short segments and unconnected nodes. Saved segments only touched if visible and allowed by your rank and area. Summary first, never saves, 500 scripted edits/h max.
@@ -38,6 +38,8 @@
     const CLOSE_SHAPE_LAYER_NAME = 'goldfish-close-shape-points';
     const CLOSE_SHAPE_COLOR = '#9c27b0'; // purple circle: segment end closer than CLOSE_SHAPE_M to its next shape point
     const CLOSE_SHAPE_M = 1;
+    const RED_ARROW_LAYER_NAME = 'goldfish-red-arrow-segments';
+    const RED_ARROW_COLOR = '#ff9800'; // orange circle: segment joined to a single other one whose turn arrow is red
     const HALO_LAYER_NAME = 'goldfish-planned-segments';
     const HOVER_LAYER_NAME = 'goldfish-hovered-segment';
     const HOVER_NODE_LAYER_NAME = 'goldfish-hovered-node';
@@ -215,6 +217,7 @@
     let unconnectedNodes = [];
     /** Segment ends closer than CLOSE_SHAPE_M to the next shape point: [{ segmentId, end, coordinates }] */
     let closeShapeEnds = [];
+    let redArrowSegments = [];
     /** Open segment-creation suggestions from a Google account, above Street: [{ id, roadType, geometry }] */
     let googleSuggestions = [];
 
@@ -678,6 +681,19 @@
                     fillColor: CLOSE_SHAPE_COLOR,
                     fillOpacity: 0,
                     pointRadius: 12,
+                },
+            }],
+        });
+        await sdk.Map.addLayer({
+            layerName: RED_ARROW_LAYER_NAME,
+            styleRules: [{
+                style: {
+                    strokeColor: RED_ARROW_COLOR,
+                    strokeOpacity: 1,
+                    strokeWidth: 3,
+                    fillColor: RED_ARROW_COLOR,
+                    fillOpacity: 0,
+                    pointRadius: 20,
                 },
             }],
         });
@@ -1382,6 +1398,42 @@
         return result;
     }
 
+    /**
+     * Junctions of exactly two routable segments (saved or not) whose turn arrow is red in WME: the turn between
+     * them is allowed by the segment directions but disabled in the turn data (read-only). One entry per node, circled
+     * in orange on it. A node whose neighbour is not loaded is skipped (the SDK throws on it).
+     */
+    async function findRedArrowSegments() {
+        const result = [];
+        const seen = new Set();
+        const { Segments, Nodes, Turns } = sdk.DataModel;
+        for (const segment of await Segments.getAll()) {
+            if (NON_ROUTABLE_ROAD_TYPES.has(segment.roadType) || segment.junctionId != null) continue;
+            for (const nodeId of [segment.fromNodeId, segment.toNodeId]) {
+                if (nodeId == null || seen.has(nodeId)) continue;
+                const node = await Nodes.getById({ nodeId });
+                const connected = node?.connectedSegmentIds ?? [];
+                if (connected.length !== 2 || !connected.includes(segment.id)) continue;
+                seen.add(nodeId);
+                const [a, b] = connected;
+                let red = false;
+                try {
+                    for (const [fromSegmentId, toSegmentId] of [[a, b], [b, a]]) {
+                        const args = { fromSegmentId, nodeId, toSegmentId };
+                        // Async SDK: these calls return promises.
+                        if (await Turns.isTurnAllowedBySegmentDirections(args) && !(await Turns.isTurnAllowed(args))) red = true;
+                    }
+                } catch (e) {
+                    continue;
+                }
+                if (!red) continue;
+                if (debugEnabled()) console.log(`[${SCRIPT_ID}] debug: red arrow at node ${nodeId} (segments ${a}, ${b})`);
+                result.push({ segmentId: segment.id, nodeId, coordinates: node.geometry.coordinates });
+            }
+        }
+        return result;
+    }
+
     // ------------------------------------------------------ highlighting
 
     /** Midpoint (average of the end points) of a LineString: enough for a segment under one meter. */
@@ -1458,6 +1510,18 @@
                     id: `goldfish-close-${segmentId}-${end}`,
                     geometry: { type: 'Point', coordinates },
                     properties: { segmentId, end },
+                })),
+            });
+        }
+        await sdk.Map.removeAllFeaturesFromLayer({ layerName: RED_ARROW_LAYER_NAME });
+        if (redArrowSegments.length) {
+            await sdk.Map.addFeaturesToLayer({
+                layerName: RED_ARROW_LAYER_NAME,
+                features: redArrowSegments.map(({ segmentId, nodeId, coordinates }) => ({
+                    type: 'Feature',
+                    id: `goldfish-red-arrow-${nodeId}`,
+                    geometry: { type: 'Point', coordinates },
+                    properties: { segmentId, nodeId },
                 })),
             });
         }
@@ -6586,6 +6650,7 @@
                 shortSegments = await findShortSegments();
                 unconnectedNodes = await findUnconnectedNodes();
                 closeShapeEnds = await findCloseShapeEnds();
+                redArrowSegments = await findRedArrowSegments();
                 googleSuggestions = await findGoogleSuggestions();
                 shortSuggestions = await findShortSuggestions();
                 await drawHighlights();
