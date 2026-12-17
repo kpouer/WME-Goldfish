@@ -75,6 +75,7 @@
     const ROTATE_MAX_DEG = 180;    // roundabout rotation: largest angle accepted
     const ROUNDABOUT_MIN_DIAMETER_M = 5; // roundabout resize: never below this diameter
     const SHIFT_HIDE_DELAY_MS = 300; // shift panel: delay before hiding it once the mouse left the fish and the panel
+    const RELOAD_WAIT_STEPS = 60; // reload button: at most 60 x 500 ms waiting for WME to load the data
     const ROLLBACK_MAX_UNDOS = 10000; // rollback: upper bound on WME undo calls (never loops forever)
     const ALIGN_TOLERANCE_M = 0.1; // align: an intermediate node closer than this to the line is not moved
     const CLONE_OFFSET_M = 5;      // clone: copies placed this far to the east (vertical selection) or to the south
@@ -243,6 +244,7 @@
             settingsActions: 'Actions exécutées par le poisson',
             settingsButtons: 'Boutons affichés dans la barre',
             rollback: 'Annuler les actions de Goldfish',
+            reloadData: 'Libérer et recharger les données',
             collapse: 'Réduire la barre',
             expand: 'Afficher toutes les actions',
             cleanTitle: 'Clean : fusionne les nœuds inutiles puis simplifie la géométrie (résumé, puis application)',
@@ -431,6 +433,11 @@
             rollbackDone: (n) => `Goldfish : ${n} action(s) annulée(s)`,
             rollbackPartial: (n, left) => `Goldfish : ${n} action(s) annulée(s), il reste ${left} modification(s) non enregistrée(s) (hors Goldfish)`,
             rollbackFailed: (msg) => `Goldfish : annulation interrompue (${msg})`,
+            reloadDataTitle: "Libérer et recharger les données\n\nVide les segments, nœuds et autres objets chargés par WME puis recharge ceux de la zone visible, quand WME devient lent. Impossible avec des modifications non enregistrées.",
+            reloadDataUnsaved: (n) => `Goldfish : ${n} modification(s) non enregistrée(s), enregistrez ou annulez avant de recharger`,
+            reloadDataUnavailable: 'Goldfish : rechargement de WME introuvable',
+            reloadDataDone: (before, after) => `Goldfish : données rechargées (${before} → ${after} segments et nœuds)`,
+            reloadDataFailed: (msg) => `Goldfish : rechargement interrompu (${msg})`,
             alignNothing: 'Goldfish : segments sélectionnés déjà droits et alignés',
             alignRefused: (why) => `Goldfish : alignement impossible (${why})`,
             alignWhy: {
@@ -454,6 +461,7 @@
             settingsActions: 'Actions run by the fish',
             settingsButtons: 'Buttons shown in the toolbar',
             rollback: 'Undo Goldfish actions',
+            reloadData: 'Free and reload the data',
             collapse: 'Collapse the bar',
             expand: 'Show all actions',
             cleanTitle: 'Clean: merges useless nodes then simplifies geometry (summary, then apply)',
@@ -642,6 +650,11 @@
             rollbackDone: (n) => `Goldfish: ${n} action(s) undone`,
             rollbackPartial: (n, left) => `Goldfish: ${n} action(s) undone, ${left} unsaved change(s) left (not from Goldfish)`,
             rollbackFailed: (msg) => `Goldfish: undo interrupted (${msg})`,
+            reloadDataTitle: 'Free and reload the data\n\nEmpties the segments, nodes and other objects loaded by WME, then reloads those of the visible area, when WME gets slow. Not possible with unsaved changes.',
+            reloadDataUnsaved: (n) => `Goldfish: ${n} unsaved change(s), save or undo them before reloading`,
+            reloadDataUnavailable: 'Goldfish: WME reload not found',
+            reloadDataDone: (before, after) => `Goldfish: data reloaded (${before} → ${after} segments and nodes)`,
+            reloadDataFailed: (msg) => `Goldfish: reload interrupted (${msg})`,
             alignNothing: 'Goldfish: the selected segments are already straight and aligned',
             alignRefused: (why) => `Goldfish: cannot align (${why})`,
             alignWhy: {
@@ -890,7 +903,7 @@
     /** Buttons only shown while segment suggestions are selected. */
     const SUGGESTION_BUTTONS = ['connectedSuggestions', 'rejectSuggestions'];
 
-    const toolbarButtonKeys = () => [...SUGGESTION_BUTTONS, ...STANDALONE_ACTIONS, 'analyze', ...ACTIONS, 'rollback'];
+    const toolbarButtonKeys = () => [...SUGGESTION_BUTTONS, ...STANDALONE_ACTIONS, 'analyze', ...ACTIONS, 'rollback', 'reloadData'];
 
     /** True unless the button was disabled in the settings (pref `hiddenButtons`). */
     function buttonEnabled(key) {
@@ -900,7 +913,7 @@
     /** Hides the disabled buttons, and a group whose buttons are all disabled (separator included). */
     function applyButtonVisibility() {
         if (!toolbar) return;
-        const buttons = { ...actionButtons, rollback: rollbackButton };
+        const buttons = { ...actionButtons, rollback: rollbackButton, reloadData: reloadButton };
         for (const key of toolbarButtonKeys()) buttons[key]?.classList.toggle('gf-disabled', !buttonEnabled(key));
         for (const group of toolbar.querySelectorAll('.gf-group')) {
             group.classList.toggle('gf-empty', !group.querySelector('.gf-btn:not(.gf-disabled):not(.gf-hidden)'));
@@ -1819,6 +1832,7 @@
         connectedSuggestions: { d: 'M4 18L10 9l5 5 5-8', dots: [[4, 18, 1.8], [10, 9, 1.8], [15, 14, 1.8], [20, 6, 1.8]] },
         trace: { d: 'M3 19L21 5', dots: [[4.5, 13.5, 1.1], [8, 15.5, 1.1], [9.5, 9.5, 1.1], [13.5, 12.5, 1.1], [15, 6.5, 1.1], [19, 9.5, 1.1]] },
         rollback: { d: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
+        reloadData: { d: 'M20 11a8 8 0 0 0-14.5-4.5M4 4v3h3M4 13a8 8 0 0 0 14.5 4.5M20 20v-3h-3' },
         collapse: { d: 'M11 7l-5 5 5 5M18 7l-5 5 5 5' },
         expand: { d: 'M13 7l5 5-5 5M6 7l5 5-5 5' },
         update: { d: 'M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14' },
@@ -2058,6 +2072,7 @@
     let tabUpdateButton = null;
     /** Rollback button: undoes every unsaved change (WME undo manager). */
     let rollbackButton = null;
+    let reloadButton = null;
     /** Install URL of the published version (the manager offers the update when it is opened). */
     let updateUrl = GREASYFORK_PAGE_URL;
 
@@ -2191,6 +2206,14 @@
             runRollback();
         });
 
+        // Frees the data loaded by WME and reloads the visible area (when WME gets slow).
+        reloadButton = toolbarButton('reloadData');
+        reloadButton.title = t('reloadDataTitle');
+        reloadButton.addEventListener('click', (e) => {
+            e.stopPropagation();
+            runReloadData();
+        });
+
         // Collapse: only the fish and the counters stay visible.
         collapseButton = toolbarButton(null);
         collapseButton.addEventListener('click', (e) => {
@@ -2218,7 +2241,7 @@
         };
         actionsGroup.append(group(...SUGGESTION_BUTTONS.map((key) => actionButtons[key])),
             group(...[...STANDALONE_ACTIONS, 'analyze'].map((key) => actionButtons[key])),
-            group(...ACTIONS.map((key) => actionButtons[key])), group(rollbackButton));
+            group(...ACTIONS.map((key) => actionButtons[key])), group(rollbackButton, reloadButton));
 
         toolbar.append(grip, cleanButton, updateButton, actionsGroup, collapseButton);
 
@@ -5769,7 +5792,7 @@
         busyNow = busy;
         updateModal();
         // Hover, press and disabled looks come from the toolbar stylesheet.
-        for (const button of [cleanButton, rollbackButton, ...Object.values(actionButtons), ...Object.values(shiftButtons), ...Object.values(roundaboutButtons)]) {
+        for (const button of [cleanButton, rollbackButton, reloadButton, ...Object.values(actionButtons), ...Object.values(shiftButtons), ...Object.values(roundaboutButtons)]) {
             button.disabled = busy;
             if (!busy) button.blur();
         }
@@ -5889,6 +5912,52 @@
         }
         const left = await sdk.Editing.getUnsavedChangesCount();
         showToast(left ? t('rollbackPartial', undone, left) : t('rollbackDone', undone), 4000);
+    }
+
+    /** Number of segments and nodes in WME's data model. */
+    function loadedObjectCount() {
+        const model = pageWindow.W?.model;
+        return (model?.segments?.getObjectArray?.().length ?? 0) + (model?.nodes?.getObjectArray?.().length ?? 0);
+    }
+
+    /**
+     * Reload button: empties WME's data model (`W.model.clearAllData(W.editingMediator, {})`, legacy model,
+     * the SDK has no equivalent) then asks WME to reload the visible area (`W.controller.reloadData()`).
+     * Refused with unsaved changes, which the clearing could lose. Writes nothing: no quota reservation.
+     * Checked in WME: both calls run without error (WME already drops most off-screen data on its own).
+     */
+    async function runReloadData() {
+        if (isModal() || busyNow) return;
+        const W = pageWindow.W;
+        if (typeof W?.controller?.reloadData !== 'function') {
+            showToast(t('reloadDataUnavailable'), 4000);
+            return;
+        }
+        const unsaved = await sdk.Editing.getUnsavedChangesCount();
+        if (unsaved) {
+            showToast(t('reloadDataUnsaved', unsaved), 5000);
+            return;
+        }
+        hideShiftPanel();
+        setBusy(true);
+        const before = loadedObjectCount();
+        try {
+            if (typeof W.model?.clearAllData === 'function') W.model.clearAllData(W.editingMediator, {});
+            W.controller.reloadData();
+            // Waits for WME to finish loading (bounded).
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            for (let i = 0; i < RELOAD_WAIT_STEPS && W.controller.isMapDataLoading === true; i++) {
+                await new Promise((resolve) => setTimeout(resolve, 500));
+            }
+        } catch (e) {
+            console.error(`[${SCRIPT_ID}] erreur de rechargement`, e);
+            showToast(t('reloadDataFailed', e?.message ?? e), 6000);
+            return;
+        } finally {
+            setBusy(false);
+            scheduleRefresh();
+        }
+        showToast(t('reloadDataDone', before, loadedObjectCount()), 4000);
     }
 
     /**

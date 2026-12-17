@@ -1,13 +1,16 @@
 # Changelog
 
-## Unreleased (since 0.29.2)
+## Since 0.29.2 (version 0.31.0)
 
 ### New
 
 **Koifish**
-- With segment suggestions selected, the fish becomes two koi. It rejects the suggestions shorter than 1 m ("Looks like a bug"), also those already added to the map but not saved, and adds the others to the map with WME's own button.
+- With segment suggestions selected, the fish becomes two koi. It rejects the zero-length suggestions ("Looks like a bug"), also those already added to the map but not saved, and adds the others to the map with WME's own button.
 - The segments added from suggestions get "None" street and city, the Street type, no *unpaved* flag and two-way, then the useless nodes between them are merged and their geometry simplified. Pieces of an existing segment cut by a suggestion keep their name and road type.
-- Open suggestions shorter than 1 m are circled in dashed red.
+- Before adding suggestions to the map, the ends they share are given the same coordinates: otherwise WME failed to connect them and cancelled the whole approval ("Could not find connecting node").
+- The segments added from suggestions are simplified over their whole length (no dogleg to keep).
+- Two buttons appear next to the fish while suggestions are selected: one rejects them all ("There is nothing here"), the other adds to the selection the open suggestions connected to them (visible area, step by step).
+- Open zero-length suggestions are circled in dashed red.
 
 **Direction analysis**
 - A new button lists the segments (selection, otherwise visible ones) whose direction does not match the GPS traces, with a fix button for each. The list is not modal and stays open across a save, without the fixed rows.
@@ -25,6 +28,7 @@
 - The move panel opens above the toolbar when it sits in the lower half of the window.
 - The clone button is always shown; the selection-only buttons (straighten, align, GPS traces, clone) are disabled while nothing is selected.
 - The fish is the script icon. Its tooltip and shortcut label say what it does.
+- The Scripts tab shows whether the script is up to date, with an update button when a newer version is on Greasy Fork.
 
 ### Changes
 - Simplification is gentler: Douglas-Peucker tolerance 1 m -> 0.5 m, doglegs are never simplified (before, those under 5 m from a node were dropped).
@@ -32,6 +36,8 @@
 - A segment over 50 m is only simplified when it loses at least 10 shape points.
 - While edits are in progress, only new segments are simplified. Without a selection nor edits in progress, the visible segments are limited to 20 changed objects, nearest the map center first.
 - Phantom (virtual) nodes are never merged away nor moved.
+- GPS traces alignment: the measured offsets are smoothed, so the noise no longer creates waves; when a straight shift or rotation is enough, the segment keeps its shape.
+- A segment counts as visible when any part of its line crosses the screen, even if none of its points is on it.
 - Dead-end detection only involves routable segments: dangling non-routable paths are ignored and a non-routable segment nearby is not a connection target.
 - The rollback button undoes only Goldfish's own actions, not the editor's.
 - Hourly cap: a segment created by the script counts with the one it comes from, a whole roundabout counts once, and undone edits release their reservation (taken back on redo).
