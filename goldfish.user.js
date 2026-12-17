@@ -284,10 +284,10 @@
             orientationHorizontal: 'Horizontale',
             orientationVertical: 'Verticale',
             settingsIntegration: 'Intégration',
-            raUtilIntegration: 'Utiliser WME RA Util pour les ronds-points s\'il est installé (sa fenêtre se place sous la barre)',
+            raUtilIntegration: 'Intégrer WME RA Util',
             raUtilMissing: 'WME RA Util n\'est pas installé : il permet de déplacer, tourner et redimensionner les ronds-points.',
             companionInstall: 'Installer depuis Greasy Fork',
-            ssUtilIntegration: 'Utiliser WME Segment Shift Utility pour décaler les segments s\'il est installé (sa fenêtre se place sous la barre)',
+            ssUtilIntegration: 'Intégrer WME Segment Shift Utility',
             ssUtilMissing: 'WME Segment Shift Utility n\'est pas installé : il décale des segments ou leurs nœuds sans les déconnecter.',
             ssUtilOnHover: 'Afficher Segment Shift Utility seulement après le survol du poisson',
             raUtilOnHover: 'Afficher RA Util seulement après le survol du poisson',
@@ -471,10 +471,10 @@
             orientationHorizontal: 'Horizontal',
             orientationVertical: 'Vertical',
             settingsIntegration: 'Integration',
-            raUtilIntegration: 'Use WME RA Util for roundabouts when installed (its window sits below the bar)',
+            raUtilIntegration: 'Integrate WME RA Util',
             raUtilMissing: 'WME RA Util is not installed: it moves, rotates and resizes roundabouts.',
             companionInstall: 'Install from Greasy Fork',
-            ssUtilIntegration: 'Use WME Segment Shift Utility to shift segments when installed (its window sits below the bar)',
+            ssUtilIntegration: 'Integrate WME Segment Shift Utility',
             ssUtilMissing: 'WME Segment Shift Utility is not installed: it shifts segments or their nodes without disconnecting them.',
             ssUtilOnHover: 'Show Segment Shift Utility only after hovering the fish',
             raUtilOnHover: 'Show RA Util only after hovering the fish',
@@ -991,8 +991,17 @@
         const groups = [];
         for (const companion of COMPANIONS) {
             companion.options = document.createElement('div');
-            companion.options.append(createPrefCheckbox(companion.key, `${companion.key}Integration`, true),
-                createPrefCheckbox(`${companion.key}OnHover`, `${companion.key}OnHover`, false));
+            const integration = createPrefCheckbox(companion.key, `${companion.key}Integration`, true);
+            const onHover = createPrefCheckbox(`${companion.key}OnHover`, `${companion.key}OnHover`, false);
+            // The hover option only makes sense while the companion is integrated: grey it out otherwise.
+            const syncOnHover = () => {
+                const on = integration.querySelector('input').checked;
+                onHover.querySelector('input').disabled = !on;
+                onHover.style.opacity = on ? '' : '0.5';
+            };
+            integration.querySelector('input').addEventListener('change', syncOnHover);
+            syncOnHover();
+            companion.options.append(integration, onHover);
             companion.notice = document.createElement('div');
             companion.notice.style.margin = '4px 0';
             const link = document.createElement('a');
