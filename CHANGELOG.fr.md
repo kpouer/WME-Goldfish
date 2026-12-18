@@ -91,7 +91,6 @@
 **Raccourcis et interface**
 - Les raccourcis clavier sont configurables dans l'onglet « Scripts » : `1` poisson, `2` redresser, `3` aligner, `4` traces GPS.
 - Un bouton **Redresser** (deuxième bouton après le poisson) ne garde que les deux extrémités des segments sélectionnés.
-- Les suggestions de segments Google ouvertes sur des types de route supérieurs à Rue reçoivent un halo vert.
 - Le halo de version (vert à jour, rouge obsolète avec un bouton de mise à jour, orange version plus récente) est dessiné autour du bord de la barre d'outils. La vérification de version démarre dès le chargement du script.
 
 ### Règles et sécurité
@@ -101,7 +100,6 @@
 
 ### Corrections
 - Raccourcis : les appels asynchrones du SDK sont maintenant attendus. Auparavant `deleteShortcut` était rejeté et les raccourcis n'étaient jamais enregistrés.
-- Les suggestions Google sont lues de façon asynchrone.
 
 ### Interne
 - Les actions sur les attributs (type Rue, non revêtu, double sens) sont déclarées une seule fois dans `ATTRIBUTE_ACTIONS` et parcourues par le plan, la sortie de débogage, le résumé et l'application, si bien qu'en ajouter une est simple.

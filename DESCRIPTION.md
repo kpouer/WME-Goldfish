@@ -110,8 +110,6 @@ Goldfish draws markers on the map and updates them automatically while you edit:
   (saved or unsaved segment), so you can fix that dogleg by hand.
 - **Short suggestions**: open segment suggestions of zero length get a dashed red circle: they must be rejected (WME
   refuses to save them).
-- **Google suggestions**: open segment-creation suggestions from the Google account, for road types above Street, get a
-  green halo (read-only).
 
 ## Safety
 
@@ -270,8 +268,6 @@ Goldfish place des repères sur la carte et les met à jour automatiquement pend
   entourée en violet (segment enregistré ou non), pour corriger ce dogleg à la main.
 - **Suggestions de longueur nulle** : les suggestions de segment ouvertes de longueur nulle sont entourées d'un cercle
   rouge en pointillés : elles doivent être rejetées (WME refuse de les enregistrer).
-- **Suggestions Google** : les suggestions de création de segment ouvertes du compte Google, pour les types de route
-  supérieurs à Street, reçoivent un halo vert (lecture seule).
 
 ## Sécurité
 

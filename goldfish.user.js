@@ -42,15 +42,12 @@
     const HOVER_LAYER_NAME = 'goldfish-hovered-segment';
     const HOVER_NODE_LAYER_NAME = 'goldfish-hovered-node';
     const HOVER_HALO_COLOR = '#ff0000'; // halo of the summary row under the mouse
-    const GOOGLE_SUGGESTION_LAYER_NAME = 'goldfish-google-suggestions';
     const SHORT_SUGGESTION_LAYER_NAME = 'goldfish-short-suggestions'; // open suggestions of zero length
     // Rejection reason of the selected short suggestions: SDK ROAD_EXISTS, shown in WME as "Suggestion is nearly
     // identical to Waze / Looks like a bug" (rejections_menu.reason_6).
     const SHORT_SUGGESTION_REJECT_REASON = 6;
     // Rejection reason of the toolbar "reject" button: SDK ROAD_NOT_EXISTS ("There is nothing here").
     const BUTTON_REJECT_REASON = 0;
-    const GOOGLE_SUGGESTION_COLOR = '#00c853'; // green halo of the Google segment suggestions above Street
-    const GOOGLE_ACCOUNT_PATTERN = /google/i;   // author account of the suggestions to highlight
     const DEFAULT_HALO_COLOR = '#00c853'; // green halo of the segments the summary plans to modify
     const NEAR_DISTANCE_M = 5;    // an unconnected node is only reported if a segment is closer than this
     // Road types (WME ids) whose unconnected nodes are reported at any distance: Primary Street, Freeway,
@@ -68,8 +65,6 @@
     // (alignSuggestionEnds): otherwise WME's approval fails ("Could not find connecting node between segment ...").
     const SUGGESTION_END_MISMATCH_M = 0.001;
     const REFRESH_DELAY_MS = 250;  // refresh debounce
-    // Road types (WME ids) above Street: Primary Street, Freeway, Ramp, Major Highway, Minor Highway.
-    const ABOVE_STREET_ROAD_TYPES = new Set([2, 3, 4, 6, 7]);
     const EARTH_RADIUS_M = 6371008.8;
     const RELOAD_WAIT_STEPS = 60; // reload button: at most 60 x 500 ms waiting for WME to load the data
     const ROLLBACK_MAX_UNDOS = 10000; // rollback: upper bound on WME undo calls (never loops forever)
@@ -216,8 +211,6 @@
     let unconnectedNodes = [];
     /** Segment ends closer than CLOSE_SHAPE_M to the next shape point: [{ segmentId, end, coordinates }] */
     let closeShapeEnds = [];
-    /** Open segment-creation suggestions from a Google account, above Street: [{ id, roadType, geometry }] */
-    let googleSuggestions = [];
 
     // ---------------------------------------------------------------- init
 
@@ -664,20 +657,6 @@
         trackUndoStack();
         detectLang();
         await refreshUserInfo();
-        // Added first so that the other highlights are drawn above it.
-        await sdk.Map.addLayer({
-            layerName: GOOGLE_SUGGESTION_LAYER_NAME,
-            styleRules: [{
-                style: {
-                    strokeColor: GOOGLE_SUGGESTION_COLOR,
-                    strokeOpacity: 0.6,
-                    strokeWidth: 14,
-                    strokeLinecap: 'round',
-                    fillOpacity: 0,
-                    pointRadius: 0,
-                },
-            }],
-        });
         // Added before the circles so that the red circles are drawn above the halo.
         await addHaloLayer();
         await addHoverLayer();
@@ -1442,50 +1421,7 @@
         return [(lon1 + lon2) / 2, (lat1 + lat2) / 2];
     }
 
-    /**
-     * Open segment-creation suggestions whose author account contains "Google" and whose road type is
-     * above Street (read-only). The SDK SegmentSuggestion has neither the road type nor the author:
-     * both are read from the WME model (`roadType`, `updatedBy` user id -> `userName`).
-     */
-    async function findGoogleSuggestions() {
-        let suggestions;
-        try {
-            suggestions = await sdk.DataModel.SegmentSuggestions.getAll();
-        } catch (e) {
-            return [];
-        }
-        if (!Array.isArray(suggestions)) return [];
-        const result = [];
-        for (const suggestion of suggestions) {
-            if (suggestion.status !== 'OPEN' || suggestion.segmentId != null || koiRejected.has(suggestion.id)) continue;
-            let attributes;
-            let userName;
-            try {
-                attributes = pageWindow.W.model.segmentSuggestions.getObjectById(suggestion.id)?.attributes;
-                userName = pageWindow.W.model.users.getObjectById(attributes?.updatedBy ?? attributes?.createdBy)?.attributes?.userName;
-            } catch (e) {
-                continue;
-            }
-            if (!attributes || !ABOVE_STREET_ROAD_TYPES.has(attributes.roadType)) continue;
-            if (!GOOGLE_ACCOUNT_PATTERN.test(userName ?? '')) continue;
-            result.push({ id: suggestion.id, roadType: attributes.roadType, geometry: suggestion.geometry });
-        }
-        return result;
-    }
-
     async function drawHighlights() {
-        await sdk.Map.removeAllFeaturesFromLayer({ layerName: GOOGLE_SUGGESTION_LAYER_NAME });
-        if (googleSuggestions.length) {
-            await sdk.Map.addFeaturesToLayer({
-                layerName: GOOGLE_SUGGESTION_LAYER_NAME,
-                features: googleSuggestions.map(({ id, roadType, geometry }) => ({
-                    type: 'Feature',
-                    id: `goldfish-suggestion-${id}`,
-                    geometry,
-                    properties: { suggestionId: id, roadType },
-                })),
-            });
-        }
         await sdk.Map.removeAllFeaturesFromLayer({ layerName: SHORT_SUGGESTION_LAYER_NAME });
         if (shortSuggestions.length) {
             await sdk.Map.addFeaturesToLayer({
@@ -6551,7 +6487,6 @@
                 shortSegments = await findShortSegments();
                 unconnectedNodes = await findUnconnectedNodes();
                 closeShapeEnds = await findCloseShapeEnds();
-                googleSuggestions = await findGoogleSuggestions();
                 shortSuggestions = await findShortSuggestions();
                 await drawHighlights();
                 updateToolbar();

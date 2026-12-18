@@ -75,7 +75,6 @@
 **Shortcuts and interface**
 - Keyboard shortcuts are configurable in the "Scripts" tab: `1` fish, `2` straighten, `3` align, `4` GPS traces.
 - A **Straighten** button (second button after the fish) keeps only the two end points of the selected segments.
-- Open Google segment suggestions on road types above Street get a green halo.
 - The version halo (green up to date, red outdated with an update button, orange newer version) is drawn around the toolbar border. The version check starts as soon as the script loads.
 
 ### Rules and safety
@@ -85,7 +84,6 @@
 
 ### Fixes
 - Shortcuts: asynchronous SDK calls are now awaited. Previously `deleteShortcut` was rejected and shortcuts were never registered.
-- Google suggestions are read asynchronously.
 
 ### Internal
 - Attribute actions (Street type, unpaved, two-way) are declared once in `ATTRIBUTE_ACTIONS` and walked by the plan, the debug output, the summary and the apply step, so adding one is simple.

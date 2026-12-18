@@ -16,7 +16,6 @@ Layers are added to the map to spot problems. Detection updates automatically wh
 | Unconnected nodes | Dangling node (on a new or existing segment) with another segment closer than 5 m (at any distance for Primary Street, Minor/Major Highway, Freeway and Ramp). Non-routable paths (trail, pedestrian boardwalk, stairway, railroad, runway) are ignored unless enabled in the settings. | A marker on the node. |
 | Shape point too close to a node | Segment (saved or not, roundabouts excluded) whose end lies less than 1 m from the next shape point: a dogleg to fix by hand (the simplification never removes it). | Purple circle at that end. |
 | Short suggestions | Open segment suggestions of zero length (any author), to be rejected rather than added (WME refuses to save them). | Dashed red circle at the midpoint. |
-| Google segment suggestions | Open segment-creation suggestions whose author account contains "Google", with a road type above Street (Primary Street, Minor/Major Highway, Freeway, Ramp). Read only. | Green halo along the suggestion. |
 
 ### 2. The toolbar
 
