@@ -1219,7 +1219,7 @@
             // Compact text: the sidebar is narrow (headings follow the pane size).
             tabPane.style.fontSize = '12px';
             const title = document.createElement('h4');
-            title.textContent = `${SCRIPT_NAME} v${SCRIPT_VERSION}`;
+            title.textContent = SCRIPT_NAME;
             tabVersionText = document.createElement('div');
             tabVersionText.style.margin = '4px 0';
             tabUpdateButton = document.createElement('button');
