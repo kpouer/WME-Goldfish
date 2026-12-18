@@ -131,10 +131,10 @@
     const PREFS_KEY = `${SCRIPT_ID}-prefs`;
     const QUOTA_KEY = `${SCRIPT_ID}-quota`;
     const QUOTA_WINDOW_MS = 60 * 60 * 1000;  // one-hour sliding window
-    const QUOTA_DISPLAY_MS = 30 * 1000;      // display refresh (edits leave the window)
+    const PENDING_HEARTBEAT_MS = 30 * 1000;  // heartbeat of this tab's pending reservations
     // Pending reservations of every open tab, shared so that two tabs cannot each reserve up to the cap.
     const PENDING_KEY = `${SCRIPT_ID}-pending`;
-    // A tab renews its entry every QUOTA_DISPLAY_MS; past this age (tab closed or crashed) the entry is ignored.
+    // A tab renews its entry every PENDING_HEARTBEAT_MS; past this age (tab closed or crashed) the entry is ignored.
     const PENDING_STALE_MS = 3 * 60 * 1000;
     /** Id of this tab in the shared pending reservations. */
     const TAB_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -187,7 +187,6 @@
     let refreshTimer = null;
     let refreshing = false;
     let refreshAgain = false;
-    let quotaLabel;
     /** Current country: { key, label, name } (UNKNOWN_COUNTRY if unknown). */
     let currentCountry = UNKNOWN_COUNTRY;
     /** Unsaved scripted edits: country key -> Set of object keys (an object counts once). */
@@ -415,8 +414,6 @@
             appliedStopped: (n) => `Goldfish : interrompu, plafond horaire atteint (${n} changement(s) appliqué(s))`,
             close: 'Fermer',
             whatsNewTitle: (version) => `Goldfish ${version} : nouveautés`,
-            quotaTitle: (name, used, limit, pending) => `${name} : ${used}/${limit} éditions scriptées sur la dernière heure (+ ${pending} en attente d'enregistrement)`,
-            quotaCountry: (name) => `Pays : ${name} (pas de plafond d'éditions scriptées)`,
             quotaReached: (name, limit) => `Goldfish : plafond de ${limit} éditions scriptées par heure atteint (${name}), actions interrompues`,
         },
         en: {
@@ -607,8 +604,6 @@
             appliedStopped: (n) => `Goldfish: stopped, hourly limit reached (${n} change(s) applied)`,
             close: 'Close',
             whatsNewTitle: (version) => `Goldfish ${version}: what's new`,
-            quotaTitle: (name, used, limit, pending) => `${name}: ${used}/${limit} scripted edits in the last hour (+ ${pending} pending save)`,
-            quotaCountry: (name) => `Country: ${name} (no scripted-edit limit)`,
             quotaReached: (name, limit) => `Goldfish: hourly limit of ${limit} scripted edits reached (${name}), actions stopped`,
         },
     };
@@ -780,12 +775,9 @@
             requestAnimationFrame(followCompanions);
         };
         requestAnimationFrame(followCompanions);
-        // Display only: old edits leave the one-hour window, or another tab saved them.
         setInterval(() => {
             publishPending(); // heartbeat: keeps this tab's reservations alive for the other tabs
-            updateQuotaLabel();
-        }, QUOTA_DISPLAY_MS);
-        window.addEventListener('storage', (e) => (e.key === QUOTA_KEY || e.key === PENDING_KEY) && updateQuotaLabel());
+        }, PENDING_HEARTBEAT_MS);
         // Tab closed: its reservations will never be saved, release them for the other tabs.
         window.addEventListener('pagehide', () => {
             pendingEdits.clear();
@@ -1887,7 +1879,6 @@
             } else set?.delete(key);
         }
         publishPending();
-        updateQuotaLabel();
     }
 
     function reserveEdits(keys) {
@@ -1899,7 +1890,6 @@
         if (Number.isFinite(limit) && used + fresh.length > limit) {
             quotaBlocked = true;
             showToast(t('quotaReached', currentCountry.name, limit), 6000);
-            updateQuotaLabel();
             return false;
         }
         for (const k of fresh) {
@@ -1908,7 +1898,6 @@
         }
         pendingEdits.set(currentCountry.key, pending);
         publishPending();
-        updateQuotaLabel();
         return true;
     }
 
@@ -1918,7 +1907,6 @@
         if (pendingEdits.size === 0) return;
         pendingEdits.clear();
         publishPending();
-        updateQuotaLabel();
     }
 
     /** Pending edits go into the log only on save (the charter counts them at that point). */
@@ -1934,27 +1922,6 @@
         pendingEdits.clear();
         saveQuota(data);
         publishPending();
-        updateQuotaLabel();
-    }
-
-    /** Current country and last-hour counter in the toolbar (counter only if the country has a cap). */
-    function updateQuotaLabel() {
-        if (!quotaLabel) return;
-        const limit = limitFor(currentCountry);
-        if (!Number.isFinite(limit)) {
-            quotaLabel.textContent = `${currentCountry.label} ∞`;
-            quotaLabel.style.color = 'var(--gf-muted)';
-            quotaLabel.title = t('quotaCountry', currentCountry.name);
-            return;
-        }
-        const pending = pendingCount(currentCountry.key);
-        // The displayed counter only includes saved edits; pending reservations still
-        // count toward the cap (reserveEdits) and are shown in the tooltip.
-        const used = committedCount(currentCountry.key);
-        quotaLabel.textContent = `${currentCountry.label} ${used}/${limit}`;
-        const total = used + pending;
-        quotaLabel.style.color = total >= limit ? 'var(--gf-danger)' : total >= limit * 0.8 ? 'var(--gf-warn)' : 'var(--gf-note)';
-        quotaLabel.title = t('quotaTitle', currentCountry.name, used, limit, pending);
     }
 
     // ----------------------------------------------------------- toolbar
@@ -2072,9 +2039,6 @@
     background: #c2185b; color: #fff; font: bold 11px/18px sans-serif; text-align: center;
 }
 #${SCRIPT_ID}-toolbar .gf-count:empty { display: none; }
-#${SCRIPT_ID}-toolbar .gf-quota {
-    padding: 1px 6px; border-radius: 9px; background: var(--gf-chip-bg); font: 11px sans-serif; white-space: nowrap;
-}
 #${SCRIPT_ID}-toolbar .gf-loaded:empty { display: none; }
 #${SCRIPT_ID}-toolbar .gf-loaded { margin-left: 3px; font: 11px sans-serif; white-space: nowrap; opacity: 0.8; }
 #${SCRIPT_ID}-toolbar.gf-vertical .gf-loaded { display: none; }
@@ -2279,9 +2243,7 @@
         fishIcon.alt = 'Goldfish';
         countLabel = document.createElement('span');
         countLabel.className = 'gf-count';
-        quotaLabel = document.createElement('span');
-        quotaLabel.className = 'gf-quota';
-        cleanButton.append(fishIcon, countLabel, quotaLabel);
+        cleanButton.append(fishIcon, countLabel);
 
         // Shown only when Greasy Fork has a newer version (class gf-version-outdated).
         updateButton = toolbarButton('update', 'gf-update');
@@ -2676,7 +2638,6 @@
         } finally {
             runLog = null;
             cleanRunning = false;
-            updateQuotaLabel();
         }
         const failed = ids.filter((id) => !rejected.includes(id));
         if (failed.length) console.warn(`[${SCRIPT_ID}] suggestions toujours ouvertes après le rejet : [${failed.join(', ')}]`);
@@ -3101,7 +3062,6 @@
         } finally {
             runLog = null;
             cleanRunning = false;
-            updateQuotaLabel();
         }
     }
 
@@ -3334,7 +3294,6 @@
         if (optionLabels.geometry) optionLabels.geometry.textContent = actionLabel('geometry');
         if (optionRows.geometry) optionRows.geometry.title = actionTooltip('geometry');
         if (actionButtons.geometry) actionButtons.geometry.title = actionTooltip('geometry');
-        updateQuotaLabel();
         updateLoadedLabel();
     }
 
@@ -5079,7 +5038,6 @@
         } finally {
             runLog = null;
             cleanRunning = false;
-            updateQuotaLabel();
         }
     }
 
@@ -5668,7 +5626,6 @@
     async function buildPlan(actions, options = {}, excluded = new Set(), excludedNodes = new Set()) {
         await refreshCountry();
         await primeJunctionKeys();
-        updateQuotaLabel();
         const checked = (key) => actions.has(key);
         const plan = {
             keys: actions,
@@ -6028,7 +5985,6 @@
         }
         quotaBlocked = false;
         cleanRunning = true;
-        updateQuotaLabel();
         runLog = new Map();
         // A merge replaces segments by new ones (new ids): remember the selection to restore it after the run.
         const selectedBefore = await selectedSegmentIds();
