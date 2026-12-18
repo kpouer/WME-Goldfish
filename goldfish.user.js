@@ -67,7 +67,6 @@
     // (alignSuggestionEnds): otherwise WME's approval fails ("Could not find connecting node between segment ...").
     const SUGGESTION_END_MISMATCH_M = 0.001;
     const REFRESH_DELAY_MS = 250;  // refresh debounce
-    const STREET_ROAD_TYPE = 1;    // WME id of the "Street" road type
     // Road types (WME ids) above Street: Primary Street, Freeway, Ramp, Major Highway, Minor Highway.
     const ABOVE_STREET_ROAD_TYPES = new Set([2, 3, 4, 6, 7]);
     const EARTH_RADIUS_M = 6371008.8;
@@ -236,7 +235,7 @@
             collapse: 'Réduire la barre',
             expand: 'Afficher toutes les actions',
             cleanTitle: 'Clean : fusionne les nœuds inutiles puis simplifie la géométrie (résumé, puis application)',
-            koiTitle: () => `Koifish : rejette les suggestions sélectionnées de longueur nulle (« Looks like a bug ») et ajoute les autres à la carte (type Rue, rue et ville « Aucune », non revêtu retiré, double sens, puis fusion des nœuds inutiles et simplification)`,
+            koiTitle: () => `Koifish : rejette les suggestions sélectionnées de longueur nulle (« Looks like a bug ») et ajoute les autres à la carte (puis fusion des nœuds inutiles et simplification)`,
             cleanTitleCount: (n) => `Clean : fusionne les nœuds inutiles puis simplifie la géométrie (résumé, puis application ; ${n} segment${n > 1 ? 's' : ''} de longueur nulle)`,
             planTitle: 'Goldfish : changements prévus',
             planNone: 'Aucun changement à faire',
@@ -259,10 +258,6 @@
             savedNoName: '(sans nom)',
             savedSelect: 'Cliquer pour centrer la carte sur ce segment et le sélectionner',
             change: {
-                clean: (before) => `Rue et ville : ${before} → Aucune / Aucune`,
-                roadType: (before, after) => `Type : ${before} → ${after}`,
-                unpaved: () => 'Non bitumé : oui → non',
-                twoWay: () => 'Sens : sens unique → double sens',
                 merge: (other, nodeId) => `Fusionné avec le segment ${other} (nœud ${nodeId} supprimé)`,
                 geometry: (before, after) => `Points de géométrie : ${before} → ${after}`,
                 straighten: (before, after) => `Rendu rectiligne : ${before} → ${after} points`,
@@ -424,7 +419,7 @@
             collapse: 'Collapse the bar',
             expand: 'Show all actions',
             cleanTitle: 'Clean: merges useless nodes then simplifies geometry (summary, then apply)',
-            koiTitle: () => `Koifish: rejects the selected suggestions of zero length ("Looks like a bug") and adds the others to the map (Street type, "None" street and city, unpaved removed, two-way, then useless nodes merged and geometry simplified)`,
+            koiTitle: () => `Koifish: rejects the selected suggestions of zero length ("Looks like a bug") and adds the others to the map (then useless nodes merged and geometry simplified)`,
             cleanTitleCount: (n) => `Clean: merges useless nodes then simplifies geometry (summary, then apply; ${n} segment${n > 1 ? 's' : ''} of zero length)`,
             planTitle: 'Goldfish: planned changes',
             planNone: 'Nothing to change',
@@ -447,10 +442,6 @@
             savedNoName: '(no name)',
             savedSelect: 'Click to center the map on this segment and select it',
             change: {
-                clean: (before) => `Street and city: ${before} → None / None`,
-                roadType: (before, after) => `Type: ${before} → ${after}`,
-                unpaved: () => 'Unpaved: yes → no',
-                twoWay: () => 'Direction: one-way → two-way',
                 merge: (other, nodeId) => `Merged with segment ${other} (node ${nodeId} removed)`,
                 geometry: (before, after) => `Geometry points: ${before} → ${after}`,
                 straighten: (before, after) => `Straightened: ${before} → ${after} points`,
@@ -1686,8 +1677,6 @@
     /** SDK permissions required to merge a segment (its geometry changes and the original segment disappears). */
     const MERGE_PERMISSIONS = ['EDIT_GEOMETRY', 'DELETE'];
     const DIRECTION_PERMISSIONS = ['EDIT_DIRECTIONS'];
-    /** SDK permissions required to put a saved unnamed segment on "None" street and "None" city. */
-    const ADDRESS_PERMISSIONS = ['EDIT_PROPERTIES', 'EDIT_EMPTY_STREET'];
 
     /** Reason of the last refusal by canModify (for logs). */
     let lastRefusal = '';
@@ -2877,10 +2866,10 @@
 
     /**
      * Among the segments `created` by "Add to map", those of the suggestions themselves. The approval may cut an
-     * existing segment where the suggestion joins it (intersection): its pieces are new segments too, but they keep
-     * the old segment's name and road type, which must never be reset. A piece is a created segment that carries a
-     * street (a suggestion's segment has none), or whose points all lie within PIECE_TOLERANCE_M of a segment that
-     * disappeared during the approval (`beforeSegments`: id -> segment before the click, `after`: segments after).
+     * existing segment where the suggestion joins it (intersection): its pieces are new segments too, which must be
+     * left as they are (never merged nor simplified by the koi). A piece is a created segment whose points all lie
+     * within PIECE_TOLERANCE_M of a segment that disappeared during the approval (`beforeSegments`: id -> segment
+     * before the click, `after`: segments after).
      */
     function suggestionSegments(created, after, beforeSegments) {
         const PIECE_TOLERANCE_M = 0.5;
@@ -2891,8 +2880,8 @@
             const seg = now.get(id);
             const coords = seg?.geometry?.coordinates ?? [];
             const source = removed.find((old) => coords.length && coords.every((p) => distanceToLine(p, old.geometry.coordinates) <= PIECE_TOLERANCE_M));
-            if (seg?.primaryStreetId != null || source) {
-                console.log(`[${SCRIPT_ID}] koifish: segment ${id} left as is (${source ? `piece of segment ${source.id}` : 'has a street'}, cut by the approval)`);
+            if (source) {
+                console.log(`[${SCRIPT_ID}] koifish: segment ${id} left as is (piece of segment ${source.id}, cut by the approval)`);
                 continue;
             }
             kept.push(id);
@@ -2901,11 +2890,11 @@
     }
 
     /**
-     * Cleans the segments `ids` (unsaved, created by "Add to map" from the suggestions, never the pieces of a cut
-     * existing segment): "None" street and "None" city (`cleanNewSegments`, the approval leaves them unnamed), road
-     * type Street, no "unpaved" flag and two-way (`applyAttributeAction`), each write reserved and logged. Then the
-     * geometry step on them only (`buildPlan` with `targets`, `simplifyGeometry`): merges of the useless nodes joining
-     * two of them, then simplification of those segments and of the merge results. No summary, like the rest of the koi.
+     * Cleans the geometry of the segments `ids` (unsaved, created by "Add to map" from the suggestions, never the
+     * pieces of a cut existing segment). Their name, direction, road type and "unpaved" flag are kept as the approval
+     * set them. Geometry step on them only (`buildPlan` with `targets`, `simplifyGeometry`): merges of the useless
+     * nodes joining two of them, then simplification of those segments and of the merge results. No summary, like the
+     * rest of the koi.
      */
     async function cleanSuggestionSegments(ids) {
         await refreshCountry();
@@ -2913,15 +2902,8 @@
         cleanRunning = true;
         runLog = new Map();
         try {
-            await cleanNewSegments({ ids });
-            for (const key of ['roadType', 'unpaved', 'twoWay']) {
-                if (quotaBlocked) break;
-                await applyAttributeAction(key, { ids });
-            }
-            if (!quotaBlocked) {
-                const plan = await buildPlan(new Set(['geometry']), { targets: ids });
-                if (plan.steps.has('merge') || plan.steps.has('geometry')) await simplifyGeometry(plan);
-            }
+            const plan = await buildPlan(new Set(['geometry']), { targets: ids });
+            if (plan.steps.has('merge') || plan.steps.has('geometry')) await simplifyGeometry(plan);
         } finally {
             runLog = null;
             cleanRunning = false;
@@ -3697,199 +3679,6 @@
         showPanel(t('planTitle'), rows, t('planNone'), notes, buttons, null, onExclude, plan.steps.get('merge')?.nodes ?? [], onExcludeNode);
         // Segments that may be modified: highlighted on the map while the summary is open.
         drawHalo(rows.map((row) => row.id));
-    }
-
-    // ------------------------------------------------------------ clean
-
-    /**
-     * True when the segment really is on "None" street and "None" city: it has a street (`primaryStreetId`) and its
-     * address has an empty street and an empty city. An unnamed segment (no street at all, e.g. created by "Add to
-     * map") is not, even though the SDK address of such a segment may read as empty: it must be cleaned.
-     */
-    function isEmptyAddress(address, segment) {
-        if (segment?.primaryStreetId == null) return false;
-        const street = address?.street;
-        const city = address?.city;
-        return Boolean(street && city && (street.isEmpty || !street.name) && (city.isEmpty || !city.name));
-    }
-
-    /**
-     * True when the unsaved segment `segment` must be set to "None" street and "None" city: it is unnamed (no
-     * `primaryStreetId`; its address may not even be readable), or its readable address is not empty. A named segment
-     * whose address cannot be read is left alone.
-     */
-    function needsNoneAddress(address, segment) {
-        if (!segment) return false;
-        if (segment.primaryStreetId == null) return true;
-        return Boolean(address) && !isEmptyAddress(address, segment);
-    }
-
-    /** Address of a segment, or null if it cannot be read. */
-    async function readAddress(segmentId) {
-        try {
-            return await sdk.DataModel.Segments.getAddress({ segmentId });
-        } catch (e) {
-            return null;
-        }
-    }
-
-    /**
-     * Id of the "None" street (empty street of the empty city) for the country and state of the segment (top country
-     * and top state otherwise), created when missing. `Segments.updateAddress` only takes street ids
-     * (`primaryStreetId`, `alternateStreetIds`): names (`streetName`, `cityName`) are rejected ("Attributes to update
-     * not provided", checked in WME). The empty city and street exist in WME (`isEmpty`, name '').
-     */
-    async function noneStreetId(address) {
-        const { Cities, Countries, States, Streets } = sdk.DataModel;
-        const countryId = address?.country?.id ?? (await Countries.getTopCountry())?.id;
-        if (countryId == null) throw new Error('unknown country');
-        let stateId = address?.state?.id ?? address?.city?.stateId;
-        if (stateId == null) {
-            try {
-                stateId = (await States.getTopState())?.id;
-            } catch (e) { /* no top state: the country's default one */ }
-        }
-        const find = async (fn) => {
-            try {
-                return (await fn()) ?? null;
-            } catch (e) {
-                return null;
-            }
-        };
-        let city = null;
-        if (stateId != null) city = await find(() => Cities.getCity({ cityName: '', countryId, stateId }));
-        city ??= await find(() => Cities.getCity({ cityName: '', countryId }));
-        city ??= (await Cities.getAll()).find((c) => c.isEmpty && c.countryId === countryId && (stateId == null || c.stateId === stateId)) ?? null;
-        if (!city) {
-            const data = { cityName: '', countryId };
-            if (stateId != null) data.stateId = stateId;
-            city = await Cities.addCity(data);
-        }
-        if (city?.id == null) throw new Error('"None" city not found');
-        let street = await find(() => Streets.getStreet({ streetName: '', cityId: city.id }));
-        street ??= (await Streets.getAll()).find((st) => st.isEmpty && st.cityId === city.id) ?? null;
-        street ??= await Streets.addStreet({ streetName: '', cityId: city.id });
-        if (street?.id == null) throw new Error('"None" street not found');
-        return street.id;
-    }
-
-    /**
-     * Why the saved segment `segment` may not be put on "None" (English, for the console), or null. Only an unnamed
-     * segment (no `primaryStreetId`): the name of a saved road is never erased (charter). Rights: ADDRESS_PERMISSIONS.
-     */
-    async function savedCleanRefusal(segment) {
-        if (!segment) return 'unknown segment';
-        if (segment.primaryStreetId != null) return 'saved segment with a street (its name is never erased)';
-        if (!(await canModify(segment, ADDRESS_PERMISSIONS))) return `not allowed (${lastRefusal})`;
-        return null;
-    }
-
-    /** Saved unnamed segments the clean step may put on "None": the selection, otherwise the visible segments. */
-    async function savedUnnamedTargets() {
-        const selected = await selectedSegmentIds();
-        const candidates = selected.length
-            ? (await Promise.all(selected.map(segmentById))).filter(Boolean)
-            : [...(await getVisibleSegments()).values()];
-        const targets = [];
-        for (const s of candidates) {
-            if (s.id >= 0 && !(await savedCleanRefusal(s))) targets.push(s);
-        }
-        return targets;
-    }
-
-    async function cleanNewSegments({ ids }) {
-        // Planned segments: unsaved ones, and saved unnamed ones (an existing name and city are never erased).
-        const targets = ids;
-        let cleaned = 0;
-        for (const id of targets) {
-            try {
-                const address = await readAddress(id);
-                const segment = await segmentById(id);
-                if (id >= 0) {
-                    const why = await savedCleanRefusal(segment);
-                    if (why) {
-                        console.log(`[${SCRIPT_ID}] segment ${id} non nettoyé : ${why}`);
-                        continue;
-                    }
-                }
-                if (!needsNoneAddress(address, segment)) continue;
-                if (!reserveEdits([editKey(id)])) break;
-                await sdk.DataModel.Segments.updateAddress({ segmentId: id, primaryStreetId: await noneStreetId(address) });
-                // Never count a success without checking it: re-read the address.
-                if (!isEmptyAddress(await readAddress(id), await segmentById(id))) {
-                    console.warn(`[${SCRIPT_ID}] segment ${id} : rue ou ville toujours présente après la mise à « Aucune »`);
-                    continue;
-                }
-                logChange('clean', [id]);
-                cleaned++;
-            } catch (e) {
-                console.warn(`[${SCRIPT_ID}] nettoyage impossible du segment ${id}`, e);
-            }
-        }
-        console.log(`[${SCRIPT_ID}] ${cleaned}/${targets.length} segment(s) nettoyé(s)`);
-    }
-
-    /**
-     * Attribute actions, on unsaved segments only (an existing segment is never modified by them), applied in
-     * this order. Each one is described once and used everywhere:
-     * - `needs(seg)`: the segment must change (plan, debug explanation and re-check before writing);
-     * - `simulate(seg)`: its attributes after the write, for the simulated copies read by the later steps;
-     * - `write(segmentId)`: the SDK call;
-     * - `describe(change, seg, typeName)`: the summary text (`change` = the translated `change` messages);
-     * - `changed(seg)` / `untouched`: the debug explanation (English, console only).
-     */
-    const ATTRIBUTE_ACTIONS = {
-        roadType: {
-            needs: (s) => s.roadType !== STREET_ROAD_TYPE,
-            simulate: () => ({ roadType: STREET_ROAD_TYPE }),
-            write: (segmentId) => sdk.DataModel.Segments.updateSegment({ segmentId, roadType: STREET_ROAD_TYPE }),
-            describe: (change, s, typeName) => change.roadType(typeName(s?.roadType), typeName(STREET_ROAD_TYPE)),
-            changed: (s) => `road type ${s.roadType} -> Street (${STREET_ROAD_TYPE})`,
-            untouched: 'already Street',
-        },
-        unpaved: {
-            needs: (s) => Boolean(s.flagAttributes?.unpaved),
-            simulate: (s) => ({ flagAttributes: { ...s.flagAttributes, unpaved: false } }),
-            write: (segmentId) => sdk.DataModel.Segments.updateSegment({ segmentId, flagAttributes: { unpaved: false } }),
-            describe: (change) => change.unpaved(),
-            changed: () => '"unpaved" flag removed',
-            untouched: 'not flagged unpaved',
-        },
-        twoWay: {
-            needs: (s) => !s.isTwoWay,
-            simulate: () => ({ isTwoWay: true }),
-            write: (segmentId) => sdk.DataModel.Segments.updateSegment({ segmentId, direction: 'TWO_WAY' }),
-            describe: (change) => change.twoWay(),
-            changed: () => 'set to two-way',
-            untouched: 'already two-way',
-        },
-    };
-
-    /** True if `key` is one of the ATTRIBUTE_ACTIONS. */
-    function isAttributeAction(key) {
-        return Object.hasOwn(ATTRIBUTE_ACTIONS, key);
-    }
-
-    /** Applies the attribute action `key` to its planned unsaved segments, each one re-checked before writing. */
-    async function applyAttributeAction(key, { ids }) {
-        const action = ATTRIBUTE_ACTIONS[key];
-        const targets = ids.filter((id) => id < 0);
-        let done = 0;
-        for (const id of targets) {
-            if (quotaBlocked) break;
-            try {
-                const segment = await segmentById(id);
-                // updateSegment fails (InvalidStateError) when nothing changes: avoid it.
-                if (!segment || !action.needs(segment)) continue;
-                if (!reserveEdits([editKey(id)])) break;
-                await action.write(id);
-                logChange(key, [id]);
-                done++;
-            } catch (e) {
-                console.warn(`[${SCRIPT_ID}] ${key}: segment ${id} could not be updated`, e);
-            }
-        }
-        console.log(`[${SCRIPT_ID}] ${key}: ${done}/${targets.length} segment(s) updated`);
     }
 
     /**
@@ -5645,8 +5434,7 @@
 
     /**
      * Dry run of the checked actions. Returns { countryKey, unsavedCount, steps, estimate } where `steps` maps
-     * a category to { ids, extra }. Later steps see the attribute changes of the earlier ones (simulated copies),
-     * so that the merges planned after a clean are the ones that will really happen.
+     * a category to { ids, extra }. Later steps read simulated copies (`sim`) carrying the earlier steps' changes.
      */
     async function buildPlan(actions, options = {}, excluded = new Set(), excludedNodes = new Set()) {
         await refreshCountry();
@@ -5667,34 +5455,9 @@
         const add = (kind, ids, extra = 0) => { if (ids.length) plan.steps.set(kind, { ids, extra }); };
         const all = await sdk.DataModel.Segments.getAll();
         const sim = new Map(all.map((s) => [s.id, s]));
-        const patch = (id, change) => sim.set(id, { ...sim.get(id), ...change });
 
         // Segments the user removed from the summary (cross): skipped by every step.
         const deleted = new Set(excluded);
-        const unsaved = () => all.filter((s) => s.id < 0 && !deleted.has(s.id)).map((s) => sim.get(s.id));
-        if (checked('clean')) {
-            // Segments whose street or city is not "None" yet. The simulated copies all get the same street id
-            // (that of a segment already on "None", if any), so the merges planned after the clean see them as equal.
-            const ids = [];
-            let emptyId = null;
-            for (const s of unsaved()) {
-                const address = await readAddress(s.id);
-                if (needsNoneAddress(address, s)) ids.push(s.id);
-                else if (address && isEmptyAddress(address, s)) emptyId ??= s.primaryStreetId;
-            }
-            // Saved unnamed segments (no street at all: no name is erased) of the selection, otherwise visible.
-            for (const s of await savedUnnamedTargets()) {
-                if (!deleted.has(s.id)) ids.push(s.id);
-            }
-            for (const id of ids) patch(id, { primaryStreetId: emptyId ?? 'goldfish-none' });
-            add('clean', ids);
-        }
-        for (const [key, action] of Object.entries(ATTRIBUTE_ACTIONS)) {
-            if (!checked(key)) continue;
-            const ids = unsaved().filter(action.needs).map((s) => s.id);
-            for (const id of ids) patch(id, action.simulate(sim.get(id)));
-            add(key, ids);
-        }
         if (checked('geometry')) {
             // Saved segments are limited to those visible on screen (even when selected); unsaved ones are not.
             // Saved segments: lock level and editing rights (zone) checked, so that nothing outside them is offered.
@@ -5860,29 +5623,9 @@
             const seg = sim.get(id);
             const log = (action, text) => console.log(`${tag} segment ${id} / ${action}: ${text}`);
             if (!seg) { log('*', 'unknown to the simulation (not loaded?)'); continue; }
-            const saved = id >= 0;
             const wasDeleted = deleted.has(id);
             for (const action of actions) {
                 if (wasDeleted) { log(action, 'ignored: removed from the summary'); continue; }
-                if (action === 'clean' || isAttributeAction(action)) {
-                    if (saved && action === 'clean') {
-                        const why = await savedCleanRefusal(seg);
-                        log(action, why ? `untouched: ${why}` : 'set to "None": saved unnamed segment (no primaryStreetId)');
-                        continue;
-                    }
-                    if (saved) { log(action, 'untouched: saved segment (this action only edits unsaved ones)'); continue; }
-                    if (action === 'clean') {
-                        const address = await readAddress(id);
-                        if (seg?.primaryStreetId == null) log(action, `set to "None": unnamed segment (no primaryStreetId, address ${address ? 'readable' : 'unreadable'})`);
-                        else if (!address) log(action, 'untouched: address cannot be read');
-                        else if (isEmptyAddress(address, seg)) log(action, 'untouched: already "None" street and "None" city');
-                        else log(action, `set to "None": primaryStreetId ${seg?.primaryStreetId}, current street "${address.street?.name ?? ''}", city "${address.city?.name ?? ''}"`);
-                    } else {
-                        const { needs, changed, untouched } = ATTRIBUTE_ACTIONS[action];
-                        log(action, needs(seg) ? `changed: ${changed(seg)}` : `untouched: ${untouched}`);
-                    }
-                    continue;
-                }
                 if (action === 'align') continue; // explained for the whole chain above
                 if (action === 'straighten') {
                     const why = await straightenRefusal(seg, visible);
@@ -5968,15 +5711,6 @@
         return m < 10 ? `${m.toFixed(1)} m` : `${Math.round(m)} m`;
     }
 
-    /** Localized road type names (id -> name), from the SDK; the id itself when unknown. */
-    async function roadTypeNames() {
-        const names = new Map();
-        try {
-            for (const type of await sdk.DataModel.Segments.getRoadTypes()) names.set(type.id, type.localizedName || type.name);
-        } catch (e) { /* names unavailable: ids shown */ }
-        return (id) => names.get(id) ?? String(id ?? '?');
-    }
-
     /**
      * Every segment the plan modifies, one row per segment, with each change described as "before → after"
      * from the original segments (`original`, id -> segment as read before any simulated change), in the order
@@ -5984,7 +5718,6 @@
      */
     async function describeSegments(plan, original) {
         const describe = t('change');
-        const typeName = await roadTypeNames();
         const changesById = new Map(); // id -> [text]
         const removedPointsById = new Map(); // id -> [{ index, coords }] shape points the simplification removes
         const push = (id, text) => {
@@ -6029,10 +5762,7 @@
                 continue;
             }
             for (const id of new Set(step.ids)) {
-                const seg = original.get(id);
-                if (kind === 'clean') push(id, describe.clean(await nameOf(id)));
-                else if (isAttributeAction(kind)) push(id, ATTRIBUTE_ACTIONS[kind].describe(describe, seg, typeName));
-                else if (kind === 'geometry' || kind === 'straighten') {
+                if (kind === 'geometry' || kind === 'straighten') {
                     const { before, after } = step.perId?.get(id) ?? {};
                     push(id, describe[kind](before ?? '?', after ?? '?'));
                     if (kind === 'geometry' && step.perId?.get(id)?.removedPoints?.length) removedPointsById.set(id, step.perId.get(id).removedPoints);
@@ -6075,8 +5805,6 @@
         const selectedBefore = await selectedSegmentIds();
         const idsBefore = new Set((await sdk.DataModel.Segments.getAll()).map((s) => s.id));
         const steps = [
-            ['clean', cleanNewSegments],
-            ...Object.keys(ATTRIBUTE_ACTIONS).map((key) => [key, (step) => applyAttributeAction(key, step)]),
             ['straighten', straightenSegments],
             ['align', alignSegments],
             ['trace', traceSegments],
