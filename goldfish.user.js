@@ -390,6 +390,7 @@
             reloadDataDone: (before, after) => `Goldfish : données rechargées (${before} → ${after} segments et nœuds)`,
             reloadDataFailed: (msg) => `Goldfish : rechargement interrompu (${msg})`,
             reloadDataLoaded: (segments, nodes) => `En mémoire : ${segments} segments, ${nodes} nœuds`,
+            reloadDataEdits: (n) => `Modifications non enregistrées : ${n}`,
             alignNothing: 'Goldfish : segments sélectionnés déjà droits et alignés',
             alignRefused: (why) => `Goldfish : alignement impossible (${why})`,
             alignWhy: {
@@ -574,6 +575,7 @@
             reloadDataDone: (before, after) => `Goldfish: data reloaded (${before} → ${after} segments and nodes)`,
             reloadDataFailed: (msg) => `Goldfish: reload interrupted (${msg})`,
             reloadDataLoaded: (segments, nodes) => `In memory: ${segments} segments, ${nodes} nodes`,
+            reloadDataEdits: (n) => `Unsaved edits: ${n}`,
             alignNothing: 'Goldfish: the selected segments are already straight and aligned',
             alignRefused: (why) => `Goldfish: cannot align (${why})`,
             alignWhy: {
@@ -2123,6 +2125,8 @@
     let rollbackButton = null;
     let reloadButton = null;
     let loadedLabel = null;
+    let editsLabel = null;
+    let unsavedEditCount = 0;
     /** Install URL of the published version (the manager offers the update when it is opened). */
     let updateUrl = GREASYFORK_PAGE_URL;
 
@@ -2263,6 +2267,9 @@
         loadedLabel = document.createElement('span');
         loadedLabel.className = 'gf-loaded';
         reloadButton.appendChild(loadedLabel);
+        // Counter of the unsaved edits (WME's own count, whoever made them).
+        editsLabel = document.createElement('span');
+        editsLabel.className = 'gf-loaded';
         reloadButton.addEventListener('click', (e) => {
             e.stopPropagation();
             runReloadData();
@@ -2295,7 +2302,7 @@
         };
         actionsGroup.append(group(...SUGGESTION_BUTTONS.map((key) => actionButtons[key])),
             group(...[...STANDALONE_ACTIONS, 'analyze'].map((key) => actionButtons[key])),
-            group(...ACTIONS.map((key) => actionButtons[key])), group(rollbackButton, reloadButton));
+            group(...ACTIONS.map((key) => actionButtons[key])), group(rollbackButton, reloadButton, editsLabel));
 
         toolbar.append(grip, cleanButton, updateButton, actionsGroup, collapseButton);
 
@@ -3113,18 +3120,15 @@
     }
 
     /**
-     * Segments / nodes loaded in WME's memory, shown on the reload button (full counts in its tooltip),
-     * only in debug mode.
+     * Segments / nodes loaded in WME's memory and unsaved edits, shown on the reload button
+     * (full counts in its tooltip).
      */
     function updateLoadedLabel() {
         if (!loadedLabel) return;
-        if (!debugEnabled()) {
-            loadedLabel.textContent = '';
-            reloadButton.title = t('reloadDataTitle');
-            return;
-        }
         const { segments, nodes } = loadedCounts();
         loadedLabel.textContent = `${compactCount(segments)}/${compactCount(nodes)}`;
+        editsLabel.textContent = `✎${compactCount(unsavedEditCount)}`;
+        editsLabel.title = t('reloadDataEdits', unsavedEditCount);
         reloadButton.title = `${t('reloadDataTitle')}\n\n${t('reloadDataLoaded', segments, nodes)}`;
     }
 
@@ -6427,7 +6431,8 @@
                 refreshAgain = false;
                 await refreshCountry();
                 // No unsaved change left: everything was undone, nothing to count.
-                if (!cleanRunning && await sdk.Editing.getUnsavedChangesCount() === 0) discardPendingEdits();
+                unsavedEditCount = await sdk.Editing.getUnsavedChangesCount();
+                if (!cleanRunning && unsavedEditCount === 0) discardPendingEdits();
                 shortSegments = await findShortSegments();
                 unconnectedNodes = await findUnconnectedNodes();
                 closeShapeEnds = await findCloseShapeEnds();
