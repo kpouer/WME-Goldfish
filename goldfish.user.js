@@ -394,6 +394,7 @@
             reloadDataUnavailable: 'Goldfish : rechargement de WME introuvable',
             reloadDataDone: (before, after) => `Goldfish : données rechargées (${before} → ${after} segments et nœuds)`,
             reloadDataFailed: (msg) => `Goldfish : rechargement interrompu (${msg})`,
+            reloadDataLoaded: (segments, nodes) => `En mémoire : ${segments} segments, ${nodes} nœuds`,
             alignNothing: 'Goldfish : segments sélectionnés déjà droits et alignés',
             alignRefused: (why) => `Goldfish : alignement impossible (${why})`,
             alignWhy: {
@@ -581,6 +582,7 @@
             reloadDataUnavailable: 'Goldfish: WME reload not found',
             reloadDataDone: (before, after) => `Goldfish: data reloaded (${before} → ${after} segments and nodes)`,
             reloadDataFailed: (msg) => `Goldfish: reload interrupted (${msg})`,
+            reloadDataLoaded: (segments, nodes) => `In memory: ${segments} segments, ${nodes} nodes`,
             alignNothing: 'Goldfish: the selected segments are already straight and aligned',
             alignRefused: (why) => `Goldfish: cannot align (${why})`,
             alignWhy: {
@@ -1044,7 +1046,10 @@
         const input = document.createElement('input');
         input.type = 'checkbox';
         input.checked = debugEnabled();
-        input.addEventListener('change', () => savePrefs({ ...loadPrefs(), debug: input.checked }));
+        input.addEventListener('change', () => {
+            savePrefs({ ...loadPrefs(), debug: input.checked });
+            updateLoadedLabel();
+        });
         row.append(input, document.createTextNode(t('settingsDebug')));
         return row;
     }
@@ -2016,6 +2021,9 @@
 #${SCRIPT_ID}-toolbar .gf-quota {
     padding: 1px 6px; border-radius: 9px; background: var(--gf-chip-bg); font: 11px sans-serif; white-space: nowrap;
 }
+#${SCRIPT_ID}-toolbar .gf-loaded:empty { display: none; }
+#${SCRIPT_ID}-toolbar .gf-loaded { margin-left: 3px; font: 11px sans-serif; white-space: nowrap; opacity: 0.8; }
+#${SCRIPT_ID}-toolbar.gf-vertical .gf-loaded { display: none; }
 #${SCRIPT_ID}-toolbar .gf-sep { width: 1px; height: 18px; margin: 0 3px; background: var(--gf-sep); }
 #${SCRIPT_ID}-toolbar .gf-actions { display: inline-flex; align-items: center; }
 #${SCRIPT_ID}-toolbar.gf-collapsed .gf-actions { display: none; }
@@ -2125,6 +2133,7 @@
     /** Rollback button: undoes every unsaved change (WME undo manager). */
     let rollbackButton = null;
     let reloadButton = null;
+    let loadedLabel = null;
     /** Install URL of the published version (the manager offers the update when it is opened). */
     let updateUrl = GREASYFORK_PAGE_URL;
 
@@ -2261,6 +2270,10 @@
         // Frees the data loaded by WME and reloads the visible area (when WME gets slow).
         reloadButton = toolbarButton('reloadData');
         reloadButton.title = t('reloadDataTitle');
+        // Counter of the segments and nodes loaded in WME's memory (updated on each refresh).
+        loadedLabel = document.createElement('span');
+        loadedLabel.className = 'gf-loaded';
+        reloadButton.appendChild(loadedLabel);
         reloadButton.addEventListener('click', (e) => {
             e.stopPropagation();
             runReloadData();
@@ -3108,6 +3121,29 @@
         if (optionRows.geometry) optionRows.geometry.title = actionTooltip('geometry');
         if (actionButtons.geometry) actionButtons.geometry.title = actionTooltip('geometry');
         updateQuotaLabel();
+        updateLoadedLabel();
+    }
+
+    /** Compact count for the toolbar: 950, 1.2k, 12k. */
+    function compactCount(n) {
+        if (n < 1000) return String(n);
+        return n < 10000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : `${Math.round(n / 1000)}k`;
+    }
+
+    /**
+     * Segments / nodes loaded in WME's memory, shown on the reload button (full counts in its tooltip),
+     * only in debug mode.
+     */
+    function updateLoadedLabel() {
+        if (!loadedLabel) return;
+        if (!debugEnabled()) {
+            loadedLabel.textContent = '';
+            reloadButton.title = t('reloadDataTitle');
+            return;
+        }
+        const { segments, nodes } = loadedCounts();
+        loadedLabel.textContent = `${compactCount(segments)}/${compactCount(nodes)}`;
+        reloadButton.title = `${t('reloadDataTitle')}\n\n${t('reloadDataLoaded', segments, nodes)}`;
     }
 
     // ------------------------------------------------- panel
@@ -5516,10 +5552,27 @@
         showToast(left ? t('rollbackPartial', undone, left) : t('rollbackDone', undone), 4000);
     }
 
+    /** Numbers of segments and of nodes in WME's data model (legacy model, else the SDK). */
+    function loadedCounts() {
+        const model = pageWindow.W?.model;
+        const count = (legacy, sdkModel) => {
+            try {
+                const objects = legacy?.getObjectArray?.() ?? sdkModel?.getAll?.();
+                return objects?.length ?? 0;
+            } catch {
+                return 0;
+            }
+        };
+        return {
+            segments: count(model?.segments, sdk?.DataModel?.Segments),
+            nodes: count(model?.nodes, sdk?.DataModel?.Nodes),
+        };
+    }
+
     /** Number of segments and nodes in WME's data model. */
     function loadedObjectCount() {
-        const model = pageWindow.W?.model;
-        return (model?.segments?.getObjectArray?.().length ?? 0) + (model?.nodes?.getObjectArray?.().length ?? 0);
+        const { segments, nodes } = loadedCounts();
+        return segments + nodes;
     }
 
     /**
