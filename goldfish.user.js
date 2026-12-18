@@ -61,6 +61,9 @@
     // Road types (WME ids) that are not routable: Walking Trail, Pedestrian Boardwalk, Stairway, Railroad,
     // Runway/Taxiway. Dead-end detection ignores them (as dangling segments and as neighbours).
     const NON_ROUTABLE_ROAD_TYPES = new Set([5, 10, 16, 18, 19]);
+    const DRIVE_COVER_M = 5;       // a part of an update request drive within this distance of a routable segment is already mapped
+    const DRIVE_SAMPLE_M = 2;      // spacing of the points tested along the drive
+    const DRIVE_MIN_NEW_M = 10;    // an unmapped part of the drive shorter than this is ignored
     const SUGGESTION_JOIN_M = 1;  // suggestion ends this close (m) to another suggestion are connected
     const ZERO_LENGTH_M = 0.001;  // a segment of at most 1 mm counts as zero-length
     // Suggestions sharing a source node whose ends there differ by more than this are aligned before "Add to map"
@@ -337,6 +340,12 @@
                 selfLoop: (id) => `le segment ${id} commence et finit au même nœud`,
                 junction: (id) => `plus de 4 segments sélectionnés se rejoignent au nœud ${id}`,
             },
+            driveSegment: 'Créer un segment suivant le trajet de l\'UR',
+            driveSegmentDesc: 'Avec une demande de mise à jour (UR) contenant le trajet de l\'utilisateur, crée un segment non enregistré qui suit ce trajet (simplifié), non connecté, puis le sélectionne.',
+            driveSegmentNone: 'Goldfish : cette UR ne contient pas de trajet',
+            driveSegmentCovered: 'Goldfish : le trajet de l\'UR est déjà couvert par des segments existants',
+            driveSegmentDone: (n) => `Goldfish : ${n} segment(s) créé(s) d'après le trajet de l'UR`,
+            driveSegmentFailed: 'Goldfish : création du segment impossible, voir la console',
             connectedSuggestions: 'Sélectionner les suggestions connectées',
             connectedSuggestionsDesc: `Avec des segments suggérés sélectionnés, ajoute à la sélection les autres suggestions ouvertes de la zone visible qui s'y rattachent, de proche en proche (extrémités à moins de ${SUGGESTION_JOIN_M} m). N'écrit rien.`,
             rejectSuggestions: 'Refuser les suggestions sélectionnées',
@@ -522,6 +531,12 @@
                 selfLoop: (id) => `segment ${id} starts and ends at the same node`,
                 junction: (id) => `more than 4 selected segments meet at node ${id}`,
             },
+            driveSegment: 'Create a segment following the UR drive',
+            driveSegmentDesc: 'With an update request (UR) that contains the user\'s drive, creates an unsaved, unconnected segment following that drive (simplified), then selects it.',
+            driveSegmentNone: 'Goldfish: this UR has no drive',
+            driveSegmentCovered: 'Goldfish: the UR drive is already covered by existing segments',
+            driveSegmentDone: (n) => `Goldfish: ${n} segment(s) created from the UR drive`,
+            driveSegmentFailed: 'Goldfish: could not create the segment, see the console',
             connectedSuggestions: 'Select connected suggestions',
             connectedSuggestionsDesc: `With suggested segments selected, adds to the selection the other open suggestions of the visible area that connect to them, step by step (ends within ${SUGGESTION_JOIN_M} m). Writes nothing.`,
             rejectSuggestions: 'Reject the selected suggestions',
@@ -712,6 +727,14 @@
         // Started when the script loaded; the halo is set whenever the answer arrives (never awaited).
         publishedVersion.then(showVersionState);
         registerEvents();
+        let urTimer = null;
+        new MutationObserver(() => {
+            if (urTimer) return;
+            urTimer = setTimeout(() => {
+                urTimer = null;
+                injectUpdateRequestButton();
+            }, 200);
+        }).observe(document.body, { childList: true, subtree: true });
         // Companion script windows (RA Util, Segment Shift Utility) follow the toolbar, frame by frame (cheap check while it is hidden).
         const followCompanions = () => {
             for (const companion of COMPANIONS) placeCompanionWindow(companion);
@@ -1923,6 +1946,7 @@
         clone: { d: 'M3 14L14 3M10 21L21 10M15.5 15.5l3 3M18.5 15.5v3h-3' },
         analyze: { d: 'M10.5 3.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15.5 15.5L21 21M7 10.5h6.5M11.5 8l2.5 2.5-2.5 2.5' },
         rejectSuggestions: { d: 'M5 5l14 14M19 5L5 19' },
+        driveSegment: { d: 'M3.5 18C8 18 6 8 11 8s4 8 9.5 5M18 3v6M15 6h6' },
         connectedSuggestions: { d: 'M4 18L10 9l5 5 5-8', dots: [[4, 18, 1.8], [10, 9, 1.8], [15, 14, 1.8], [20, 6, 1.8]] },
         trace: { d: 'M3 19L21 5', dots: [[4.5, 13.5, 1.1], [8, 15.5, 1.1], [9.5, 9.5, 1.1], [13.5, 12.5, 1.1], [15, 6.5, 1.1], [19, 9.5, 1.1]] },
         rollback: { d: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
@@ -2701,6 +2725,130 @@
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] sélection des suggestions connectées impossible`, e);
         }
+    }
+
+    /**
+     * The parts of an update request drive (`drive`: lines of lon/lat) with no routable segment within `DRIVE_COVER_M`:
+     * the drive is sampled every `DRIVE_SAMPLE_M`, the samples near a segment are dropped, and each run of the others
+     * longer than `DRIVE_MIN_NEW_M` is returned as a line.
+     */
+    function unmappedDriveParts(drive, segments) {
+        const lines = segments
+            .filter((s) => !NON_ROUTABLE_ROAD_TYPES.has(s.roadType) && s.geometry?.coordinates?.length >= 2)
+            .map((s) => s.geometry.coordinates);
+        const result = [];
+        for (const line of drive) {
+            if (line.length < 2) continue;
+            const samples = [line[0]];
+            for (let i = 1; i < line.length; i++) {
+                const a = line[i - 1];
+                const steps = Math.max(1, Math.ceil(haversine(a, line[i]) / DRIVE_SAMPLE_M));
+                for (let k = 1; k <= steps; k++) {
+                    samples.push([a[0] + (line[i][0] - a[0]) * k / steps, a[1] + (line[i][1] - a[1]) * k / steps]);
+                }
+            }
+            // Only the segments near the drive (bounding box widened by the cover distance).
+            const margin = DRIVE_COVER_M / 111000 * 2;
+            const lons = samples.map((p) => p[0]);
+            const lats = samples.map((p) => p[1]);
+            const [minLon, maxLon, minLat, maxLat] = [Math.min(...lons) - margin, Math.max(...lons) + margin, Math.min(...lats) - margin, Math.max(...lats) + margin];
+            const near = lines.filter((c) => {
+                const cl = c.map((q) => q[0]);
+                const ct = c.map((q) => q[1]);
+                return Math.min(...cl) <= maxLon && Math.max(...cl) >= minLon && Math.min(...ct) <= maxLat && Math.max(...ct) >= minLat;
+            });
+            let run = [];
+            const flush = () => {
+                if (run.length >= 2 && lineLength({ coordinates: run }) >= DRIVE_MIN_NEW_M) result.push(run);
+                run = [];
+            };
+            for (const p of samples) {
+                if (near.some((c) => distanceToLine(p, c) <= DRIVE_COVER_M)) flush();
+                else run.push(p);
+            }
+            flush();
+        }
+        return result;
+    }
+
+    /**
+     * Update request `urId` (open in WME's panel): creates an unsaved segment for each part of its drive (`driveGeometry`, simplified)
+     * not already covered by a routable segment (`unmappedDriveParts`), never connected to anything, then selects them. Counts as one scripted edit per segment (key `u<UR id>`).
+     */
+    async function createSegmentFromDrive(urId) {
+        if (busyNow || cleanRunning || isModal()) return;
+        try {
+            const details = await sdk.DataModel.MapUpdateRequests.getUpdateRequestDetails({ mapUpdateRequestId: urId });
+            const drive = details?.driveGeometry?.coordinates ?? [];
+            if (!drive.some((line) => line.length >= 2)) {
+                showToast(t('driveSegmentNone'), 4000);
+                return;
+            }
+            const lines = unmappedDriveParts(drive, await sdk.DataModel.Segments.getAll())
+                .map((line) => douglasPeucker(line, DP_EPSILON_M))
+                .filter((line) => line.length >= 2);
+            if (!lines.length) {
+                showToast(t('driveSegmentCovered'), 4000);
+                return;
+            }
+            if (!reserveEdits(lines.map((_, i) => `u${urId}-${i}`))) return;
+            const created = [];
+            for (const coords of lines) {
+                try {
+                    created.push(await sdk.DataModel.Segments.addSegment({ geometry: { type: 'LineString', coordinates: coords }, roadType: 1 }));
+                } catch (e) {
+                    console.warn(`[${SCRIPT_ID}] création du segment d'après le trajet de l'UR ${urId} impossible`, e);
+                }
+            }
+            if (!created.length) {
+                showToast(t('driveSegmentFailed'), 5000);
+                return;
+            }
+            showToast(t('driveSegmentDone', created.length), 4000);
+            await selectSegments(created);
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] trajet de l'UR indisponible`, e);
+            showToast(t('driveSegmentFailed'), 5000);
+        }
+    }
+
+    /**
+     * Id of the update request shown in WME's panel. The SDK selection is null for an update request and the panel
+     * carries no id, so it is read from the props of the React component of the panel (`adapter.problem`).
+     */
+    function openUpdateRequestId(card) {
+        const key = Object.keys(card).find((k) => k.startsWith('__reactFiber'));
+        for (let fiber = key ? card[key] : null, depth = 0; fiber && depth < 12; fiber = fiber.return, depth++) {
+            const problem = fiber.memoizedProps?.adapter?.problem;
+            if (!problem) continue;
+            const id = problem.getID?.() ?? problem.attributes?.id ?? problem.id;
+            return Number.isFinite(Number(id)) ? Number(id) : null;
+        }
+        return null;
+    }
+
+    /**
+     * Adds our button to the header actions of WME's update request panel (`wz-card.mapUpdateRequest`). The panel is
+     * rendered by React and may redraw its header, so this is called again on every DOM change (cheap when the button
+     * is already there). Not yet checked in WME.
+     */
+    function injectUpdateRequestButton() {
+        const card = document.querySelector('wz-card.mapUpdateRequest');
+        const actions = card?.querySelector('[class*="panelHeaderActions"]');
+        if (!actions || actions.querySelector('.gf-ur-drive')) return;
+        const button = document.createElement('wz-button');
+        button.className = 'gf-ur-drive';
+        button.setAttribute('color', 'clear-icon');
+        button.setAttribute('size', 'sm');
+        button.title = `${t('driveSegment')}\n\n${t('driveSegmentDesc')}`;
+        button.append(svgIcon('driveSegment', 18));
+        button.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const id = openUpdateRequestId(card);
+            if (id == null) return showToast(t('driveSegmentFailed'), 5000);
+            createSegmentFromDrive(id);
+        });
+        actions.prepend(button);
     }
 
     /** Removes the suggestions `ids` from the current suggestion selection (cleared when nothing is left). */
