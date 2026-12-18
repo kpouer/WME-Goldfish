@@ -414,6 +414,7 @@
             appliedDone: (n) => `Goldfish : ${n} changement(s) appliqué(s) (annulables avec l'annulation de WME)`,
             appliedStopped: (n) => `Goldfish : interrompu, plafond horaire atteint (${n} changement(s) appliqué(s))`,
             close: 'Fermer',
+            whatsNewTitle: (version) => `Goldfish ${version} : nouveautés`,
             quotaTitle: (name, used, limit, pending) => `${name} : ${used}/${limit} éditions scriptées sur la dernière heure (+ ${pending} en attente d'enregistrement)`,
             quotaCountry: (name) => `Pays : ${name} (pas de plafond d'éditions scriptées)`,
             quotaReached: (name, limit) => `Goldfish : plafond de ${limit} éditions scriptées par heure atteint (${name}), actions interrompues`,
@@ -605,11 +606,48 @@
             appliedDone: (n) => `Goldfish: ${n} change(s) applied (can be undone with WME undo)`,
             appliedStopped: (n) => `Goldfish: stopped, hourly limit reached (${n} change(s) applied)`,
             close: 'Close',
+            whatsNewTitle: (version) => `Goldfish ${version}: what's new`,
             quotaTitle: (name, used, limit, pending) => `${name}: ${used}/${limit} scripted edits in the last hour (+ ${pending} pending save)`,
             quotaCountry: (name) => `Country: ${name} (no scripted-edit limit)`,
             quotaReached: (name, limit) => `Goldfish: hourly limit of ${limit} scripted edits reached (${name}), actions stopped`,
         },
     };
+    // ------------------------------------------------------------- what's new
+    /**
+     * Changes shown once after an update, grouped by version (newest first). A user coming from an older version
+     * sees every version newer than the last one seen. Add an entry here for each release worth announcing.
+     */
+    const CHANGES = [
+        {
+            version: '0.33.0',
+            fr: [
+                'Les jonctions de deux segments dont le virage est autorisé par les sens mais désactivé (flèche rouge) sont entourées en orange.',
+                'Le panneau des demandes de mise à jour a un bouton qui crée des segments suivant le trajet, en sautant les parties déjà couvertes par un segment.',
+                'Le bouton de rechargement affiche les segments et nœuds chargés, et un compteur de modifications non sauvegardées (✎N) apparaît à côté.',
+                'Koifish : les segments ajoutés depuis des suggestions gardent leur nom, leur sens, leur type de route et leur drapeau « non revêtu ».',
+                'Onglet Scripts : le titre n\'affiche plus que le nom du script.',
+            ],
+            en: [
+                'Junctions of two segments whose turn is allowed by the directions but disabled (red arrow) are circled in orange.',
+                'The update request panel has a button that creates segments following the drive, skipping the parts already covered by a segment.',
+                'The reload button shows the segments and nodes loaded, and an unsaved edits counter (✎N) appears next to it.',
+                'Koifish: segments added from suggestions keep their name, direction, road type and "unpaved" flag.',
+                'Scripts tab: the title only shows the script name.',
+            ],
+        },
+        {
+            version: '0.31.1',
+            fr: [
+                'Le panneau de décalage et de rond-point de Goldfish est supprimé : WME Segment Shift Utility et WME RA Util font ce travail.',
+                'Ces deux scripts sont intégrés : leur fenêtre reste accrochée à la barre d\'outils, avec des options dans l\'onglet Scripts (intégration, affichage au survol du poisson).',
+            ],
+            en: [
+                'Goldfish\'s shift and roundabout panel is removed: WME Segment Shift Utility and WME RA Util do that job.',
+                'Both scripts are integrated: their window stays attached to the toolbar, with options in the Scripts tab (integration, shown when the fish is hovered).',
+            ],
+        },
+    ];
+
     let lang = 'en';
     /** Translated text (WME language, English by default). */
     function t(key, ...args) {
@@ -724,6 +762,7 @@
         await registerScriptTab();
         createToolbar();
         updateSelectionButtons();
+        showWhatsNewOnce();
         // Started when the script loaded; the halo is set whenever the answer arrives (never awaited).
         publishedVersion.then(showVersionState);
         registerEvents();
@@ -3100,6 +3139,44 @@
         } catch (e) {
             return {};
         }
+    }
+
+    /** Fills the panel with the changes of the versions newer than `since`, grouped by version (not modal). */
+    function showWhatsNew(since) {
+        const entries = CHANGES.filter((c) => compareVersions(c.version, since) > 0 && compareVersions(c.version, SCRIPT_VERSION) <= 0);
+        if (!entries.length) return;
+        const body = document.createElement('div');
+        Object.assign(body.style, { maxHeight: 'min(360px, 55vh)', overflowY: 'auto', marginTop: '2px' });
+        for (const { version, fr, en } of entries) {
+            const heading = document.createElement('div');
+            heading.textContent = version;
+            Object.assign(heading.style, { fontWeight: 'bold', marginTop: '4px' });
+            const list = document.createElement('ul');
+            Object.assign(list.style, { margin: '2px 0 4px', paddingLeft: '18px' });
+            for (const text of lang === 'fr' ? fr : en) {
+                const item = document.createElement('li');
+                item.textContent = text;
+                list.appendChild(item);
+            }
+            body.append(heading, list);
+        }
+        showPanel(t('whatsNewTitle', SCRIPT_VERSION), [], null, [], [{ label: t('close'), onClick: hideReport, primary: true }], body);
+        // Informative only: the map stays usable while it is open.
+        reportModal = false;
+        updateModal();
+        reportPanel.style.maxWidth = 'min(460px, calc(100vw - 8px))';
+        reportPos = { left: window.innerWidth, top: 70 };
+        positionReportPanel();
+    }
+
+    /** Once per update: shows the changes since the last version seen (nothing on a first install), then remembers this version. */
+    function showWhatsNewOnce() {
+        const prefs = loadPrefs();
+        if (prefs.lastSeenVersion === SCRIPT_VERSION || SCRIPT_VERSION === '?') return;
+        savePrefs({ ...prefs, lastSeenVersion: SCRIPT_VERSION });
+        // Empty prefs: first install, nothing to announce. Prefs without a version: an update from before this window existed.
+        if (!prefs.lastSeenVersion && !Object.keys(prefs).length) return;
+        showWhatsNew(prefs.lastSeenVersion ?? '0.31.0');
     }
 
     function savePrefs(prefs) {
