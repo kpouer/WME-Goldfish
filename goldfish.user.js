@@ -1878,14 +1878,15 @@
     const DIRECT_ACTIONS = STANDALONE_ACTIONS;
     /**
      * Toolbar icons: 24x24 line drawings (stroke = currentColor), built with createElementNS (no innerHTML).
-     * `d` is stroked, `dots` are filled circles [cx, cy, r].
+     * `d` is stroked, `dots` are filled circles [cx, cy, r] ([cx, cy, r, true] = hollow ring).
      */
     const ICONS = {
         geometry: { d: 'M3.5 17.5L9 10l5 5 6.5-9', dots: [[3.5, 17.5, 1.8], [9, 10, 1.8], [14, 15, 1.8], [20.5, 6, 1.8]] },
         straighten: { d: 'M4 18L20 6', dots: [[4, 18, 1.8], [20, 6, 1.8]] },
         align: { d: 'M3.5 18.5L20.5 5.5M5.5 5.5l3.5 3.5M9 6v3H6', dots: [[3.5, 18.5, 1.8], [12, 12, 1.8], [20.5, 5.5, 1.8]] },
         clone: { d: 'M3 14L14 3M10 21L21 10M15.5 15.5l3 3M18.5 15.5v3h-3' },
-        junction: { d: 'M4 4L20 20M20 4L4 20', dots: [[12, 12, 2.4]] },
+        // Two roads crossing, the new junction as a ringed node.
+        junction: { d: 'M3 8l18 8M8 21l8-18', dots: [[12, 12, 3.6, true], [12, 12, 1.4]] },
         analyze: { d: 'M10.5 3.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15.5 15.5L21 21M7 10.5h6.5M11.5 8l2.5 2.5-2.5 2.5' },
         rejectSuggestions: { d: 'M5 5l14 14M19 5L5 19' },
         driveSegment: { d: 'M3.5 18C8 18 6 8 11 8s4 8 9.5 5M18 3v6M15 6h6' },
@@ -1914,12 +1915,13 @@
                 .forEach(([k, v]) => path.setAttribute(k, v));
             svg.appendChild(path);
         }
-        for (const [cx, cy, r] of dots) {
+        // A fourth value `true` makes that dot hollow (ring), whatever the icon.
+        for (const [cx, cy, r, ring] of dots) {
             const c = document.createElementNS(NS, 'circle');
             c.setAttribute('cx', cx);
             c.setAttribute('cy', cy);
             c.setAttribute('r', r);
-            const hollow = name === 'geometry' || name === 'straighten' || name === 'align';
+            const hollow = ring === true || name === 'geometry' || name === 'straighten' || name === 'align';
             c.setAttribute('fill', hollow ? 'var(--gf-bg)' : 'currentColor');
             if (hollow) {
                 c.setAttribute('stroke', 'currentColor');
