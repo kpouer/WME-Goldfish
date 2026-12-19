@@ -2925,6 +2925,7 @@
         if (created.length) {
             try {
                 const final = (await sdk.DataModel.Segments.getAll()).map((s) => s.id).filter((id) => id < 0 && !before.has(id) && !pieces.has(id));
+                await clearUnnamedAddresses(final);
                 await selectSegments(final);
             } catch (e) {
                 console.warn(`[${SCRIPT_ID}] segments des suggestions non sélectionnés`, e);
@@ -3062,6 +3063,38 @@
         try {
             const plan = await buildPlan(new Set(['geometry']), { targets: ids });
             if (plan.steps.has('merge') || plan.steps.has('geometry')) await simplifyGeometry(plan);
+        } finally {
+            runLog = null;
+            cleanRunning = false;
+        }
+    }
+
+    /**
+     * Segments created from suggestions without a street name get "None" street and "None" city (no city, no street
+     * name), whatever city the approval gave them. One scripted edit each (reserved, verified, `logChange('address')`).
+     */
+    async function clearUnnamedAddresses(ids) {
+        await refreshCountry();
+        quotaBlocked = false;
+        cleanRunning = true;
+        runLog = new Map();
+        let noneStreet = null;
+        try {
+            for (const id of ids) {
+                const seg = await segmentById(id);
+                const address = await readAddress(id);
+                if (!seg || !address || address.street?.name || isEmptyAddress(address, seg)) continue;
+                if (!reserveEdits([editKey(id)])) break;
+                try {
+                    noneStreet ??= await noneStreetId(address);
+                    await sdk.DataModel.Segments.updateAddress({ segmentId: id, primaryStreetId: noneStreet });
+                } catch (e) {
+                    console.warn(`[${SCRIPT_ID}] segment ${id} : rue et ville « Aucune » impossibles`, e);
+                    continue;
+                }
+                if (isEmptyAddress(await readAddress(id), await segmentById(id))) logChange('address', [id]);
+                else console.warn(`[${SCRIPT_ID}] segment ${id} : adresse toujours différente de « Aucune » rue / « Aucune » ville`);
+            }
         } finally {
             runLog = null;
             cleanRunning = false;

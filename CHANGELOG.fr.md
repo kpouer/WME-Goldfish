@@ -15,6 +15,7 @@
 ### Changements
 - Le rond violet signalant une extrémité de segment trop proche du point de forme suivant devient un halo violet qui recouvre le début du segment.
 - Koifish : les segments ajoutés depuis des suggestions gardent leur nom, leur sens, leur type de route et leur drapeau « non revêtu ». Les actions « Aucune » rue/ville et attributs sont supprimées.
+- Koifish : un segment ajouté depuis une suggestion sans nom de rue passe en rue « Aucune » et ville « Aucune » (sans ville ni nom de rue).
 - Onglet Scripts : le titre n'affiche plus que le nom du script, sans le numéro de version.
 
 ### Supprimé
