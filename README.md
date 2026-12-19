@@ -24,6 +24,7 @@ The toolbar sits in WME's edit bar (it can also be dragged to float freely). Fro
 - the **fish** (**Clean**): merges the useless nodes then simplifies the geometry (the checked cleanup action), after a summary, with the short-segment badge and the hourly edit counter;
 - the **standalone buttons**: straighten, align, GPS traces, clone, junctions (see §4). They act on the selection (disabled while nothing is selected) and apply at once, without a summary; the fish never runs them;
 - the **direction analysis** button (see §5);
+- the **roads from GPS traces** button (see the end of §5);
 - one button per **cleanup action** (runs that action alone, with its summary);
 - **rollback**: undoes Goldfish's own changes only, not yours (after a confirmation, WME's undo is repeated while the latest action comes from Goldfish; WME's redo restores them);
 - **«** collapses the bar down to the fish and its counters (**»** expands it again).
@@ -73,6 +74,10 @@ These buttons act on the selected segments only (they are disabled while nothing
 The direction analysis button reads the GPS traces like the GPS traces alignment, on the selection, otherwise on the visible segments (at most 200, nearest the map center first), and counts the traces running each way near the road. It lists the segments whose direction does not match: a one-way road with most traces the other way (reversed) or many traces both ways, a two-way road with almost no traces one way, or an unknown direction. Segments shorter than 10 m, roundabouts, tunnels, underground segments, non-routable paths and ferries are ignored.
 
 Nothing is written until you click a row's fix button (disabled when your rank or editing area does not allow it). The list is not modal: the map can still be moved and edited, hovering a row circles its segment in red, a click centers the map on it and selects it. It stays open across a WME save, without the rows already fixed. Check before fixing (signs, imagery): some traces may come from a nearby road or from isolated wrong-way drivers.
+
+#### Roads from GPS traces
+
+The roads button reads WME's GPS traces layer in the visible area (no selection needed; zoom in when the area needs more than 160 trace tiles). The traces within 15 m of an existing segment are left out (they belong to it). The remaining arrows are joined along their heading, even when sparse (a single trip leaves an arrow every ~20 m); a line making a U-turn is cut there. GPS glitches are ignored: a run of arrows on a perfectly straight line, without the lateral scatter of real GPS fixes, is not a road. On what remains, each road of traces longer than 200 m gets a new segment (Street, "None" street and "None" city, unsaved, connected to nothing), then simplified. Its direction comes from the traces, as in the direction analysis: one-way in their direction when under 25% of them run the other way and there are enough of them (several trips: a single one proves nothing), otherwise two-way. A two-way segment is centered between the traces of both directions, a one-way one on its own traces; at most 20 per click, longest first. A branch long enough becomes its own segment. The new segments are selected: check them (imagery, name, type, connections to the network) before saving. Each segment counts as one scripted edit.
 
 ### 6. Shift panel and roundabouts
 
@@ -124,6 +129,7 @@ Functions that are the same in every country (not configurable):
 | Junctions | Selection (and the pieces created); saved ones only when visible on screen and within your rank and editing area |
 | Turns | End nodes of the selection whose turns you may edit |
 | Direction analysis | Selection, otherwise visible segments; each fix within your rank and editing area |
+| Roads from GPS traces | New segments only, on the visible traces away from the existing segments |
 | Summary before applying | Cleanup actions (fish and cleanup buttons) |
 
 How the hourly cap is counted:

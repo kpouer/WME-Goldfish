@@ -119,6 +119,39 @@
     const ANALYZE_ONE_WAY_SHARE = 0.03; // two-way segment: one direction under this share = traces one way only
     const ANALYZE_MAX_SEGMENTS = 200; // visible segments analyzed at most, nearest the map center first
     const ANALYZE_IGNORED_ROAD_TYPES = new Set([...NON_ROUTABLE_ROAD_TYPES, 15]); // non-routable paths and ferries
+    // Roads from the GPS traces: two-way segments created on the visible traces that no segment covers.
+    const ROAD_MIN_LENGTH_M = 200;  // only roads longer than this are created
+    const ROAD_CELL_M = 2;          // the trace pixels are counted on a grid of cells this size
+    const ROAD_COVER_M = 15;        // traces this close to an existing segment belong to it (never a new road)
+    const ROAD_POINT_MIN_PIXELS = 3; // a cell with this many arrow pixels is a trace point (oriented by their headings)
+    const ROAD_LINK_M = 40;         // each trace point is joined to the nearest point ahead and behind within this distance...
+    // ...lying within this angle of both points' axes (a curve: arrows ~25 m apart differ by up to ~45 degrees, seen in
+    // Algeria), the one nearest the axis first (lateral offset + ROAD_LINK_ALONG_WEIGHT x distance): a parallel road
+    // a few meters away is not joined, sparse arrows ~20 m apart become a line.
+    const ROAD_LINK_CONE_DEG = 30;
+    const ROAD_LINK_ALONG_WEIGHT = 0.25;
+    const ROAD_BAND_CELLS = 2;      // the joined lines are widened by this many cells: both directions of a road merge
+    const ROAD_DIRECTION_MIN_POINTS = 15; // trace points needed along a road to make it one-way (otherwise two-way)
+    // ...and arrow pixels per meter in its direction: a single trip gives ~3.5 px/m (arrows ~20 m apart, seen in
+    // Algeria), so a road needs several trips one way, none the other, to be one-way.
+    const ROAD_ONE_WAY_MIN_PX_PER_M = 10;
+    // GPS glitch: a straight run of arrows with the same heading exactly on a line (missing fixes) is not a road.
+    const ROAD_ARROW_MIN_PX = 30;   // an arrow has ~80 pixels at zoom 18 (two overlapping ~150-400)...
+    const ROAD_ARROW_MAX_PX = 450;  // ...larger blobs: the merged arrows of a busy road, never tested
+    const ROAD_GLITCH_HEADING_DEG = 6; // every arrow of a glitch has the same heading (the layer's hues come in ~10 degree steps)
+    const ROAD_GLITCH_CONE_DEG = 20; // the next arrow of a chain lies within this angle of the chain's line...
+    const ROAD_GLITCH_ALONG_WEIGHT = 0.1; // ...the one nearest it first (lateral offset + this x distance)
+    const ROAD_GLITCH_STEP_M = 1;   // ...and, from the second arrow on, within this of the line (the chain stops at a kink)
+    const ROAD_GLITCH_TOL_M = 0.4;  // a chain straying less than this (RMS) from its line is a glitch (real fixes scatter by meters)
+    const ROAD_GLITCH_MIN_ARROWS = 5;
+    const ROAD_GLITCH_SPAN_M = 80;
+    const ROAD_MAX_TURN_DEG = 100;  // a path turning more than this within ROAD_TURN_SPAN_M is cut there (two roads joined by a U-turn)
+    const ROAD_TURN_SPAN_M = 20;
+    const ROAD_CLEAR_M = 6;         // skeleton cleared this far around a road taken, before looking for the next one
+    const ROAD_SMOOTH_CELLS = 3;    // the skeleton path is smoothed over this many cells on each side
+    const ROAD_MAX_TILES = 160;     // visible area refused past this many GPS tiles (zoom in)
+    const ROAD_MAX_CREATED = 20;    // at most this many segments per click, longest first
+    const ROAD_TYPE_STREET = 1;
     const CENTER_ZOOM = 17;        // zoom level when a summary/analysis row centers the map on a segment
     const CENTER_FIT = 0.8;        // ...the segment must fill at most this share of the map extent, else zoom out
     const CENTER_MIN_ZOOM = 12;    // lowest zoom used to fit a long segment
@@ -387,6 +420,14 @@
             analyzeLockedToast: (id) => `Goldfish : segment ${id} non modifiable avec votre rang ou votre zone d'édition`,
             analyzeChanged: (id) => `Goldfish : le segment ${id} a changé depuis l'analyse, relancez-la`,
             analyzeFixFailed: (id) => `Goldfish : sens du segment ${id} non modifié`,
+            traceRoad: `Créer les routes des traces GPS visibles (plus de ${ROAD_MIN_LENGTH_M} m)`,
+            traceRoadDesc: `Lit le calque des traces GPS de WME dans la zone visible, écarte les traces à moins de ${ROAD_COVER_M} m d'un segment existant, et crée un segment (type Rue, rue et ville « Aucune », non connecté, non enregistré) sur chaque route de plus de ${ROAD_MIN_LENGTH_M} m qui reste : en sens unique dans le sens des traces quand moins de ${Math.round(ANALYZE_BOTH_SHARE * 100)} % d'entre elles vont dans l'autre sens, sinon en double sens, centré entre les traces des deux sens (au plus ${ROAD_MAX_CREATED}, les plus longues d'abord), puis les sélectionne. Pas besoin de sélection ; zoomez si la zone est trop grande. Vérifiez chaque segment (imagerie, nom, type, connexions) avant d'enregistrer. Action indépendante, appliquée directement sans résumé.`,
+            traceRoadProgress: (pct) => `Goldfish : recherche de routes dans les traces GPS (${pct} %)…`,
+            traceRoadFailed: (why) => `Goldfish : création des routes impossible (${why})`,
+            traceRoadTooLarge: (n) => `zone visible trop grande (${n} tuiles de traces, ${ROAD_MAX_TILES} au plus) : zoomez`,
+            traceRoadNone: `Goldfish : aucune trace GPS de plus de ${ROAD_MIN_LENGTH_M} m hors des segments existants dans la zone visible`,
+            traceRoadDone: (n, oneWay, km) => `Goldfish : ${n} segment(s) créé(s) sur les traces GPS, dont ${oneWay} en sens unique (${km} km), à vérifier avant d'enregistrer`,
+            traceRoadWriteFailed: 'Goldfish : création des segments impossible, voir la console',
             suggestionRejected: (n) => `Goldfish : ${n} suggestion(s) de longueur nulle rejetée(s) (« Looks like a bug »)`,
             suggestionRejectFailed: (n) => `Goldfish : ${n} suggestion(s) de longueur nulle non rejetée(s), voir la console`,
             suggestionAdded: (n) => `Goldfish : ${n} suggestion(s) ajoutée(s) à la carte`,
@@ -586,6 +627,14 @@
             analyzeLockedToast: (id) => `Goldfish: segment ${id} is not editable with your rank or editing area`,
             analyzeChanged: (id) => `Goldfish: segment ${id} changed since the analysis, run it again`,
             analyzeFixFailed: (id) => `Goldfish: direction of segment ${id} not changed`,
+            traceRoad: `Create the roads of the visible GPS traces (over ${ROAD_MIN_LENGTH_M} m)`,
+            traceRoadDesc: `Reads WME's GPS traces layer in the visible area, drops the traces within ${ROAD_COVER_M} m of an existing segment, and creates a segment (Street, "None" street and city, unconnected, unsaved) on each remaining road over ${ROAD_MIN_LENGTH_M} m: one-way in the direction of the traces when under ${Math.round(ANALYZE_BOTH_SHARE * 100)}% of them run the other way, otherwise two-way, centered between the traces of both directions (at most ${ROAD_MAX_CREATED}, longest first), then selects them. No selection needed; zoom in if the area is too large. Check each segment (imagery, name, type, connections) before saving. Standalone action, applied directly without summary.`,
+            traceRoadProgress: (pct) => `Goldfish: looking for roads in the GPS traces (${pct}%)…`,
+            traceRoadFailed: (why) => `Goldfish: cannot create the roads (${why})`,
+            traceRoadTooLarge: (n) => `visible area too large (${n} trace tiles, at most ${ROAD_MAX_TILES}): zoom in`,
+            traceRoadNone: `Goldfish: no GPS trace over ${ROAD_MIN_LENGTH_M} m away from the existing segments in the visible area`,
+            traceRoadDone: (n, oneWay, km) => `Goldfish: ${n} segment(s) created on the GPS traces, ${oneWay} of them one-way (${km} km), check them before saving`,
+            traceRoadWriteFailed: 'Goldfish: cannot create the segments, see the console',
             suggestionRejected: (n) => `Goldfish: ${n} suggestion(s) of zero length rejected ("Looks like a bug")`,
             suggestionRejectFailed: (n) => `Goldfish: ${n} suggestion(s) of zero length not rejected, see the console`,
             suggestionAdded: (n) => `Goldfish: ${n} suggestion(s) added to the map`,
@@ -632,6 +681,7 @@
         {
             version: '0.33.0',
             fr: [
+                'Nouveau bouton Routes des traces GPS : crée un segment (sens unique ou double sens selon les traces) sur chaque route de traces GPS visible de plus de 200 m qui n\'est couverte par aucun segment, puis les sélectionne.',
                 'Nouveau bouton Virages : autorise tous les virages aux extrémités des segments sélectionnés.',
                 'Nouveau bouton Jonctions : là où deux segments sélectionnés se croisent sans jonction, il crée la jonction, puis recommence avec les morceaux créés. Aucun segment n\'est supprimé ; jamais entre deux niveaux différents.',
                 'Le panneau des demandes de mise à jour a un bouton qui crée des segments suivant le trajet, en sautant les parties déjà couvertes par un segment.',
@@ -640,6 +690,7 @@
                 'Onglet Scripts : le titre n\'affiche plus que le nom du script.',
             ],
             en: [
+                'New Roads from GPS traces button: creates a segment (one-way or two-way, from the traces) on each visible GPS trace road over 200 m that no segment covers, then selects them.',
                 'New Turns button: allows all turns at the ends of the selected segments.',
                 'New Junctions button: where two selected segments cross without a junction, it creates the junction, then starts again with the pieces created. No segment is deleted; never between two different levels.',
                 'The update request panel has a button that creates segments following the drive, skipping the parts already covered by a segment.',
@@ -888,7 +939,7 @@
     /** Buttons only shown while segment suggestions are selected. */
     const SUGGESTION_BUTTONS = ['connectedSuggestions', 'rejectSuggestions'];
 
-    const toolbarButtonKeys = () => [...SUGGESTION_BUTTONS, ...STANDALONE_ACTIONS, 'analyze', ...ACTIONS, 'rollback', 'reloadData'];
+    const toolbarButtonKeys = () => [...SUGGESTION_BUTTONS, ...STANDALONE_ACTIONS, 'analyze', 'traceRoad', ...ACTIONS, 'rollback', 'reloadData'];
 
     /** True unless the button was disabled in the settings (pref `hiddenButtons`). */
     function buttonEnabled(key) {
@@ -1900,6 +1951,8 @@
         // A node with a straight road and a turn leaving it, both with an arrow head.
         turns: { d: 'M4 12h16M17 9l3 3-3 3M12 12v-7M9.5 7.5L12 5l2.5 2.5M12 12v7', dots: [[12, 12, 1.8]] },
         analyze: { d: 'M10.5 3.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15.5 15.5L21 21M7 10.5h6.5M11.5 8l2.5 2.5-2.5 2.5' },
+        // A road drawn over scattered trace dots, a node at each end.
+        traceRoad: { d: 'M4 19C9 17 8 8 20 5', dots: [[4, 19, 1.8], [20, 5, 1.8], [6, 13, 1.1], [11, 16.5, 1.1], [13, 8, 1.1], [17, 10, 1.1]] },
         rejectSuggestions: { d: 'M5 5l14 14M19 5L5 19' },
         driveSegment: { d: 'M3.5 18C8 18 6 8 11 8s4 8 9.5 5M18 3v6M15 6h6' },
         connectedSuggestions: { d: 'M4 18L10 9l5 5 5-8', dots: [[4, 18, 1.8], [10, 9, 1.8], [15, 14, 1.8], [20, 6, 1.8]] },
@@ -2212,6 +2265,11 @@
         analyzeButton.title = actionTooltip('analyze');
         analyzeButton.addEventListener('click', () => runAnalyze());
         actionButtons.analyze = analyzeButton;
+        // Two-way segments created on the visible GPS traces that no segment covers (no selection needed).
+        const traceRoadButton = toolbarButton('traceRoad');
+        traceRoadButton.title = actionTooltip('traceRoad');
+        traceRoadButton.addEventListener('click', () => runTraceRoads());
+        actionButtons.traceRoad = traceRoadButton;
         // Selects the open suggestions connected to the selected ones (enabled while suggestions are selected).
         const connectedButton = toolbarButton('connectedSuggestions');
         connectedButton.title = actionTooltip('connectedSuggestions');
@@ -2271,7 +2329,7 @@
             return span;
         };
         actionsGroup.append(group(...SUGGESTION_BUTTONS.map((key) => actionButtons[key])),
-            group(...[...STANDALONE_ACTIONS, 'analyze'].map((key) => actionButtons[key])),
+            group(...[...STANDALONE_ACTIONS, 'analyze', 'traceRoad'].map((key) => actionButtons[key])),
             group(...ACTIONS.map((key) => actionButtons[key])), group(rollbackButton, reloadButton));
 
         toolbar.append(grip, cleanButton, updateButton, actionsGroup, collapseButton);
@@ -4982,6 +5040,760 @@
             runLog = null;
             cleanRunning = false;
         }
+    }
+
+    // ------------------------------------------------ roads from the GPS traces
+
+    /** Lon/lat of a Web Mercator pixel at TRACE_TILE_ZOOM (reverse of toWorldPixel). */
+    function fromWorldPixel([x, y]) {
+        return [x / TRACE_WORLD_PX * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / TRACE_WORLD_PX))) * 180 / Math.PI];
+    }
+
+    /** Lets the browser repaint (progress toast) during a long computation. */
+    const yieldToBrowser = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    /**
+     * Grid of the trace pixels of the map extent ([minLon, minLat, maxLon, maxLat]): cells of ROAD_CELL_M in the
+     * local frame of the south-west corner (column = meters east / ROAD_CELL_M, row = meters north / ROAD_CELL_M),
+     * each counting the saturated pixels (pixelHue: the GPS arrows) of WME's GPS tiles that fall in it (`counts`),
+     * and by heading in 8 bins of 45 degrees centered on 0 = north, 45, 90 = east... (`bins`, 8 per cell), with the
+     * sums of their positions in meters (`sumX`, `sumY`). The pixels are first grouped into arrows (4-connected blobs)
+     * so that the GPS glitches are left out (roadGlitches; `glitches`, `arrows`, `glitchArrows` for the log).
+     * Throws { roadRefusal: 'tooManyTiles', tiles } past ROAD_MAX_TILES, and network errors.
+     */
+    async function roadTraceGrid(extent, template, onProgress) {
+        const [minLon, minLat, maxLon, maxLat] = extent;
+        const frame = localFrame([minLon, minLat]);
+        const [width, height] = frame.toXY([maxLon, maxLat]);
+        const cols = Math.max(3, Math.ceil(width / ROAD_CELL_M));
+        const rows = Math.max(3, Math.ceil(height / ROAD_CELL_M));
+        const [x0, y0] = toWorldPixel([minLon, maxLat]);
+        const [x1, y1] = toWorldPixel([maxLon, minLat]);
+        const keys = [];
+        for (let ty = Math.floor(y0 / TRACE_TILE_PX); ty <= Math.floor(y1 / TRACE_TILE_PX); ty++) {
+            for (let tx = Math.floor(x0 / TRACE_TILE_PX); tx <= Math.floor(x1 / TRACE_TILE_PX); tx++) keys.push([tx, ty]);
+        }
+        if (keys.length > ROAD_MAX_TILES) throw { roadRefusal: 'tooManyTiles', tiles: keys.length };
+        let read = 0;
+        const tiles = await Promise.all(keys.map(async ([tx, ty]) => {
+            const data = await gpsTile(template, tx, ty);
+            onProgress((0.6 * ++read) / keys.length);
+            return { tx, ty, data };
+        }));
+        // Arrows: blobs of saturated pixels (4-connected) of each tile, inside the extent.
+        const arrows = [];
+        let pixels = 0;
+        for (const [index, { tx, ty, data }] of tiles.entries()) {
+            if (index % 4 === 0) {
+                onProgress(0.6 + (0.2 * index) / tiles.length);
+                await yieldToBrowser();
+            }
+            if (!data) continue;
+            // Cell of each pixel column and row of the tile (-1 outside the extent), and its position in meters.
+            const colCell = new Int32Array(TRACE_TILE_PX);
+            const rowCell = new Int32Array(TRACE_TILE_PX);
+            const colX = new Float64Array(TRACE_TILE_PX);
+            const rowY = new Float64Array(TRACE_TILE_PX);
+            for (let i = 0; i < TRACE_TILE_PX; i++) {
+                const [lon, lat] = fromWorldPixel([tx * TRACE_TILE_PX + i + 0.5, ty * TRACE_TILE_PX + i + 0.5]);
+                colX[i] = (lon - minLon) * frame.kx;
+                rowY[i] = (lat - minLat) * frame.ky;
+                const c = Math.floor(colX[i] / ROAD_CELL_M);
+                const r = Math.floor(rowY[i] / ROAD_CELL_M);
+                colCell[i] = c >= 0 && c < cols ? c : -1;
+                rowCell[i] = r >= 0 && r < rows ? r : -1;
+            }
+            // Hue of each arrow pixel inside the extent (-1 elsewhere).
+            const hue = new Float32Array(TRACE_TILE_PX * TRACE_TILE_PX).fill(-1);
+            for (let j = 0; j < TRACE_TILE_PX; j++) {
+                if (rowCell[j] < 0) continue;
+                for (let i = 0; i < TRACE_TILE_PX; i++) {
+                    if (colCell[i] < 0) continue;
+                    const k = (j * TRACE_TILE_PX + i) * 4;
+                    if (data[k + 3] === 0) continue;
+                    const red = data[k];
+                    const green = data[k + 1];
+                    const blue = data[k + 2];
+                    const high = red > green ? (red > blue ? red : blue) : (green > blue ? green : blue);
+                    const low = red < green ? (red < blue ? red : blue) : (green < blue ? green : blue);
+                    if (high - low < 100) continue; // greyish: not an arrow (same test as pixelHue)
+                    hue[j * TRACE_TILE_PX + i] = pixelHue(red, green, blue);
+                }
+            }
+            for (let start = 0; start < hue.length; start++) {
+                if (hue[start] < 0) continue;
+                const pix = [start];
+                const hues = [hue[start]];
+                hue[start] = -1;
+                let [sx, sy, hs, hc] = [0, 0, 0, 0];
+                for (let h = 0; h < pix.length; h++) {
+                    const k = pix[h];
+                    const [i, j] = [k % TRACE_TILE_PX, Math.floor(k / TRACE_TILE_PX)];
+                    sx += colX[i];
+                    sy += rowY[j];
+                    hs += Math.sin(hues[h] * Math.PI / 180);
+                    hc += Math.cos(hues[h] * Math.PI / 180);
+                    for (const n of [i > 0 ? k - 1 : -1, i < TRACE_TILE_PX - 1 ? k + 1 : -1, k - TRACE_TILE_PX, k + TRACE_TILE_PX]) {
+                        if (n < 0 || n >= hue.length || hue[n] < 0) continue;
+                        pix.push(n);
+                        hues.push(hue[n]);
+                        hue[n] = -1;
+                    }
+                }
+                pixels += pix.length;
+                arrows.push({
+                    pix, hues, colCell, rowCell, colX, rowY, x: sx / pix.length, y: sy / pix.length,
+                    heading: (Math.atan2(hs, hc) * 180 / Math.PI + 360) % 360,
+                });
+            }
+        }
+        const glitches = roadGlitches(arrows);
+        // Grid of the arrows, GPS glitches left out.
+        const counts = new Uint32Array(cols * rows);
+        const bins = new Uint32Array(cols * rows * 8);
+        const sumX = new Float64Array(cols * rows);
+        const sumY = new Float64Array(cols * rows);
+        for (const a of arrows) {
+            if (a.glitch) continue;
+            a.pix.forEach((k, h) => {
+                const [i, j] = [k % TRACE_TILE_PX, Math.floor(k / TRACE_TILE_PX)];
+                const cell = a.rowCell[j] * cols + a.colCell[i];
+                counts[cell]++;
+                sumX[cell] += a.colX[i];
+                sumY[cell] += a.rowY[j];
+                bins[cell * 8 + (Math.floor((a.hues[h] + 22.5) / 45) % 8)]++;
+            });
+        }
+        return {
+            frame, cols, rows, counts, bins, sumX, sumY, tiles: keys.length, pixels, glitches,
+            arrows: arrows.length, glitchArrows: arrows.filter((a) => a.glitch).length,
+        };
+    }
+
+    /** Cells of the grid within ROAD_COVER_M of a loaded segment (any road type): their traces are that segment's. */
+    function roadCoveredCells(grid, segments) {
+        const { frame, cols, rows } = grid;
+        const covered = new Uint8Array(cols * rows);
+        const reach = Math.ceil(ROAD_COVER_M / ROAD_CELL_M);
+        const disk = [];
+        for (let dy = -reach; dy <= reach; dy++) {
+            for (let dx = -reach; dx <= reach; dx++) if (Math.hypot(dx, dy) * ROAD_CELL_M <= ROAD_COVER_M + ROAD_CELL_M / 2) disk.push([dx, dy]);
+        }
+        const stamp = (c, r) => {
+            for (const [dx, dy] of disk) {
+                const [x, y] = [c + dx, r + dy];
+                if (x >= 0 && x < cols && y >= 0 && y < rows) covered[y * cols + x] = 1;
+            }
+        };
+        for (const seg of segments) {
+            const pts = (seg.geometry?.coordinates ?? []).map(frame.toXY);
+            let last = -1;
+            for (let i = 1; i < pts.length; i++) {
+                const [a, b] = [pts[i - 1], pts[i]];
+                const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / ROAD_CELL_M));
+                for (let k = 0; k <= steps; k++) {
+                    const c = Math.floor((a[0] + ((b[0] - a[0]) * k) / steps) / ROAD_CELL_M);
+                    const r = Math.floor((a[1] + ((b[1] - a[1]) * k) / steps) / ROAD_CELL_M);
+                    if (c < -reach || c >= cols + reach || r < -reach || r >= rows + reach || r * cols + c === last) continue;
+                    last = r * cols + c;
+                    stamp(c, r);
+                }
+            }
+        }
+        return covered;
+    }
+
+    /** Zhang-Suen thinning of the binary image `img` (cols x rows, border cells must be 0), in place: one cell wide lines. */
+    async function thinCells(img, cols, rows) {
+        const remove = [];
+        const p = new Uint8Array(8);
+        for (let changed = true, pass = 0; changed; pass++) {
+            changed = false;
+            for (const step of [0, 1]) {
+                remove.length = 0;
+                for (let r = 1; r < rows - 1; r++) {
+                    for (let c = 1; c < cols - 1; c++) {
+                        const i = r * cols + c;
+                        if (!img[i]) continue;
+                        // Neighbours clockwise from "north" (row - 1).
+                        p[0] = img[i - cols]; p[1] = img[i - cols + 1]; p[2] = img[i + 1]; p[3] = img[i + cols + 1];
+                        p[4] = img[i + cols]; p[5] = img[i + cols - 1]; p[6] = img[i - 1]; p[7] = img[i - cols - 1];
+                        const count = p[0] + p[1] + p[2] + p[3] + p[4] + p[5] + p[6] + p[7];
+                        if (count < 2 || count > 6) continue;
+                        let transitions = 0;
+                        for (let k = 0; k < 8; k++) if (!p[k] && p[(k + 1) % 8]) transitions++;
+                        if (transitions !== 1) continue;
+                        if (step === 0 ? (p[0] && p[2] && p[4]) || (p[2] && p[4] && p[6]) : (p[0] && p[2] && p[6]) || (p[0] && p[4] && p[6])) continue;
+                        remove.push(i);
+                    }
+                }
+                for (const i of remove) img[i] = 0;
+                if (remove.length) changed = true;
+            }
+            if (pass % 2 === 1) await yieldToBrowser();
+        }
+    }
+
+    /**
+     * Marks the GPS glitches among the arrows (`a.glitch`): when fixes are missing, the GPS layer shows a straight run
+     * of arrows all with the same heading, exactly on a line (seen in Algeria: across fields and buildings, sometimes
+     * several trips side by side 2-3 m apart, each a perfect line, with a kink where two such legs meet). Only arrows
+     * of ROAD_ARROW_MIN_PX to ROAD_ARROW_MAX_PX pixels are tested (a busy road's arrows merge into larger blobs). From
+     * each arrow a chain is followed: the next arrow lies ahead along the chain's line (its heading for the first step,
+     * then the line from the first arrow to the last one), within ROAD_LINK_M and ROAD_GLITCH_CONE_DEG, has the same
+     * heading as the first one (within ROAD_GLITCH_HEADING_DEG), from the second arrow on lies within
+     * ROAD_GLITCH_STEP_M of the line (the chain stops at a kink: each straight leg is judged alone) and is the one nearest that line (lateral offset plus
+     * ROAD_GLITCH_ALONG_WEIGHT times the distance: the arrows of a parallel trip 2-3 m away are not taken). A chain of
+     * ROAD_GLITCH_MIN_ARROWS over ROAD_GLITCH_SPAN_M whose arrows stray less than ROAD_GLITCH_TOL_M (RMS) from their
+     * principal axis is a glitch: real fixes scatter by meters and their headings vary. Returns the glitch chains
+     * ({ arrows, span, rms, x, y }) for the log.
+     */
+    function roadGlitches(arrows) {
+        const rad = Math.PI / 180;
+        const tested = arrows.filter((a) => a.pix.length >= ROAD_ARROW_MIN_PX && a.pix.length <= ROAD_ARROW_MAX_PX);
+        const bucket = ROAD_LINK_M;
+        const buckets = new Map();
+        for (const a of tested) {
+            const key = `${Math.floor(a.x / bucket)}/${Math.floor(a.y / bucket)}`;
+            if (!buckets.has(key)) buckets.set(key, []);
+            buckets.get(key).push(a);
+        }
+        const cosCone = Math.cos(ROAD_GLITCH_CONE_DEG * rad);
+        const found = [];
+        for (const a of tested) {
+            const chain = [a];
+            let [ux, uy] = [Math.sin(a.heading * rad), Math.cos(a.heading * rad)];
+            let span = 0;
+            for (let last = a; chain.length < 200;) {
+                const [bx, by] = [Math.floor(last.x / bucket), Math.floor(last.y / bucket)];
+                let next = null;
+                let best = Infinity;
+                for (let dy = -1; dy <= 1; dy++) {
+                    for (let dx = -1; dx <= 1; dx++) {
+                        for (const b of buckets.get(`${bx + dx}/${by + dy}`) ?? []) {
+                            if (chain.includes(b) || headingGap(a.heading, b.heading) > ROAD_GLITCH_HEADING_DEG) continue;
+                            const [vx, vy] = [b.x - last.x, b.y - last.y];
+                            const d = Math.hypot(vx, vy);
+                            if (d < 0.5 || d > ROAD_LINK_M) continue;
+                            const along = (vx * ux + vy * uy) / d;
+                            if (along < cosCone) continue;
+                            // Once the line is known (two arrows), the chain stops at a kink: each leg is judged alone.
+                            if (chain.length > 1 && Math.abs((b.x - a.x) * uy - (b.y - a.y) * ux) > ROAD_GLITCH_STEP_M) continue;
+                            const score = d * (Math.sqrt(Math.max(0, 1 - along * along)) + ROAD_GLITCH_ALONG_WEIGHT);
+                            if (score < best) {
+                                best = score;
+                                next = b;
+                            }
+                        }
+                    }
+                }
+                if (!next) break;
+                chain.push(next);
+                last = next;
+                span = Math.hypot(last.x - a.x, last.y - a.y);
+                if (span > 1) [ux, uy] = [(last.x - a.x) / span, (last.y - a.y) / span];
+            }
+            if (chain.length < ROAD_GLITCH_MIN_ARROWS || span < ROAD_GLITCH_SPAN_M) continue;
+            const [mx, my] = [chain.reduce((t, c) => t + c.x, 0) / chain.length, chain.reduce((t, c) => t + c.y, 0) / chain.length];
+            let [sxx, syy, sxy] = [0, 0, 0];
+            for (const c of chain) {
+                sxx += (c.x - mx) ** 2;
+                syy += (c.y - my) ** 2;
+                sxy += (c.x - mx) * (c.y - my);
+            }
+            // Smallest eigenvalue of the covariance: mean squared distance to the principal axis.
+            const rms = Math.sqrt(Math.max(0, (sxx + syy) / 2 - Math.sqrt(((sxx - syy) / 2) ** 2 + sxy ** 2)) / chain.length);
+            if (rms >= ROAD_GLITCH_TOL_M || chain.every((c) => c.glitch)) continue;
+            for (const c of chain) c.glitch = true;
+            found.push({ arrows: chain.length, span, rms, x: a.x, y: a.y });
+        }
+        return found;
+    }
+
+    /**
+     * Joins the trace points into lines (read-only). A trace point is an uncovered cell with ROAD_POINT_MIN_PIXELS
+     * arrow pixels whose headings share an axis (mean of the doubled heading angles: both directions of a road give
+     * the same axis, a crossing gives none). Each point is joined to one point ahead and one behind along its axis
+     * (within ROAD_LINK_M, the joining line within ROAD_LINK_CONE_DEG of both points' axes), the one nearest the axis
+     * (lateral offset plus ROAD_LINK_ALONG_WEIGHT times the distance): the arrows of a single trip, ~20 m apart, become
+     * a line, also in curves, while a parallel road a few meters away is not joined. The GPS glitches are already out
+     * of the grid (roadGlitches). Returns { mask (cells of the points and joining lines, never covered), points, links }.
+     */
+    function roadTraceLinks(grid, covered) {
+        const { cols, rows, counts, bins } = grid;
+        const n = cols * rows;
+        const rad = Math.PI / 180;
+        const points = [];
+        const pointAt = new Int32Array(n).fill(-1);
+        for (let i = 0; i < n; i++) {
+            if (covered[i] || counts[i] < ROAD_POINT_MIN_PIXELS) continue;
+            let sin2 = 0;
+            let cos2 = 0;
+            for (let b = 0; b < 8; b++) {
+                sin2 += bins[i * 8 + b] * Math.sin(b * 90 * rad);
+                cos2 += bins[i * 8 + b] * Math.cos(b * 90 * rad);
+            }
+            if (Math.hypot(sin2, cos2) < 0.3 * counts[i]) continue; // headings across each other: no axis
+            const axis = Math.atan2(sin2, cos2) / 2; // bearing of the axis (0 = north), modulo 180 degrees
+            pointAt[i] = points.length;
+            points.push({ i, c: i % cols, r: Math.floor(i / cols), ux: Math.sin(axis), uy: Math.cos(axis) });
+        }
+        const mask = new Uint8Array(n);
+        const draw = (p, q) => {
+            const steps = Math.max(Math.abs(q.c - p.c), Math.abs(q.r - p.r));
+            for (let k = 0; k <= steps; k++) {
+                const i = Math.round(p.r + ((q.r - p.r) * k) / steps) * cols + Math.round(p.c + ((q.c - p.c) * k) / steps);
+                if (!covered[i]) mask[i] = 1;
+            }
+        };
+        const reach = Math.ceil(ROAD_LINK_M / ROAD_CELL_M);
+        const cosCone = Math.cos(ROAD_LINK_CONE_DEG * rad);
+        let links = 0;
+        for (const p of points) {
+            mask[p.i] = 1;
+            const best = [-1, -1];
+            const bestD = [Infinity, Infinity];
+            for (let dy = -reach; dy <= reach; dy++) {
+                const y = p.r + dy;
+                if (y < 0 || y >= rows) continue;
+                for (let dx = -reach; dx <= reach; dx++) {
+                    const x = p.c + dx;
+                    if (x < 0 || x >= cols || (!dx && !dy)) continue;
+                    const j = pointAt[y * cols + x];
+                    if (j < 0) continue;
+                    const d = Math.hypot(dx, dy);
+                    if (d * ROAD_CELL_M > ROAD_LINK_M) continue;
+                    const along = (dx * p.ux + dy * p.uy) / d;
+                    const side = along >= cosCone ? 0 : along <= -cosCone ? 1 : -1;
+                    if (side < 0) continue;
+                    const q = points[j];
+                    if (Math.abs((dx * q.ux + dy * q.uy) / d) < cosCone) continue;
+                    const score = d * (Math.sqrt(Math.max(0, 1 - along * along)) + ROAD_LINK_ALONG_WEIGHT);
+                    if (score >= bestD[side]) continue;
+                    best[side] = j;
+                    bestD[side] = score;
+                }
+            }
+            for (const j of best) {
+                if (j < 0) continue;
+                draw(p, points[j]);
+                links++;
+            }
+        }
+        return { mask, points: points.length, links };
+    }
+
+    /**
+     * Trace pixels heading along the path (`forward`, bearing of its cells in order) and against it (`backward`): the
+     * heading bins of the cells within ROAD_BAND_CELLS of the path, each cell counted once, a bin counting forward
+     * (backward) when its center is within 67.5 degrees of the local bearing (of the opposite one). `points` = trace
+     * cells counted.
+     */
+    function roadPathDirections(grid, path) {
+        const { cols, rows, counts, bins } = grid;
+        const counted = new Set();
+        let forward = 0;
+        let backward = 0;
+        for (let k = 0; k < path.length; k++) {
+            const [a, b] = [path[Math.max(0, k - 3)], path[Math.min(path.length - 1, k + 3)]];
+            const bearing = Math.atan2((b % cols) - (a % cols), Math.floor(b / cols) - Math.floor(a / cols)) * 180 / Math.PI;
+            const [c, r] = [path[k] % cols, Math.floor(path[k] / cols)];
+            for (let dy = -ROAD_BAND_CELLS; dy <= ROAD_BAND_CELLS; dy++) {
+                for (let dx = -ROAD_BAND_CELLS; dx <= ROAD_BAND_CELLS; dx++) {
+                    const [x, y] = [c + dx, r + dy];
+                    if (x < 0 || x >= cols || y < 0 || y >= rows) continue;
+                    const i = y * cols + x;
+                    if (!counts[i] || counted.has(i)) continue;
+                    counted.add(i);
+                    for (let bin = 0; bin < 8; bin++) {
+                        const w = bins[i * 8 + bin];
+                        if (!w) continue;
+                        if (headingGap(bin * 45, bearing) <= 67.5) forward += w;
+                        else if (headingGap(bin * 45, bearing + 180) <= 67.5) backward += w;
+                    }
+                }
+            }
+        }
+        return { forward, backward, points: counted.size };
+    }
+
+    /**
+     * Cuts a skeleton path (`xy` in meters, `cells` alongside) where it turns by more than ROAD_MAX_TURN_DEG between
+     * the ROAD_TURN_SPAN_M before and after a point (at the sharpest point of each such bend): the longest path of a
+     * skeleton may run along a road, through a junction and back along another one. Returns [{ xy, cells, length }].
+     */
+    function splitAtTurns(xy, cells) {
+        const cum = [0];
+        for (let k = 1; k < xy.length; k++) cum.push(cum[k - 1] + Math.hypot(xy[k][0] - xy[k - 1][0], xy[k][1] - xy[k - 1][1]));
+        const turn = xy.map((p, k) => {
+            let [i0, i1] = [k, k];
+            while (i0 > 0 && cum[k] - cum[i0] < ROAD_TURN_SPAN_M) i0--;
+            while (i1 < xy.length - 1 && cum[i1] - cum[k] < ROAD_TURN_SPAN_M) i1++;
+            if (i0 === k || i1 === k) return 0;
+            const [u, v] = [[p[0] - xy[i0][0], p[1] - xy[i0][1]], [xy[i1][0] - p[0], xy[i1][1] - p[1]]];
+            const cos = (u[0] * v[0] + u[1] * v[1]) / (Math.hypot(...u) * Math.hypot(...v));
+            return Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI;
+        });
+        const cuts = [];
+        for (let k = 0; k < xy.length; k++) {
+            if (turn[k] <= ROAD_MAX_TURN_DEG) continue;
+            let best = k;
+            for (; k < xy.length && turn[k] > ROAD_MAX_TURN_DEG; k++) if (turn[k] > turn[best]) best = k;
+            cuts.push(best);
+        }
+        const pieces = [];
+        let from = 0;
+        for (const cut of [...cuts, xy.length - 1]) {
+            if (cut > from) pieces.push({ xy: xy.slice(from, cut + 1), cells: cells.slice(from, cut + 1), length: cum[cut] - cum[from] });
+            from = cut;
+        }
+        return pieces;
+    }
+
+    /**
+     * Roads of the visible GPS traces that no segment covers (read-only): the trace pixels are counted on a grid
+     * (roadTraceGrid), the cells within ROAD_COVER_M of a loaded segment dropped (roadCoveredCells), the trace points
+     * joined along their axis (roadTraceLinks); the joined lines, widened by ROAD_BAND_CELLS, are thinned to a
+     * skeleton (thinCells). In each piece of skeleton the longest path (two breadth-first searches) longer than
+     * ROAD_MIN_LENGTH_M is a road; the skeleton within ROAD_CLEAR_M of it is cleared and the search starts again, so
+     * the branches long enough become roads too. Each path gets its direction from the headings near it
+     * (roadPathDirections, directionFinding; two-way under ROAD_DIRECTION_MIN_POINTS), is smoothed (ROAD_SMOOTH_CELLS),
+     * centered on its traces (fitTraces; kept as is when they cannot be measured, as with sparse arrows), simplified (douglasPeucker,
+     * TRACE_DP_EPSILON_M) and kept if still longer than ROAD_MIN_LENGTH_M. Returns { lines (longest first, at most
+     * ROAD_MAX_CREATED), dropped, log }.
+     */
+    async function planTraceRoads(extent, template, onProgress) {
+        const log = [];
+        const grid = await roadTraceGrid(extent, template, onProgress);
+        const { frame, cols, rows } = grid;
+        const [minLon, minLat, maxLon, maxLat] = extent;
+        const margin = ROAD_COVER_M / 111000 * 2;
+        const segments = (await sdk.DataModel.Segments.getAll()).filter((s) => (s.geometry?.coordinates ?? []).some(([lon, lat]) =>
+            lon >= minLon - margin && lon <= maxLon + margin && lat >= minLat - margin && lat <= maxLat + margin)
+            || lineInExtent(s.geometry?.coordinates ?? [], extent));
+        const covered = roadCoveredCells(grid, segments);
+        const n = cols * rows;
+        const links = roadTraceLinks(grid, covered);
+        // Band of ROAD_BAND_CELLS around the joined lines (both directions of a road merge), never into the covered
+        // cells nor the border, then thinned to its axis.
+        const closed = new Uint8Array(n);
+        let roadCells = 0;
+        for (let r = ROAD_BAND_CELLS; r < rows - ROAD_BAND_CELLS; r++) {
+            for (let c = ROAD_BAND_CELLS; c < cols - ROAD_BAND_CELLS; c++) {
+                const i = r * cols + c;
+                if (covered[i]) continue;
+                let any = 0;
+                for (let dy = -ROAD_BAND_CELLS; dy <= ROAD_BAND_CELLS && !any; dy++) {
+                    for (let dx = -ROAD_BAND_CELLS; dx <= ROAD_BAND_CELLS && !any; dx++) any = links.mask[i + dy * cols + dx];
+                }
+                closed[i] = any;
+                roadCells += any;
+            }
+        }
+        onProgress(0.85);
+        await yieldToBrowser();
+        await thinCells(closed, cols, rows);
+        const skeleton = closed;
+
+        // Longest paths of the skeleton (breadth-first searches, 8 neighbours).
+        const parent = new Int32Array(n);
+        const seen = new Int32Array(n);
+        let epoch = 0;
+        const neighbours = [-cols - 1, -cols, -cols + 1, -1, 1, cols - 1, cols, cols + 1];
+        const bfs = (start) => {
+            epoch++;
+            seen[start] = epoch;
+            parent[start] = -1;
+            const queue = [start];
+            for (let head = 0; head < queue.length; head++) {
+                const i = queue[head];
+                for (const d of neighbours) {
+                    const j = i + d;
+                    if (j < 0 || j >= n || !skeleton[j] || seen[j] === epoch) continue;
+                    seen[j] = epoch;
+                    parent[j] = i;
+                    queue.push(j);
+                }
+            }
+            return queue; // in breadth-first order: the last one is the farthest
+        };
+        const cellXY = (i) => [((i % cols) + 0.5) * ROAD_CELL_M, (Math.floor(i / cols) + 0.5) * ROAD_CELL_M];
+        const clearReach = Math.ceil(ROAD_CLEAR_M / ROAD_CELL_M);
+        const paths = [];
+        for (let start = 0; start < n; start++) {
+            while (skeleton[start]) {
+                const reached = bfs(start);
+                // A piece too small to hold a path long enough (diagonal steps: ROAD_CELL_M * sqrt 2 each).
+                if (reached.length * ROAD_CELL_M * Math.SQRT2 < ROAD_MIN_LENGTH_M) {
+                    for (const i of reached) skeleton[i] = 0;
+                    break;
+                }
+                const a = reached[reached.length - 1];
+                const fromA = bfs(a);
+                const b = fromA[fromA.length - 1];
+                const path = [];
+                for (let i = b; i !== -1; i = parent[i]) path.push(i);
+                const xy = path.map(cellXY);
+                let length = 0;
+                for (let k = 1; k < xy.length; k++) length += Math.hypot(xy[k][0] - xy[k - 1][0], xy[k][1] - xy[k - 1][1]);
+                if (length < ROAD_MIN_LENGTH_M) {
+                    for (const i of fromA) skeleton[i] = 0;
+                    break;
+                }
+                for (const piece of splitAtTurns(xy, path)) if (piece.length >= ROAD_MIN_LENGTH_M) paths.push(piece);
+                for (const i of path) {
+                    const [c, r] = [i % cols, Math.floor(i / cols)];
+                    for (let dy = -clearReach; dy <= clearReach; dy++) {
+                        for (let dx = -clearReach; dx <= clearReach; dx++) {
+                            const [x, y] = [c + dx, r + dy];
+                            if (x >= 0 && x < cols && y >= 0 && y < rows) skeleton[y * cols + x] = 0;
+                        }
+                    }
+                }
+            }
+        }
+        log.push(`${grid.tiles} tile(s), ${grid.pixels} trace pixel(s), ${segments.length} segment(s) nearby, `
+            + `${grid.arrows} arrow(s) (${grid.glitchArrows} in GPS glitches), ${links.points} trace point(s), ${links.links} link(s), ${roadCells} road cell(s) of ${ROAD_CELL_M} m, `
+            + `${paths.length} path(s) over ${ROAD_MIN_LENGTH_M} m`);
+        for (const g of grid.glitches) log.push(`GPS glitch left out: ${g.arrows} arrows on a perfectly straight line over `
+            + `${Math.round(g.span)} m (RMS ${g.rms.toFixed(2)} m) from ${frame.toLonLat([g.x, g.y]).map((v) => v.toFixed(6))}`);
+        paths.sort((p, q) => q.length - p.length);
+
+        const lines = [];
+        let dropped = 0;
+        for (const [index, path] of paths.entries()) {
+            if (lines.length >= ROAD_MAX_CREATED) {
+                dropped++;
+                continue;
+            }
+            onProgress(0.9 + (0.1 * index) / paths.length);
+            // Moving average (the ends stay): removes the staircase of the cells.
+            const smooth = path.xy.map((p, k) => {
+                if (k === 0 || k === path.xy.length - 1) return p;
+                const reach = Math.min(ROAD_SMOOTH_CELLS, k, path.xy.length - 1 - k);
+                let [x, y] = [0, 0];
+                for (let d = -reach; d <= reach; d++) {
+                    x += path.xy[k + d][0];
+                    y += path.xy[k + d][1];
+                }
+                return [x / (2 * reach + 1), y / (2 * reach + 1)];
+            });
+            let coords = douglasPeucker(smooth.map(frame.toLonLat), TRACE_DP_EPSILON_M);
+            // Direction from the traces, like the analysis of a segment of unknown direction (directionFinding):
+            // one-way when the other way has under ANALYZE_BOTH_SHARE of them; two-way with too few traces (a single
+            // trip is no proof of a one-way road): under ROAD_DIRECTION_MIN_POINTS points or ROAD_ONE_WAY_MIN_PX_PER_M.
+            const m = roadPathDirections(grid, path.cells);
+            const total = m.forward + m.backward;
+            const density = Math.max(m.forward, m.backward) / path.length;
+            let direction = 'TWO_WAY';
+            const shares = total ? `A->B ${Math.round((100 * m.forward) / total)}%, B->A ${Math.round((100 * m.backward) / total)}%, `
+                + `${m.points} point(s), ${density.toFixed(1)} px/m` : 'no trace';
+            if (total && m.points >= ROAD_DIRECTION_MIN_POINTS && density >= ROAD_ONE_WAY_MIN_PX_PER_M) direction = directionFinding({}, m).fix;
+            // A one-way road is drawn in its direction (A to B): the line is reversed for traces running B to A.
+            if (direction === 'B_TO_A') {
+                coords = coords.slice().reverse();
+                direction = 'A_TO_B';
+            }
+            let fit = null;
+            try {
+                // Centered between the traces of both directions on a two-way road, on its own traces on a one-way one.
+                fit = await fitTraces(coords, direction === 'TWO_WAY' ? [0, 180] : [0], template);
+                if (fit.line) coords = fit.line;
+            } catch (e) {
+                if (!e?.traceRefusal) throw e;
+            }
+            coords = douglasPeucker(coords, TRACE_DP_EPSILON_M);
+            const length = lineLength({ coordinates: coords });
+            const how = fit?.line ? `centered on the traces (max offset ${fit.max.toFixed(1)} m)`
+                : fit?.drifted ? 'not centered (the fit drifted away)'
+                    : fit?.max != null ? 'already centered' : 'not centered (traces not measured)';
+            if (coords.length < 2 || length <= ROAD_MIN_LENGTH_M) {
+                log.push(`path of ${Math.round(path.length)} m: dropped, ${Math.round(length)} m once ${how}`);
+                continue;
+            }
+            log.push(`path of ${Math.round(path.length)} m: road of ${Math.round(length)} m, ${coords.length} point(s), ${how}, `
+                + `${direction === 'TWO_WAY' ? 'two-way' : 'one-way'} (${shares})`);
+            lines.push({ coords, direction });
+        }
+        return { lines, dropped, log };
+    }
+
+    /**
+     * True when the segment is on "None" street and "None" city: it has a street (`primaryStreetId`) and its address
+     * has an empty street and an empty city (an unnamed segment, without street, is not).
+     */
+    function isEmptyAddress(address, segment) {
+        if (segment?.primaryStreetId == null) return false;
+        const street = address?.street;
+        const city = address?.city;
+        return Boolean(street && city && (street.isEmpty || !street.name) && (city.isEmpty || !city.name));
+    }
+
+    /** Address of a segment, or null if it cannot be read. */
+    async function readAddress(segmentId) {
+        try {
+            return await sdk.DataModel.Segments.getAddress({ segmentId });
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /**
+     * Id of the "None" street (empty street of the empty city) for the country and state of `address` (top country
+     * and top state otherwise), created when missing. `Segments.updateAddress` only takes street ids
+     * (`primaryStreetId`, `alternateStreetIds`): names are rejected ("Attributes to update not provided", checked in
+     * WME). The empty city and street exist in WME (`isEmpty`, name '').
+     */
+    async function noneStreetId(address) {
+        const { Cities, Countries, States, Streets } = sdk.DataModel;
+        const countryId = address?.country?.id ?? (await Countries.getTopCountry())?.id;
+        if (countryId == null) throw new Error('unknown country');
+        let stateId = address?.state?.id ?? address?.city?.stateId;
+        if (stateId == null) {
+            try {
+                stateId = (await States.getTopState())?.id;
+            } catch (e) { /* no top state: the country's default one */ }
+        }
+        const find = async (fn) => {
+            try {
+                return (await fn()) ?? null;
+            } catch (e) {
+                return null;
+            }
+        };
+        let city = null;
+        if (stateId != null) city = await find(() => Cities.getCity({ cityName: '', countryId, stateId }));
+        city ??= await find(() => Cities.getCity({ cityName: '', countryId }));
+        city ??= (await Cities.getAll()).find((c) => c.isEmpty && c.countryId === countryId && (stateId == null || c.stateId === stateId)) ?? null;
+        if (!city) {
+            const data = { cityName: '', countryId };
+            if (stateId != null) data.stateId = stateId;
+            city = await Cities.addCity(data);
+        }
+        if (city?.id == null) throw new Error('"None" city not found');
+        let street = await find(() => Streets.getStreet({ streetName: '', cityId: city.id }));
+        street ??= (await Streets.getAll()).find((st) => st.isEmpty && st.cityId === city.id) ?? null;
+        street ??= await Streets.addStreet({ streetName: '', cityId: city.id });
+        if (street?.id == null) throw new Error('"None" street not found');
+        return street.id;
+    }
+
+    /**
+     * Creates an unsaved Street segment for each line ({ coords, direction }: TWO_WAY, or A_TO_B along coords for a
+     * one-way road) (`addSegment`, never connected to anything, then `updateSegment` with that direction and
+     * `updateAddress` on the "None" street of the "None" city (noneStreetId), both verified by re-reading). Each one counts as one scripted edit (key
+     * `r<stamp>-<index>`, alias of the segment so that a later cleanup of it adds nothing). The new segments are
+     * found by diffing Segments.getAll() around addSegment, never from its return value. Returns their ids.
+     */
+    async function createTraceRoads(lines) {
+        await refreshCountry();
+        quotaBlocked = false;
+        cleanRunning = true;
+        runLog = new Map();
+        const stamp = Date.now().toString(36);
+        const created = [];
+        let noneStreet = null;
+        try {
+            for (const [index, { coords, direction }] of lines.entries()) {
+                const key = `r${stamp}-${index}`;
+                if (!reserveEdits([key])) break;
+                const before = new Set((await sdk.DataModel.Segments.getAll()).map((s) => s.id));
+                try {
+                    await sdk.DataModel.Segments.addSegment({ geometry: { type: 'LineString', coordinates: coords }, roadType: ROAD_TYPE_STREET });
+                } catch (e) {
+                    console.warn(`[${SCRIPT_ID}] création d'un segment sur les traces GPS impossible`, e);
+                    continue;
+                }
+                const ids = (await sdk.DataModel.Segments.getAll()).filter((s) => s.id < 0 && !before.has(s.id)).map((s) => s.id);
+                if (!ids.length) {
+                    console.warn(`[${SCRIPT_ID}] segment sur les traces GPS introuvable après sa création`);
+                    continue;
+                }
+                logChange('traceRoad', ids);
+                for (const id of ids) {
+                    editKeyAliases.set(id, key);
+                    const seg = await segmentById(id);
+                    // A piece split by WME may run the other way than the line: its own direction then is B to A.
+                    const pts = seg?.geometry?.coordinates;
+                    const reversed = direction !== 'TWO_WAY' && pts?.length >= 2 && ids.length > 1
+                        && haversine(pts[0], coords[coords.length - 1]) < haversine(pts[0], coords[0]);
+                    const wanted = direction === 'TWO_WAY' ? 'TWO_WAY' : reversed ? 'B_TO_A' : 'A_TO_B';
+                    if (!seg || segmentDirection(seg) === wanted) continue;
+                    try {
+                        await sdk.DataModel.Segments.updateSegment({ segmentId: id, direction: wanted });
+                    } catch (e) {
+                        console.warn(`[${SCRIPT_ID}] segment ${id} : passage en ${wanted} impossible`, e);
+                    }
+                    const after = await segmentById(id);
+                    if (after && segmentDirection(after) === wanted) logChange('direction', [id]);
+                    else console.warn(`[${SCRIPT_ID}] segment ${id} : sens ${after ? segmentDirection(after) : '?'} au lieu de ${wanted}`);
+                }
+                // "None" street and "None" city (a new segment has no street at all).
+                for (const id of ids) {
+                    if (isEmptyAddress(await readAddress(id), await segmentById(id))) continue;
+                    try {
+                        noneStreet ??= await noneStreetId(await readAddress(id));
+                        await sdk.DataModel.Segments.updateAddress({ segmentId: id, primaryStreetId: noneStreet });
+                    } catch (e) {
+                        console.warn(`[${SCRIPT_ID}] segment ${id} : rue et ville « Aucune » impossibles`, e);
+                    }
+                    if (isEmptyAddress(await readAddress(id), await segmentById(id))) logChange('address', [id]);
+                    else console.warn(`[${SCRIPT_ID}] segment ${id} : adresse toujours différente de « Aucune » rue / « Aucune » ville`);
+                }
+                created.push(...ids);
+            }
+        } finally {
+            runLog = null;
+            cleanRunning = false;
+        }
+        return created;
+    }
+
+    /**
+     * Roads button: creates a segment (two-way, or one-way in the direction of the traces) on each road of the visible GPS traces longer than ROAD_MIN_LENGTH_M
+     * that no segment covers (planTraceRoads, then createTraceRoads), and selects them. No selection needed.
+     */
+    async function runTraceRoads() {
+        if (busyNow || cleanRunning || isModal()) return;
+        const template = gpsTileUrlTemplate();
+        if (!template) {
+            showToast(t('traceRoadFailed', t('traceWhy').noLayer), 5000);
+            return;
+        }
+        setBusy(true);
+        hideReport();
+        const progress = showProgress(t('traceRoadProgress', 0));
+        let created = null;
+        let plan = null;
+        try {
+            const extent = await sdk.Map.getMapExtent();
+            plan = await planTraceRoads(extent, template, (f) => progress.update(t('traceRoadProgress', Math.round(f * 100)), f));
+            if (debugEnabled()) for (const line of plan.log) console.log(`[${SCRIPT_ID}] debug: traceRoad: ${line}`);
+            if (plan.lines.length) created = await createTraceRoads(plan.lines);
+        } catch (e) {
+            if (e?.roadRefusal) showToast(t('traceRoadFailed', t('traceRoadTooLarge', e.tiles)), 6000);
+            else {
+                console.warn(`[${SCRIPT_ID}] routes des traces GPS impossibles`, e);
+                showToast(t('traceRoadFailed', t('traceWhy').fetchFailed), 5000);
+            }
+            return;
+        } finally {
+            progress.close();
+            setBusy(false);
+        }
+        if (!plan.lines.length) {
+            showToast(t('traceRoadNone'), 5000);
+            return;
+        }
+        if (!created?.length) {
+            if (!quotaBlocked) showToast(t('traceRoadWriteFailed'), 5000);
+            return;
+        }
+        const segments = (await Promise.all(created.map(segmentById))).filter(Boolean);
+        const km = segments.reduce((sum, s) => sum + lineLength(s.geometry), 0) / 1000;
+        const oneWay = segments.filter((s) => segmentDirection(s) !== 'TWO_WAY').length;
+        showToast(t('traceRoadDone', segments.length, oneWay, km.toFixed(1)), 6000);
+        await selectSegments(created);
     }
 
     /**
