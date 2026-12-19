@@ -66,6 +66,7 @@ These buttons act on the selected segments only (they are disabled while nothing
   - Not changed: segments shorter than 10 m, roundabout segments, tunnel or underground segments (no GPS signal there: the traces nearby belong to other roads), segments whose traces jump from one road to another (stacked ramps of an interchange), and segments with traces on less than 60% of their length. A segment needing more than 64 tiles (roughly over 1 km) is refused: select part of it.
 - **Clone** refuses a selection containing a roundabout segment. It creates a copy of each selected segment (road type, direction, street and city, elevation, flags and speed limits), shifted 5 m to the right when the selection is rather vertical, 5 m down otherwise. The copies of segments connected to each other are connected too (also at junctions of 3 or 4 selected segments; a closed loop stays open where it starts), but never to existing segments: nothing is done when a copy's end would land within 0.5 m of an existing node, and a copy that WME connected to an existing segment anyway is deleted at once. The copies are selected afterwards, ready to be shifted.
 - **Junctions** creates a junction wherever two selected segments cross without one (WME intersection: both are split and share the new node), then starts again with the pieces created until no crossing is left; no segment is deleted. Never between different elevation levels (bridge, tunnel), with a railroad or a runway, between a road and a non-routable path, nor on a roundabout; a crossing within 1 m of a segment end is ignored; no shape point is removed. Saved segments must be visible on screen and within your rank and editing area.
+- **Turns** allows all turns at both end nodes of the selected segments (`Nodes.allowNodeTurns`); nodes whose turns cannot be edited, virtual nodes and nodes whose turns are all allowed already are skipped.
 
 ### 5. Direction analysis
 
@@ -121,6 +122,7 @@ Functions that are the same in every country (not configurable):
 | Shift, roundabouts | Selection (and the segments connected to a moved node); saved ones only within your rank and editing area |
 | Clone | Selection; the originals are never modified |
 | Junctions | Selection (and the pieces created); saved ones only when visible on screen and within your rank and editing area |
+| Turns | End nodes of the selection whose turns you may edit |
 | Direction analysis | Selection, otherwise visible segments; each fix within your rank and editing area |
 | Summary before applying | Cleanup actions (fish and cleanup buttons) |
 

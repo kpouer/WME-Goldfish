@@ -267,6 +267,7 @@
                 traceNode: (nodeId, m) => `Nœud ${nodeId} déplacé de ${m} m sur les traces GPS`,
                 clone: (m, dir) => `Copié ${m} m vers ${dir} (nouveau segment non connecté aux segments existants)`,
                 junction: (n, others) => `Coupé à ${n} croisement(s) pour créer une jonction (avec ${others})`,
+                turns: (nodes) => `Tous les virages autorisés au(x) nœud(s) ${nodes}`,
             },
             planQuota: (n, left) => `Environ ${n} édition(s) scriptée(s) ; il en reste ${left} dans l'heure`,
             planQuotaOver: (n, left) => `Environ ${n} édition(s) scriptée(s) pour ${left} restante(s) dans l'heure : l'exécution s'arrêtera au plafond`,
@@ -342,6 +343,10 @@
             junctionDesc: `Là où deux segments sélectionnés se croisent sans jonction, crée la jonction (intersection de WME : les deux segments sont coupés et partagent le nouveau nœud), puis recommence avec les morceaux créés jusqu'à ce qu'il ne reste aucun croisement. Aucun segment n'est supprimé, et un segment qui se croise lui-même n'est jamais coupé sur lui-même. Jamais entre deux niveaux différents (pont, tunnel), avec une voie ferrée ou une piste d'aéroport, entre une route et un chemin non routable, ni sur un rond-point ; un croisement à moins de ${JUNCTION_END_CLEARANCE_M} m d'une extrémité est ignoré. Un segment enregistré doit être visible à l'écran et modifiable avec votre rang et votre zone d'édition. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais.`,
             junctionNoSelection: 'Goldfish : sélectionnez les segments qui se croisent',
             junctionNothing: 'Goldfish : aucun croisement sans jonction entre les segments sélectionnés (niveaux différents, non visibles ou non modifiables exclus)',
+            turns: 'Autoriser tous les virages sur les segments sélectionnés',
+            turnsDesc: 'Autorise tous les virages aux deux extrémités (nœuds) des segments sélectionnés. Les virages interdits par une restriction ou par le sens unique ne sont pas touchés. Les nœuds non modifiables sont ignorés.',
+            turnsNoSelection: 'Goldfish : sélectionnez les segments dont les virages doivent être autorisés',
+            turnsNothing: 'Goldfish : aucun virage à autoriser sur les segments sélectionnés (déjà autorisés, nœuds non modifiables ou sans autre segment)',
             driveSegment: 'Créer un segment suivant le trajet de l\'UR',
             driveSegmentDesc: 'Avec une demande de mise à jour (UR) contenant le trajet de l\'utilisateur, crée un segment non enregistré qui suit ce trajet (simplifié), non connecté, puis le sélectionne.',
             driveSegmentNone: 'Goldfish : cette UR ne contient pas de trajet',
@@ -401,7 +406,6 @@
             reloadDataDone: (before, after) => `Goldfish : données rechargées (${before} → ${after} segments et nœuds)`,
             reloadDataFailed: (msg) => `Goldfish : rechargement interrompu (${msg})`,
             reloadDataLoaded: (segments, nodes) => `En mémoire : ${segments} segments, ${nodes} nœuds`,
-            reloadDataEdits: (n) => `Modifications non enregistrées : ${n}`,
             alignNothing: 'Goldfish : segments sélectionnés déjà droits et alignés',
             alignRefused: (why) => `Goldfish : alignement impossible (${why})`,
             alignWhy: {
@@ -462,6 +466,7 @@
                 traceNode: (nodeId, m) => `Node ${nodeId} moved ${m} m onto the GPS traces`,
                 clone: (m, dir) => `Copied ${m} m ${dir} (new segment not connected to existing segments)`,
                 junction: (n, others) => `Split at ${n} crossing(s) to create a junction (with ${others})`,
+                turns: (nodes) => `All turns allowed at node(s) ${nodes}`,
             },
             planQuota: (n, left) => `About ${n} scripted edit(s); ${left} left this hour`,
             planQuotaOver: (n, left) => `About ${n} scripted edit(s) for ${left} left this hour: the run will stop at the cap`,
@@ -537,6 +542,10 @@
             junctionDesc: `Where two selected segments cross without a junction, creates the junction (WME intersection: both segments are split and share the new node), then starts again with the pieces created until no crossing is left. No segment is deleted, and a segment crossing itself is never cut on itself. Never between two different elevation levels (bridge, tunnel), with a railroad or a runway, between a road and a non-routable path, nor on a roundabout; a crossing within ${JUNCTION_END_CLEARANCE_M} m of a segment end is ignored. A saved segment must be visible on screen and editable with your rank and editing area. Standalone action, applied directly without a summary: the fish never runs it.`,
             junctionNoSelection: 'Goldfish: select the segments that cross',
             junctionNothing: 'Goldfish: no crossing without a junction between the selected segments (different levels, not visible or not editable excluded)',
+            turns: 'Allow all turns on the selected segments',
+            turnsDesc: 'Allows every turn at both ends (nodes) of the selected segments. Turns forbidden by a restriction or by a one-way direction are not touched. Nodes that cannot be edited are skipped.',
+            turnsNoSelection: 'Goldfish: select the segments whose turns must be allowed',
+            turnsNothing: 'Goldfish: no turn to allow on the selected segments (already allowed, nodes not editable or with no other segment)',
             driveSegment: 'Create a segment following the UR drive',
             driveSegmentDesc: 'With an update request (UR) that contains the user\'s drive, creates an unsaved, unconnected segment following that drive (simplified), then selects it.',
             driveSegmentNone: 'Goldfish: this UR has no drive',
@@ -596,7 +605,6 @@
             reloadDataDone: (before, after) => `Goldfish: data reloaded (${before} → ${after} segments and nodes)`,
             reloadDataFailed: (msg) => `Goldfish: reload interrupted (${msg})`,
             reloadDataLoaded: (segments, nodes) => `In memory: ${segments} segments, ${nodes} nodes`,
-            reloadDataEdits: (n) => `Unsaved edits: ${n}`,
             alignNothing: 'Goldfish: the selected segments are already straight and aligned',
             alignRefused: (why) => `Goldfish: cannot align (${why})`,
             alignWhy: {
@@ -624,16 +632,18 @@
         {
             version: '0.33.0',
             fr: [
+                'Nouveau bouton Virages : autorise tous les virages aux extrémités des segments sélectionnés.',
                 'Nouveau bouton Jonctions : là où deux segments sélectionnés se croisent sans jonction, il crée la jonction, puis recommence avec les morceaux créés. Aucun segment n\'est supprimé ; jamais entre deux niveaux différents.',
                 'Le panneau des demandes de mise à jour a un bouton qui crée des segments suivant le trajet, en sautant les parties déjà couvertes par un segment.',
-                'Le bouton de rechargement affiche les segments et nœuds chargés, et un compteur de modifications non sauvegardées (✎N) apparaît à côté.',
+                'Le bouton de rechargement affiche les segments et nœuds chargés.',
                 'Koifish : les segments ajoutés depuis des suggestions gardent leur nom, leur sens, leur type de route et leur drapeau « non revêtu ».',
                 'Onglet Scripts : le titre n\'affiche plus que le nom du script.',
             ],
             en: [
+                'New Turns button: allows all turns at the ends of the selected segments.',
                 'New Junctions button: where two selected segments cross without a junction, it creates the junction, then starts again with the pieces created. No segment is deleted; never between two different levels.',
                 'The update request panel has a button that creates segments following the drive, skipping the parts already covered by a segment.',
-                'The reload button shows the segments and nodes loaded, and an unsaved edits counter (✎N) appears next to it.',
+                'The reload button shows the segments and nodes loaded.',
                 'Koifish: segments added from suggestions keep their name, direction, road type and "unpaved" flag.',
                 'Scripts tab: the title only shows the script name.',
             ],
@@ -1873,7 +1883,7 @@
     /** Actions, in the order they are applied (checkboxes and toolbar buttons). */
     const ACTIONS = ['geometry'];
     /** Standalone actions: a toolbar button each, no checkbox, never run by the fish (Clean). */
-    const STANDALONE_ACTIONS = ['straighten', 'align', 'trace', 'clone', 'junction'];
+    const STANDALONE_ACTIONS = ['straighten', 'align', 'trace', 'clone', 'junction', 'turns'];
     /** Actions applied by runDirect (no summary): the standalone buttons. */
     const DIRECT_ACTIONS = STANDALONE_ACTIONS;
     /**
@@ -1887,6 +1897,8 @@
         clone: { d: 'M3 14L14 3M10 21L21 10M15.5 15.5l3 3M18.5 15.5v3h-3' },
         // Two roads crossing, the new junction as a ringed node.
         junction: { d: 'M3 8l18 8M8 21l8-18', dots: [[12, 12, 3.6, true], [12, 12, 1.4]] },
+        // A node with a straight road and a turn leaving it, both with an arrow head.
+        turns: { d: 'M4 12h16M17 9l3 3-3 3M12 12v-7M9.5 7.5L12 5l2.5 2.5M12 12v7', dots: [[12, 12, 1.8]] },
         analyze: { d: 'M10.5 3.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15.5 15.5L21 21M7 10.5h6.5M11.5 8l2.5 2.5-2.5 2.5' },
         rejectSuggestions: { d: 'M5 5l14 14M19 5L5 19' },
         driveSegment: { d: 'M3.5 18C8 18 6 8 11 8s4 8 9.5 5M18 3v6M15 6h6' },
@@ -2090,8 +2102,6 @@
     let rollbackButton = null;
     let reloadButton = null;
     let loadedLabel = null;
-    let editsLabel = null;
-    let unsavedEditCount = 0;
     /** Install URL of the published version (the manager offers the update when it is opened). */
     let updateUrl = GREASYFORK_PAGE_URL;
 
@@ -2230,9 +2240,6 @@
         loadedLabel = document.createElement('span');
         loadedLabel.className = 'gf-loaded';
         reloadButton.appendChild(loadedLabel);
-        // Counter of the unsaved edits (WME's own count, whoever made them).
-        editsLabel = document.createElement('span');
-        editsLabel.className = 'gf-loaded';
         reloadButton.addEventListener('click', (e) => {
             e.stopPropagation();
             runReloadData();
@@ -2265,7 +2272,7 @@
         };
         actionsGroup.append(group(...SUGGESTION_BUTTONS.map((key) => actionButtons[key])),
             group(...[...STANDALONE_ACTIONS, 'analyze'].map((key) => actionButtons[key])),
-            group(...ACTIONS.map((key) => actionButtons[key])), group(rollbackButton, reloadButton, editsLabel));
+            group(...ACTIONS.map((key) => actionButtons[key])), group(rollbackButton, reloadButton));
 
         toolbar.append(grip, cleanButton, updateButton, actionsGroup, collapseButton);
 
@@ -3249,8 +3256,6 @@
         if (!loadedLabel) return;
         const { segments, nodes } = loadedCounts();
         loadedLabel.textContent = `${compactCount(segments)}/${compactCount(nodes)}`;
-        editsLabel.textContent = `✎${compactCount(unsavedEditCount)}`;
-        editsLabel.title = t('reloadDataEdits', unsavedEditCount);
         reloadButton.title = `${t('reloadDataTitle')}\n\n${t('reloadDataLoaded', segments, nodes)}`;
     }
 
@@ -5396,6 +5401,75 @@
     }
 
     /**
+     * Plans "allow all turns" on the selection (read-only): every node at the ends of the selected segments that
+     * joins at least two segments, is not virtual, can have its turns edited (`Nodes.canEditTurns`) and still has a
+     * turn that is not allowed (when the SDK lists them). Returns { ids, moves: [{ nodeId, segmentIds }], log }.
+     */
+    async function planTurns(sim, deleted) {
+        const result = { ids: [], moves: [], log: [] };
+        const selected = (await selectedSegmentIds()).filter((id) => !deleted.has(id) && sim.has(id));
+        const bySegments = new Map();
+        for (const id of selected) {
+            for (const nodeId of [sim.get(id).fromNodeId, sim.get(id).toNodeId]) {
+                if (nodeId == null) continue;
+                if (!bySegments.has(nodeId)) bySegments.set(nodeId, []);
+                bySegments.get(nodeId).push(id);
+            }
+        }
+        for (const [nodeId, segmentIds] of bySegments) {
+            const why = await turnsRefusal(nodeId);
+            if (why) {
+                result.log.push(`node ${nodeId}: ignored (${why})`);
+                continue;
+            }
+            result.moves.push({ nodeId, segmentIds });
+            result.log.push(`node ${nodeId}: all turns allowed`);
+        }
+        result.ids = [...new Set(result.moves.flatMap((m) => m.segmentIds))];
+        return result;
+    }
+
+    /** Reason why the turns of a node must not be changed (null = they may be): shared by the plan and the write. */
+    async function turnsRefusal(nodeId) {
+        const node = await nodeById(nodeId);
+        if (!node) return 'unknown node';
+        if ((node.connectedSegmentIds?.length ?? 0) < 2) return 'fewer than two segments';
+        if (await isVirtualNode(nodeId)) return 'virtual node';
+        try {
+            if ((await sdk.DataModel.Nodes.canEditTurns({ nodeId })) !== true) return 'turns not editable';
+        } catch (e) {
+            return 'turns not editable';
+        }
+        // Skip a node whose turns are all allowed already (when the SDK can list them).
+        try {
+            const turns = await sdk.DataModel.Turns.getTurnsThroughNode({ nodeId });
+            if (Array.isArray(turns) && turns.length && turns.every((turn) => turn.isAllowed)) return 'all turns already allowed';
+        } catch (e) { /* not listed: assume some are not allowed */ }
+        return null;
+    }
+
+    /**
+     * Writes the planned "allow all turns": `Nodes.allowNodeTurns` per node, re-checked and reserved (`n<id>`)
+     * before the call.
+     */
+    async function allowTurns({ moves }) {
+        let done = 0;
+        for (const { nodeId, segmentIds } of moves) {
+            if (quotaBlocked) break;
+            if (await turnsRefusal(nodeId)) continue;
+            if (!reserveEdits([`n${nodeId}`])) break;
+            try {
+                await sdk.DataModel.Nodes.allowNodeTurns({ nodeId });
+                logChange('turns', segmentIds);
+                done++;
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] virages non autorisés au nœud ${nodeId}`, e);
+            }
+        }
+        console.log(`[${SCRIPT_ID}] ${done}/${moves.length} nœud(s) : tous les virages autorisés`);
+    }
+
+    /**
      * Plans the junctions of the selection (read-only): every pair of selected segments that cross (crossingPoints)
      * without junctionPairRefusal, both allowed by geometryRefusal(SPLIT_PERMISSIONS) (saved ones visible in the map
      * extent). Returns { ids, crossings: [{ ids: [a, b], points }], log }. The pieces created at write time are
@@ -5907,6 +5981,13 @@
                 Object.assign(plan.steps.get('junction'), { crossings: result.crossings });
             }
         }
+        if (checked('turns')) {
+            const result = await planTurns(sim, deleted);
+            if (result.ids.length) {
+                add('turns', result.ids, result.moves.length);
+                Object.assign(plan.steps.get('turns'), { moves: result.moves });
+            }
+        }
         plan.rows = await describeSegments(plan, new Map(all.map((s) => [s.id, s])));
         if (debugEnabled()) {
             try {
@@ -5922,7 +6003,7 @@
         const keys = new Set();
         for (const [kind, { ids, moves }] of plan.steps) {
             // A copy is a new object: counted once per original (key c<id>), the original is not modified.
-            for (const id of ids) if (kind === 'clone') keys.add(`c${id}`); else keys.add(editKey(id));
+            if (kind !== 'turns') for (const id of ids) keys.add(kind === 'clone' ? `c${id}` : editKey(id));
             for (const { nodeId } of moves ?? []) keys.add(`n${nodeId}`);
         }
         plan.estimate = [...keys].filter((k) => !pending.has(k)).length;
@@ -5965,6 +6046,11 @@
             const result = await planClone(sim, deleted);
             if (result.refusal) console.log(`${tag} clone: refused (${result.why})`);
             else for (const line of result.log) console.log(`${tag} clone: ${line}`);
+        }
+        if (actions.has('turns')) {
+            const result = await planTurns(sim, deleted);
+            for (const line of result.log) console.log(`${tag} turns: ${line}`);
+            if (!result.ids.length) console.log(`${tag} turns: nothing to do`);
         }
         if (actions.has('junction')) {
             const result = await planJunctions(sim, deleted);
@@ -6122,6 +6208,10 @@
                 }
                 continue;
             }
+            if (kind === 'turns') {
+                for (const id of step.ids) push(id, describe.turns(step.moves.filter((m) => m.segmentIds.includes(id)).map((m) => m.nodeId).join(', ')));
+                continue;
+            }
             for (const id of new Set(step.ids)) {
                 if (kind === 'geometry' || kind === 'straighten') {
                     const { before, after } = step.perId?.get(id) ?? {};
@@ -6170,6 +6260,7 @@
             ['trace', traceSegments],
             ['clone', cloneSegments],
             ['junction', junctionSegments],
+            ['turns', allowTurns],
         ];
         try {
             for (const [key, fn] of steps) {
@@ -6797,7 +6888,7 @@
                 refreshAgain = false;
                 await refreshCountry();
                 // No unsaved change left: everything was undone, nothing to count.
-                unsavedEditCount = await sdk.Editing.getUnsavedChangesCount();
+                const unsavedEditCount = await sdk.Editing.getUnsavedChangesCount();
                 if (!cleanRunning && unsavedEditCount === 0) discardPendingEdits();
                 shortSegments = await findShortSegments();
                 unconnectedNodes = await findUnconnectedNodes();

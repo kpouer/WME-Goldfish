@@ -3,11 +3,12 @@
 ## Depuis la 0.31.0 (version 0.33.0)
 
 ### Nouveautés
+- Nouveau bouton **Virages** : autorise tous les virages aux deux extrémités des segments sélectionnés (nœuds modifiables seulement).
 - Nouveau bouton **Jonctions** : là où deux segments sélectionnés se croisent sans jonction, il crée la jonction, puis recommence avec les morceaux créés jusqu'à ce qu'il ne reste aucun croisement. Aucun segment n'est supprimé ; jamais entre deux niveaux différents, avec une voie ferrée ou une piste, ni sur un rond-point.
 - Une fenêtre « Nouveautés » s'affiche une seule fois après une mise à jour, avec les changements de toutes les versions depuis la dernière vue, regroupés par version. Rien ne s'affiche à la première installation.
 - Les jonctions de deux segments dont le virage est autorisé par les sens mais désactivé dans les données de virage (flèche rouge de WME) sont entourées en orange.
 - Le panneau des demandes de mise à jour a un bouton qui crée des segments suivant le trajet, en sautant les parties déjà couvertes par un segment.
-- Le bouton de rechargement affiche toujours le nombre de segments et de nœuds chargés, et un compteur de modifications non sauvegardées (✎N) apparaît à côté.
+- Le bouton de rechargement affiche toujours le nombre de segments et de nœuds chargés.
 - **Intégration de WME RA Util et de WME Segment Shift Utility** (0.31.1) : leur fenêtre reste accrochée à la barre d'outils, toujours dépliée, et ne s'affiche que pour son type de sélection (rond-point ou autres segments). Options dans l'onglet Scripts : intégration (activée par défaut) et affichage seulement au survol du poisson.
 
 ### Changements

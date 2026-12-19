@@ -36,6 +36,7 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 | | **GPS traces**: realign on the GPS traces (see below) | Selection |
 | | **Clone**: copy the selection 5 m to the east (or south), connections included | Selection (not roundabouts) |
 | | **Junctions**: create the junctions where two selected segments cross without one (same level only, nothing deleted) | Selection |
+| | **Turns**: allow all turns at the ends of the selected segments | Selection |
 | | **Direction analysis**: list the segments whose direction does not match the GPS traces (see below) | Selection, otherwise the visible segments |
 | ↶ | **Rollback**: undo Goldfish's own changes (not yours) with WME's undo | |
 | « | Collapse the bar to the fish and its counters (» expands it) | |
@@ -191,6 +192,7 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 | | **Traces GPS** : réaligne sur les traces GPS (voir plus bas) | Sélection |
 | | **Cloner** : copie la sélection à 5 m à l'est (ou au sud), connexions comprises | Sélection (hors ronds-points) |
 | | **Jonctions** : crée les jonctions là où deux segments sélectionnés se croisent sans jonction (même niveau seulement, rien n'est supprimé) | Sélection |
+| | **Virages** : autorise tous les virages aux extrémités des segments sélectionnés | Sélection |
 | | **Analyse du sens** : liste les segments dont le sens ne correspond pas aux traces GPS (voir plus bas) | Sélection, sinon les segments visibles |
 | ↶ | **Annuler** : défait les modifications de Goldfish (pas les vôtres) avec l'annulation de WME | |
 | « | Réduire la barre au poisson et à ses compteurs (» la déplie) | |
