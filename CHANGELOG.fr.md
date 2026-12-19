@@ -11,6 +11,7 @@
 - **Intégration de WME RA Util et de WME Segment Shift Utility** (0.31.1) : leur fenêtre reste accrochée à la barre d'outils, toujours dépliée, et ne s'affiche que pour son type de sélection (rond-point ou autres segments). Options dans l'onglet Scripts : intégration (activée par défaut) et affichage seulement au survol du poisson.
 
 ### Changements
+- Le rond violet signalant une extrémité de segment trop proche du point de forme suivant devient un halo violet qui recouvre le début du segment.
 - Koifish : les segments ajoutés depuis des suggestions gardent leur nom, leur sens, leur type de route et leur drapeau « non revêtu ». Les actions « Aucune » rue/ville et attributs sont supprimées.
 - Onglet Scripts : le titre n'affiche plus que le nom du script, sans le numéro de version.
 

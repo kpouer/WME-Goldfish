@@ -36,8 +36,9 @@
     const LAYER_NAME = 'goldfish-short-segments';
     const UNCONNECTED_LAYER_NAME = 'goldfish-unconnected-segments';
     const CLOSE_SHAPE_LAYER_NAME = 'goldfish-close-shape-points';
-    const CLOSE_SHAPE_COLOR = '#9c27b0'; // purple circle: segment end closer than CLOSE_SHAPE_M to its next shape point
+    const CLOSE_SHAPE_COLOR = '#9c27b0'; // purple halo: segment end closer than CLOSE_SHAPE_M to its next shape point
     const CLOSE_SHAPE_M = 1;
+    const CLOSE_SHAPE_HALO_PX = 12; // length on screen of the purple halo along the segment, from its end
     const HALO_LAYER_NAME = 'goldfish-planned-segments';
     const HOVER_LAYER_NAME = 'goldfish-hovered-segment';
     const HOVER_NODE_LAYER_NAME = 'goldfish-hovered-node';
@@ -216,7 +217,7 @@
     let shortSuggestions = [];
     /** Unconnected nodes of the segments */
     let unconnectedNodes = [];
-    /** Segment ends closer than CLOSE_SHAPE_M to the next shape point: [{ segmentId, end, coordinates }] */
+    /** Segment ends closer than CLOSE_SHAPE_M to the next shape point: [{ segmentId, end, line }] (line starts at that end) */
     let closeShapeEnds = [];
 
     // ---------------------------------------------------------------- init
@@ -303,7 +304,7 @@
             shortcutTaken: (keys) => `${keys} est déjà utilisé`,
             geometry: 'Simplifier la géométrie (points de forme, nœuds inutiles)',
             geometryMergeUnsaved: 'Simplifier la géométrie (points de forme, nœuds inutiles ; fusion limitée aux segments non enregistrés)',
-            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse (quel que soit l'angle au nœud ; jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées ; les micro-doglegs, premier et dernier point de forme à moins de ${DOGLEG_PROTECT_M} m de leur nœud où la ligne tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}°, ne sont jamais touchés). Un autre point de forme où la ligne forme un angle de moins de ${MIN_SHAPE_ANGLE_DEG}° (pointe) est toujours retiré. Un rond violet signale une extrémité de segment à moins de ${CLOSE_SHAPE_M} m du point de forme suivant.`,
+            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse (quel que soit l'angle au nœud ; jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées ; les micro-doglegs, premier et dernier point de forme à moins de ${DOGLEG_PROTECT_M} m de leur nœud où la ligne tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}°, ne sont jamais touchés). Un autre point de forme où la ligne forme un angle de moins de ${MIN_SHAPE_ANGLE_DEG}° (pointe) est toujours retiré. Un halo violet recouvre le début d'un segment dont l'extrémité est à moins de ${CLOSE_SHAPE_M} m du point de forme suivant.`,
             straighten: 'Rendre rectilignes les segments sélectionnés',
             straightenDesc: 'Retire tous les points de forme des segments sélectionnés : chacun devient une ligne droite entre ses deux nœuds, qui ne bougent pas. Action indépendante, appliquée directement sans résumé : le poisson ne l\'exécute jamais. Un segment enregistré doit être visible à l\'écran et modifiable avec votre rang et votre zone d\'édition.',
             straightenNoSelection: 'Goldfish : sélectionnez les segments à rendre rectilignes',
@@ -498,7 +499,7 @@
             shortcutTaken: (keys) => `${keys} is already in use`,
             geometry: 'Simplify geometry (shape points, useless nodes)',
             geometryMergeUnsaved: 'Simplify geometry (shape points, useless nodes; merge limited to unsaved segments)',
-            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits (whatever the angle at the node; never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept; micro-doglegs, the first and last shape points within ${DOGLEG_PROTECT_M} m of their node where the line turns by at least ${DOGLEG_MIN_DEVIATION_DEG}°, are never touched). Any other shape point where the line makes an angle sharper than ${MIN_SHAPE_ANGLE_DEG}° (spike) is always removed. A purple circle flags a segment end less than ${CLOSE_SHAPE_M} m from the next shape point.`,
+            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits (whatever the angle at the node; never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept; micro-doglegs, the first and last shape points within ${DOGLEG_PROTECT_M} m of their node where the line turns by at least ${DOGLEG_MIN_DEVIATION_DEG}°, are never touched). Any other shape point where the line makes an angle sharper than ${MIN_SHAPE_ANGLE_DEG}° (spike) is always removed. A purple halo covers the start of a segment whose end is less than ${CLOSE_SHAPE_M} m from the next shape point.`,
             straighten: 'Straighten the selected segments',
             straightenDesc: 'Removes every shape point of the selected segments: each one becomes a straight line between its two nodes, which do not move. Standalone action, applied directly without a summary: the fish never runs it. A saved segment must be visible on screen and editable with your rank and editing area.',
             straightenNoSelection: 'Goldfish: select the segments to straighten',
@@ -712,11 +713,11 @@
             styleRules: [{
                 style: {
                     strokeColor: CLOSE_SHAPE_COLOR,
-                    strokeOpacity: 1,
-                    strokeWidth: 2,
-                    fillColor: CLOSE_SHAPE_COLOR,
+                    strokeOpacity: 0.6,
+                    strokeWidth: 14,
+                    strokeLinecap: 'round',
                     fillOpacity: 0,
-                    pointRadius: 12,
+                    pointRadius: 0,
                 },
             }],
         });
@@ -1424,8 +1425,10 @@
             const c = segment.geometry?.coordinates;
             if (!c || c.length < 3 || segment.junctionId != null) continue;
             const last = c.length - 1;
-            if (haversine(c[0], c[1]) < CLOSE_SHAPE_M) result.push({ segmentId: segment.id, end: 'from', coordinates: c[0] });
-            if (haversine(c[last], c[last - 1]) < CLOSE_SHAPE_M) result.push({ segmentId: segment.id, end: 'to', coordinates: c[last] });
+            if (haversine(c[0], c[1]) < CLOSE_SHAPE_M) result.push({ segmentId: segment.id, end: 'from', line: c });
+            if (haversine(c[last], c[last - 1]) < CLOSE_SHAPE_M) {
+                result.push({ segmentId: segment.id, end: 'to', line: [...c].reverse() });
+            }
         }
         return result;
     }
@@ -1438,6 +1441,58 @@
         const [lon1, lat1] = c[0];
         const [lon2, lat2] = c[c.length - 1];
         return [(lon1 + lon2) / 2, (lat1 + lat2) / 2];
+    }
+
+    /** First `length` meters of a polyline ([lon, lat] positions), interpolated on the edge where it stops. */
+    function polylineStart(coords, length) {
+        const out = [coords[0]];
+        let left = length;
+        for (let i = 1; i < coords.length; i++) {
+            const d = haversine(coords[i - 1], coords[i]);
+            if (d >= left) {
+                const k = d > 0 ? left / d : 0;
+                const [a, b] = [coords[i - 1], coords[i]];
+                out.push([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]);
+                return out;
+            }
+            out.push(coords[i]);
+            left -= d;
+        }
+        return out;
+    }
+
+    /** Meters per screen pixel at `lat`, from the map extent and the map element width (null if unknown). */
+    async function metersPerPixel(lat) {
+        const extent = await sdk.Map.getMapExtent();
+        const el = document.getElementById('map') || document.documentElement;
+        const width = el.getBoundingClientRect().width;
+        if (!width) return null;
+        return (extent[2] - extent[0]) / width * localFrame([0, lat]).kx;
+    }
+
+    /**
+     * Purple halo over the first CLOSE_SHAPE_HALO_PX pixels of each segment whose end is too close to its next shape
+     * point (a length in pixels, so it is redrawn on zoom).
+     */
+    async function drawCloseShapeHalos() {
+        await sdk.Map.removeAllFeaturesFromLayer({ layerName: CLOSE_SHAPE_LAYER_NAME });
+        if (!closeShapeEnds.length) return;
+        let mpp = null;
+        try {
+            mpp = await metersPerPixel(closeShapeEnds[0].line[0][1]);
+        } catch (e) {
+            // fallback below
+        }
+        const length = (mpp || 0.3) * CLOSE_SHAPE_HALO_PX;
+        await sdk.Map.addFeaturesToLayer({
+            layerName: CLOSE_SHAPE_LAYER_NAME,
+            features: closeShapeEnds.map(({ segmentId, end, line }) => ({
+                type: 'Feature',
+                id: `goldfish-close-${segmentId}-${end}`,
+                geometry: { type: 'LineString', coordinates: polylineStart(line, length) },
+                properties: { segmentId, end },
+            })),
+        });
     }
 
     async function drawHighlights() {
@@ -1454,18 +1509,7 @@
                 })),
             });
         }
-        await sdk.Map.removeAllFeaturesFromLayer({ layerName: CLOSE_SHAPE_LAYER_NAME });
-        if (closeShapeEnds.length) {
-            await sdk.Map.addFeaturesToLayer({
-                layerName: CLOSE_SHAPE_LAYER_NAME,
-                features: closeShapeEnds.map(({ segmentId, end, coordinates }) => ({
-                    type: 'Feature',
-                    id: `goldfish-close-${segmentId}-${end}`,
-                    geometry: { type: 'Point', coordinates },
-                    properties: { segmentId, end },
-                })),
-            });
-        }
+        await drawCloseShapeHalos();
         await sdk.Map.removeAllFeaturesFromLayer({ layerName: UNCONNECTED_LAYER_NAME });
         for (const { id, geometry } of unconnectedNodes) {
             await sdk.Map.addFeatureToLayer({
@@ -6785,7 +6829,7 @@
         sdk.Events.on({
             eventName: 'wme-data-model-objects-added',
             eventHandler: ({ dataModelName }) => {
-                // Segments loaded from the server too: their ends close to a shape point get a purple circle.
+                // Segments loaded from the server too: their ends close to a shape point get a purple halo.
                 if (dataModelName === 'segmentSuggestions' || dataModelName === 'segments') scheduleRefresh();
             },
         });
@@ -6807,6 +6851,12 @@
             },
         });
 
+        try {
+            // The purple halo has a length in pixels: redrawn at each zoom.
+            sdk.Events.on({ eventName: 'wme-map-zoom-changed', eventHandler: () => drawCloseShapeHalos().catch(() => {}) });
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] zoom events unavailable`, e);
+        }
         try {
             sdk.Events.on({ eventName: 'wme-selection-changed', eventHandler: onSelectionChanged });
         } catch (e) {

@@ -107,7 +107,7 @@ Goldfish draws markers on the map and updates them automatically while you edit:
 - **Unconnected nodes**: a dangling node is marked when another segment is closer than 5 m (at any distance for Primary
   Street, Minor/Major Highway, Freeway and Ramp). Only routable segments count: dangling paths, trails or stairways are
   ignored, and so are such segments as connection targets.
-- **Shape point too close to a node**: a segment end lying less than 1 m from the next shape point is circled in purple
+- **Shape point too close to a node**: a segment end lying less than 1 m from the next shape point gets a purple halo over the start of the segment
   (saved or unsaved segment), so you can fix that dogleg by hand.
 - **Short suggestions**: open segment suggestions of zero length get a dashed red circle: they must be rejected (WME
   refuses to save them).
@@ -266,8 +266,8 @@ Goldfish place des repères sur la carte et les met à jour automatiquement pend
 - **Nœuds non connectés** : un nœud en bout de segment est signalé quand un autre segment est à moins de 5 m (à toute
   distance pour Primary Street, Minor/Major Highway, Freeway et Ramp). Seuls les segments routables comptent : chemins,
   sentiers ou escaliers en cul-de-sac sont ignorés, et ne sont pas des cibles de connexion.
-- **Point de forme trop proche d'un nœud** : une extrémité de segment à moins de 1 m du point de forme suivant est
-  entourée en violet (segment enregistré ou non), pour corriger ce dogleg à la main.
+- **Point de forme trop proche d'un nœud** : un halo violet recouvre le début d'un segment dont l'extrémité est
+  à moins de 1 m du point de forme suivant (segment enregistré ou non), pour corriger ce dogleg à la main.
 - **Suggestions de longueur nulle** : les suggestions de segment ouvertes de longueur nulle sont entourées d'un cercle
   rouge en pointillés : elles doivent être rejetées (WME refuse de les enregistrer).
 
