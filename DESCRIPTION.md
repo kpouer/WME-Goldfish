@@ -35,11 +35,12 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 | | **Align**: put the intermediate nodes of a chain on the line between its two ends | Selection (a single chain) |
 | | **GPS traces**: realign on the GPS traces (see below) | Selection |
 | | **Clone**: copy the selection 5 m to the east (or south), connections included | Selection (not roundabouts) |
+| | **Junctions**: create the junctions where two selected segments cross without one (same level only, nothing deleted) | Selection |
 | | **Direction analysis**: list the segments whose direction does not match the GPS traces (see below) | Selection, otherwise the visible segments |
 | ↶ | **Rollback**: undo Goldfish's own changes (not yours) with WME's undo | |
 | « | Collapse the bar to the fish and its counters (» expands it) | |
 
-Straighten, align, GPS traces and clone need a selection (their buttons are disabled otherwise) and are applied at once,
+Straighten, align, GPS traces, clone and junctions need a selection (their buttons are disabled otherwise) and are applied at once,
 without a summary (WME's undo reverts them). Keyboard shortcuts, editable in the WME *Scripts* tab: `1` fish, `2`
 straighten, `3` align, `4` GPS traces. The *Scripts* tab also sets the actions run by the fish, the toolbar buttons
 shown, the toolbar orientation (horizontal or vertical), the halo color, and brings the toolbar back into view if it got
@@ -189,11 +190,12 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 | | **Aligner** : place les nœuds intermédiaires d'une chaîne sur la droite entre ses deux extrémités | Sélection (une seule chaîne) |
 | | **Traces GPS** : réaligne sur les traces GPS (voir plus bas) | Sélection |
 | | **Cloner** : copie la sélection à 5 m à l'est (ou au sud), connexions comprises | Sélection (hors ronds-points) |
+| | **Jonctions** : crée les jonctions là où deux segments sélectionnés se croisent sans jonction (même niveau seulement, rien n'est supprimé) | Sélection |
 | | **Analyse du sens** : liste les segments dont le sens ne correspond pas aux traces GPS (voir plus bas) | Sélection, sinon les segments visibles |
 | ↶ | **Annuler** : défait les modifications de Goldfish (pas les vôtres) avec l'annulation de WME | |
 | « | Réduire la barre au poisson et à ses compteurs (» la déplie) | |
 
-Rendre rectiligne, aligner, traces GPS et cloner nécessitent une sélection (leurs boutons sont désactivés sinon) et
+Rendre rectiligne, aligner, traces GPS, cloner et jonctions nécessitent une sélection (leurs boutons sont désactivés sinon) et
 s'appliquent directement, sans résumé (l'annulation de WME les défait). Raccourcis clavier, modifiables dans l'onglet
 *Scripts* de WME : `1` poisson, `2` rectiligne, `3` aligner, `4` traces GPS. L'onglet *Scripts* règle aussi les actions
 lancées par le poisson, les boutons affichés, l'orientation de la barre (horizontale ou verticale), la couleur du halo,

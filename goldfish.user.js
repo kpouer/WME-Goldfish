@@ -72,6 +72,13 @@
     const CLONE_OFFSET_M = 5;      // clone: copies placed this far to the east (vertical selection) or to the south
     const CLONE_NODE_CLEARANCE_M = 0.5; // clone: refused when a copy's end lands closer than this to an existing node
     const CLONE_EXTENSION_M = 1;   // clone: a chain ending at a junction is extended this far to cross the other one (then trimmed)
+    // Junctions: a crossing closer than this to a segment end (or to another crossing of the same pair) is not joined
+    // (it would leave a piece shorter than that; an end that close is an unconnected node, not a crossing).
+    const JUNCTION_END_CLEARANCE_M = 1;
+    const JUNCTION_NODE_M = 0.5;   // junctions: the new node must lie this close to the crossing (verification)
+    const JUNCTION_MAX_PASSES = 200; // junctions: at most this many intersections in one run (never loops forever)
+    // Junctions: never with these road types (Railroad, Runway/Taxiway): a road crossing them is not connected.
+    const JUNCTION_NEVER_ROAD_TYPES = new Set([18, 19]);
     // GPS traces alignment: WME's GPS layer tiles (arrows whose hue is their heading) read at this zoom.
     const TRACE_TILE_ZOOM = 18;    // about 0.2 m per pixel at mid latitudes
     const TRACE_TILE_PX = 512;     // size of a GPS tile
@@ -258,6 +265,7 @@
                 trace: (mean, max, before, after) => `Recalé sur les traces GPS (écart moyen ${mean} m, max ${max} m) : ${before} → ${after} points`,
                 traceNode: (nodeId, m) => `Nœud ${nodeId} déplacé de ${m} m sur les traces GPS`,
                 clone: (m, dir) => `Copié ${m} m vers ${dir} (nouveau segment non connecté aux segments existants)`,
+                junction: (n, others) => `Coupé à ${n} croisement(s) pour créer une jonction (avec ${others})`,
             },
             planQuota: (n, left) => `Environ ${n} édition(s) scriptée(s) ; il en reste ${left} dans l'heure`,
             planQuotaOver: (n, left) => `Environ ${n} édition(s) scriptée(s) pour ${left} restante(s) dans l'heure : l'exécution s'arrêtera au plafond`,
@@ -329,6 +337,10 @@
                 selfLoop: (id) => `le segment ${id} commence et finit au même nœud`,
                 junction: (id) => `plus de 4 segments sélectionnés se rejoignent au nœud ${id}`,
             },
+            junction: 'Créer les jonctions entre les segments sélectionnés qui se croisent',
+            junctionDesc: `Là où deux segments sélectionnés se croisent sans jonction, crée la jonction (intersection de WME : les deux segments sont coupés et partagent le nouveau nœud), puis recommence avec les morceaux créés jusqu'à ce qu'il ne reste aucun croisement. Aucun segment n'est supprimé, et un segment qui se croise lui-même n'est jamais coupé sur lui-même. Jamais entre deux niveaux différents (pont, tunnel), avec une voie ferrée ou une piste d'aéroport, entre une route et un chemin non routable, ni sur un rond-point ; un croisement à moins de ${JUNCTION_END_CLEARANCE_M} m d'une extrémité est ignoré. Un segment enregistré doit être visible à l'écran et modifiable avec votre rang et votre zone d'édition. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais.`,
+            junctionNoSelection: 'Goldfish : sélectionnez les segments qui se croisent',
+            junctionNothing: 'Goldfish : aucun croisement sans jonction entre les segments sélectionnés (niveaux différents, non visibles ou non modifiables exclus)',
             driveSegment: 'Créer un segment suivant le trajet de l\'UR',
             driveSegmentDesc: 'Avec une demande de mise à jour (UR) contenant le trajet de l\'utilisateur, crée un segment non enregistré qui suit ce trajet (simplifié), non connecté, puis le sélectionne.',
             driveSegmentNone: 'Goldfish : cette UR ne contient pas de trajet',
@@ -448,6 +460,7 @@
                 trace: (mean, max, before, after) => `Moved onto the GPS traces (mean offset ${mean} m, max ${max} m): ${before} → ${after} points`,
                 traceNode: (nodeId, m) => `Node ${nodeId} moved ${m} m onto the GPS traces`,
                 clone: (m, dir) => `Copied ${m} m ${dir} (new segment not connected to existing segments)`,
+                junction: (n, others) => `Split at ${n} crossing(s) to create a junction (with ${others})`,
             },
             planQuota: (n, left) => `About ${n} scripted edit(s); ${left} left this hour`,
             planQuotaOver: (n, left) => `About ${n} scripted edit(s) for ${left} left this hour: the run will stop at the cap`,
@@ -519,6 +532,10 @@
                 selfLoop: (id) => `segment ${id} starts and ends at the same node`,
                 junction: (id) => `more than 4 selected segments meet at node ${id}`,
             },
+            junction: 'Create the junctions between the selected segments that cross',
+            junctionDesc: `Where two selected segments cross without a junction, creates the junction (WME intersection: both segments are split and share the new node), then starts again with the pieces created until no crossing is left. No segment is deleted, and a segment crossing itself is never cut on itself. Never between two different elevation levels (bridge, tunnel), with a railroad or a runway, between a road and a non-routable path, nor on a roundabout; a crossing within ${JUNCTION_END_CLEARANCE_M} m of a segment end is ignored. A saved segment must be visible on screen and editable with your rank and editing area. Standalone action, applied directly without a summary: the fish never runs it.`,
+            junctionNoSelection: 'Goldfish: select the segments that cross',
+            junctionNothing: 'Goldfish: no crossing without a junction between the selected segments (different levels, not visible or not editable excluded)',
             driveSegment: 'Create a segment following the UR drive',
             driveSegmentDesc: 'With an update request (UR) that contains the user\'s drive, creates an unsaved, unconnected segment following that drive (simplified), then selects it.',
             driveSegmentNone: 'Goldfish: this UR has no drive',
@@ -606,12 +623,14 @@
         {
             version: '0.33.0',
             fr: [
+                'Nouveau bouton Jonctions : là où deux segments sélectionnés se croisent sans jonction, il crée la jonction, puis recommence avec les morceaux créés. Aucun segment n\'est supprimé ; jamais entre deux niveaux différents.',
                 'Le panneau des demandes de mise à jour a un bouton qui crée des segments suivant le trajet, en sautant les parties déjà couvertes par un segment.',
                 'Le bouton de rechargement affiche les segments et nœuds chargés, et un compteur de modifications non sauvegardées (✎N) apparaît à côté.',
                 'Koifish : les segments ajoutés depuis des suggestions gardent leur nom, leur sens, leur type de route et leur drapeau « non revêtu ».',
                 'Onglet Scripts : le titre n\'affiche plus que le nom du script.',
             ],
             en: [
+                'New Junctions button: where two selected segments cross without a junction, it creates the junction, then starts again with the pieces created. No segment is deleted; never between two different levels.',
                 'The update request panel has a button that creates segments following the drive, skipping the parts already covered by a segment.',
                 'The reload button shows the segments and nodes loaded, and an unsaved edits counter (✎N) appears next to it.',
                 'Koifish: segments added from suggestions keep their name, direction, road type and "unpaved" flag.',
@@ -1602,6 +1621,8 @@
     const GEOMETRY_PERMISSIONS = ['EDIT_GEOMETRY'];
     /** SDK permissions required to merge a segment (its geometry changes and the original segment disappears). */
     const MERGE_PERMISSIONS = ['EDIT_GEOMETRY', 'DELETE'];
+    /** SDK permissions required to split a segment at a new junction (its geometry changes, pieces replace it). */
+    const SPLIT_PERMISSIONS = ['EDIT_GEOMETRY', 'DELETE'];
     const DIRECTION_PERMISSIONS = ['EDIT_DIRECTIONS'];
 
     /** Reason of the last refusal by canModify (for logs). */
@@ -1808,7 +1829,7 @@
     /** Actions, in the order they are applied (checkboxes and toolbar buttons). */
     const ACTIONS = ['geometry'];
     /** Standalone actions: a toolbar button each, no checkbox, never run by the fish (Clean). */
-    const STANDALONE_ACTIONS = ['straighten', 'align', 'trace', 'clone'];
+    const STANDALONE_ACTIONS = ['straighten', 'align', 'trace', 'clone', 'junction'];
     /** Actions applied by runDirect (no summary): the standalone buttons. */
     const DIRECT_ACTIONS = STANDALONE_ACTIONS;
     /**
@@ -1820,6 +1841,7 @@
         straighten: { d: 'M4 18L20 6', dots: [[4, 18, 1.8], [20, 6, 1.8]] },
         align: { d: 'M3.5 18.5L20.5 5.5M5.5 5.5l3.5 3.5M9 6v3H6', dots: [[3.5, 18.5, 1.8], [12, 12, 1.8], [20.5, 5.5, 1.8]] },
         clone: { d: 'M3 14L14 3M10 21L21 10M15.5 15.5l3 3M18.5 15.5v3h-3' },
+        junction: { d: 'M4 4L20 20M20 4L4 20', dots: [[12, 12, 2.4]] },
         analyze: { d: 'M10.5 3.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15.5 15.5L21 21M7 10.5h6.5M11.5 8l2.5 2.5-2.5 2.5' },
         rejectSuggestions: { d: 'M5 5l14 14M19 5L5 19' },
         driveSegment: { d: 'M3.5 18C8 18 6 8 11 8s4 8 9.5 5M18 3v6M15 6h6' },
@@ -5273,6 +5295,223 @@
         }
     }
 
+    // ------------------------------------------------------- junctions
+
+    /**
+     * Points ([lon, lat]) where the polylines of segments `a` and `b` cross (local equirectangular projection around
+     * a's first point). A crossing within JUNCTION_END_CLEARANCE_M of an end of either segment (shared node, dangling
+     * end) or of another crossing of the pair is left out; parallel or overlapping edges never count.
+     */
+    function crossingPoints(a, b) {
+        const ca = a.geometry?.coordinates ?? [];
+        const cb = b.geometry?.coordinates ?? [];
+        if (ca.length < 2 || cb.length < 2) return [];
+        const { toXY, toLonLat } = localFrame(ca[0]);
+        const pa = ca.map(toXY);
+        const pb = cb.map(toXY);
+        const box = (pts) => pts.reduce((r, [x, y]) => [Math.min(r[0], x), Math.min(r[1], y), Math.max(r[2], x), Math.max(r[3], y)],
+            [Infinity, Infinity, -Infinity, -Infinity]);
+        const [ba, bb] = [box(pa), box(pb)];
+        if (ba[2] < bb[0] || bb[2] < ba[0] || ba[3] < bb[1] || bb[3] < ba[1]) return [];
+        const ends = [pa[0], pa[pa.length - 1], pb[0], pb[pb.length - 1]];
+        const near = (p, list) => list.some(([x, y]) => Math.hypot(p[0] - x, p[1] - y) < JUNCTION_END_CLEARANCE_M);
+        const points = [];
+        for (let i = 1; i < pa.length; i++) {
+            const [[x1, y1], [x2, y2]] = [pa[i - 1], pa[i]];
+            for (let j = 1; j < pb.length; j++) {
+                const [[x3, y3], [x4, y4]] = [pb[j - 1], pb[j]];
+                const den = (x2 - x1) * (y4 - y3) - (y2 - y1) * (x4 - x3);
+                if (Math.abs(den) < 1e-9) continue;
+                const t = ((x3 - x1) * (y4 - y3) - (y3 - y1) * (x4 - x3)) / den;
+                const u = ((x3 - x1) * (y2 - y1) - (y3 - y1) * (x2 - x1)) / den;
+                if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+                const p = [x1 + t * (x2 - x1), y1 + t * (y2 - y1)];
+                if (near(p, ends) || near(p, points)) continue;
+                points.push(p);
+            }
+        }
+        return points.map(toLonLat);
+    }
+
+    /**
+     * Why two crossing segments must not be joined (English, for the console), or null: roundabout segment,
+     * different elevation levels (bridge, tunnel), railroad or runway (JUNCTION_NEVER_ROAD_TYPES), or a road
+     * crossing a non-routable path (NON_ROUTABLE_ROAD_TYPES).
+     */
+    function junctionPairRefusal(a, b) {
+        const roundabout = [a, b].find((s) => s.junctionId != null);
+        if (roundabout) return `segment ${roundabout.id} belongs to a roundabout`;
+        const [la, lb] = [a.elevationLevel ?? 0, b.elevationLevel ?? 0];
+        if (la !== lb) return `different elevation levels (${la} and ${lb})`;
+        const never = [a, b].find((s) => JUNCTION_NEVER_ROAD_TYPES.has(s.roadType));
+        if (never) return `segment ${never.id} is a railroad or a runway (road type ${never.roadType})`;
+        if (NON_ROUTABLE_ROAD_TYPES.has(a.roadType) !== NON_ROUTABLE_ROAD_TYPES.has(b.roadType)) return `a road and a non-routable path (road types ${a.roadType} and ${b.roadType})`;
+        return null;
+    }
+
+    /**
+     * Plans the junctions of the selection (read-only): every pair of selected segments that cross (crossingPoints)
+     * without junctionPairRefusal, both allowed by geometryRefusal(SPLIT_PERMISSIONS) (saved ones visible in the map
+     * extent). Returns { ids, crossings: [{ ids: [a, b], points }], log }. The pieces created at write time are
+     * handled there (junctionSegments starts again with them).
+     */
+    async function planJunctions(sim, deleted) {
+        const result = { ids: [], crossings: [], log: [] };
+        const selected = (await selectedSegmentIds()).filter((id) => !deleted.has(id) && sim.has(id));
+        if (selected.length < 2) {
+            if (selected.length) result.log.push('a single segment selected: nothing to cross');
+            return result;
+        }
+        const visible = await visibleIfSaved(selected);
+        const refused = new Map();
+        for (const id of selected) {
+            const why = await geometryRefusal(sim.get(id), visible, SPLIT_PERMISSIONS);
+            if (why) refused.set(id, why);
+        }
+        for (let i = 0; i < selected.length; i++) {
+            for (let j = i + 1; j < selected.length; j++) {
+                const [a, b] = [sim.get(selected[i]), sim.get(selected[j])];
+                const points = crossingPoints(a, b);
+                if (!points.length) continue;
+                const locked = [a, b].find((s) => refused.has(s.id));
+                const why = junctionPairRefusal(a, b) ?? (locked ? `segment ${locked.id}: ${refused.get(locked.id)}` : null);
+                if (why) {
+                    result.log.push(`segments ${a.id} and ${b.id} cross ${points.length} time(s), not joined (${why})`);
+                    continue;
+                }
+                result.crossings.push({ ids: [a.id, b.id], points });
+                result.log.push(`segments ${a.id} and ${b.id} cross ${points.length} time(s) without a junction: joined at ${points.map((p) => `[${p.map((x) => x.toFixed(7)).join(', ')}]`).join(', ')}`);
+            }
+        }
+        result.ids = [...new Set(result.crossings.flatMap((c) => c.ids))];
+        return result;
+    }
+
+    /**
+     * Writes the junctions planned by planJunctions. The planned segments are reserved at once (editKey); then, one
+     * crossing at a time, `addIntersection` joins the two segments (WME splits both and connects the pieces through a
+     * new node). The pieces it creates (new ids, found by diffing `Segments.getAll()`) take the place of their
+     * segment, take its edit key (editKeyAliases) and are searched again for crossings, until none is left (at most
+     * JUNCTION_MAX_PASSES); two pieces of the same selected segment are never joined (a segment never cuts itself). No shape point is ever removed. Should the SDK refuse two different road types, one segment temporarily gets the other's
+     * road type and its pieces get theirs back. Every junction is verified (a node within JUNCTION_NODE_M of the
+     * crossing connecting a piece of each segment); a crossing that fails is not tried again. Nothing is deleted.
+     */
+    async function junctionSegments(step) {
+        // Segments replaced by their pieces: WME keeps them in the data model (getAll still returns them, without a
+        // map feature), so they leave the active set and are never selected again (restoreSelection).
+        step.replaced = new Set();
+        if (!reserveEdits(step.ids.map(editKey))) return;
+        const active = new Set(step.ids);
+        // Original selected segment of each active segment: two pieces of the same segment are never joined
+        // (a segment never cuts itself).
+        const origin = new Map(step.ids.map((id) => [id, id]));
+        const failed = [];
+        const done = (p) => failed.some((q) => haversine(p, q) < JUNCTION_END_CLEARANCE_M);
+        const nodesNear = async (point) => {
+            try {
+                return (await sdk.DataModel.Nodes.getAll()).filter((n) => n?.geometry && haversine(n.geometry.coordinates, point) < JUNCTION_NODE_M);
+            } catch (e) {
+                return [];
+            }
+        };
+        let joined = 0;
+        for (let pass = 0; pass < JUNCTION_MAX_PASSES; pass++) {
+            const segments = await sdk.DataModel.Segments.getAll();
+            const byId = new Map(segments.map((s) => [s.id, s]));
+            for (const id of [...active]) if (!byId.has(id)) active.delete(id);
+            const list = [...active].map((id) => byId.get(id));
+            let next = null;
+            for (let i = 0; i < list.length && !next; i++) {
+                for (let j = i + 1; j < list.length && !next; j++) {
+                    if (origin.get(list[i].id) === origin.get(list[j].id)) continue;
+                    if (junctionPairRefusal(list[i], list[j])) continue;
+                    const point = crossingPoints(list[i], list[j]).find((p) => !done(p));
+                    if (point) next = { a: list[i], b: list[j], point };
+                }
+            }
+            if (!next) break;
+            const { a, b, point } = next;
+            const at = `[${point.map((x) => x.toFixed(7)).join(', ')}]`;
+            const why = (await geometryRefusal(a, null, SPLIT_PERMISSIONS)) ?? (await geometryRefusal(b, null, SPLIT_PERMISSIONS));
+            if (why) {
+                console.warn(`[${SCRIPT_ID}] jonction : segments ${a.id} et ${b.id} non joints en ${at} (${why})`);
+                failed.push(point);
+                continue;
+            }
+            const keys = [editKey(a.id), editKey(b.id)];
+            if (!reserveEdits(keys)) break;
+            const before = new Set(segments.map((s) => s.id));
+            let retyped = false;
+            try {
+                try {
+                    await sdk.DataModel.Segments.addIntersection({ segmentIds: [a.id, b.id] });
+                } catch (e) {
+                    if (a.roadType === b.roadType) throw e;
+                    // addIntersection may require the same road type: b takes a's for the time of the intersection.
+                    console.warn(`[${SCRIPT_ID}] jonction : intersection refusée entre ${a.id} et ${b.id} (types ${a.roadType} et ${b.roadType}), nouvel essai avec le même type`, e);
+                    await sdk.DataModel.Segments.updateSegment({ segmentId: b.id, roadType: a.roadType });
+                    retyped = true;
+                    logChange('junctionRoadType', [b.id]);
+                    await sdk.DataModel.Segments.addIntersection({ segmentIds: [a.id, b.id] });
+                }
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] jonction : intersection impossible entre ${a.id} et ${b.id} en ${at}`, e);
+                failed.push(point);
+            }
+            const after = await sdk.DataModel.Segments.getAll();
+            const created = after.filter((s) => !before.has(s.id));
+            // Each new piece comes from a or b: the one whose line passes nearest the middle of its first edge.
+            const fromB = new Set();
+            let piecesOfA = 0;
+            for (const piece of created) {
+                const c = piece.geometry.coordinates;
+                const mid = [(c[0][0] + c[1][0]) / 2, (c[0][1] + c[1][1]) / 2];
+                const da = distanceToLine(mid, a.geometry.coordinates);
+                const db = distanceToLine(mid, b.geometry.coordinates);
+                if (Math.min(da, db) > JUNCTION_NODE_M) continue; // not a piece of the two segments
+                editKeyAliases.set(piece.id, da <= db ? keys[0] : keys[1]);
+                if (db < da) fromB.add(piece.id);
+                else piecesOfA++;
+                origin.set(piece.id, origin.get(da <= db ? a.id : b.id));
+                active.add(piece.id);
+            }
+            // A segment with pieces is replaced by them, even if the data model still returns it.
+            for (const [s, split] of [[a, piecesOfA > 0], [b, fromB.size > 0]]) {
+                if (!split) continue;
+                active.delete(s.id);
+                step.replaced.add(s.id);
+            }
+            if (!fromB.size && after.some((s) => s.id === b.id)) fromB.add(b.id);
+            if (retyped) {
+                // b's pieces (and b if it is still there) get their road type back.
+                for (const id of fromB) {
+                    try {
+                        await sdk.DataModel.Segments.updateSegment({ segmentId: id, roadType: b.roadType });
+                        logChange('junctionRoadType', [id]);
+                    } catch (e) {
+                        console.error(`[${SCRIPT_ID}] jonction : type de route ${b.roadType} non rétabli sur le segment ${id}`, e);
+                    }
+                }
+            }
+            if (failed.includes(point)) continue;
+            // Verification: a node at the crossing connects a piece of a and a piece of b.
+            const ofB = (id) => fromB.has(id);
+            const node = (await nodesNear(point)).find((n) => {
+                const ids = n.connectedSegmentIds ?? [];
+                return ids.some(ofB) && ids.some((id) => !ofB(id) && (active.has(id) || id === a.id));
+            });
+            if (node) {
+                logChange('junction', [a.id, b.id]);
+                joined++;
+                console.log(`[${SCRIPT_ID}] jonction : segments ${a.id} et ${b.id} joints au nœud ${node.id} (morceaux ${created.map((s) => s.id).join(', ') || 'aucun'})`);
+            } else {
+                console.warn(`[${SCRIPT_ID}] jonction : intersection entre ${a.id} et ${b.id} en ${at} non vérifiée (aucun nœud commun trouvé)`);
+                failed.push(point);
+            }
+        }
+        console.log(`[${SCRIPT_ID}] jonction : ${joined} jonction(s) créée(s), ${failed.length} croisement(s) non joint(s)`);
+    }
+
     /** Greys out the Clean and action buttons while the summary is computed or the plan is applied. */
     function setBusy(busy) {
         busyNow = busy;
@@ -5615,6 +5854,13 @@
                 Object.assign(plan.steps.get('clone'), { offset, chains, cuts, junctions, pieces });
             }
         }
+        if (checked('junction')) {
+            const result = await planJunctions(sim, deleted);
+            if (result.ids.length) {
+                add('junction', result.ids, result.crossings.reduce((sum, c) => sum + c.points.length, 0));
+                Object.assign(plan.steps.get('junction'), { crossings: result.crossings });
+            }
+        }
         plan.rows = await describeSegments(plan, new Map(all.map((s) => [s.id, s])));
         if (debugEnabled()) {
             try {
@@ -5673,6 +5919,11 @@
             const result = await planClone(sim, deleted);
             if (result.refusal) console.log(`${tag} clone: refused (${result.why})`);
             else for (const line of result.log) console.log(`${tag} clone: ${line}`);
+        }
+        if (actions.has('junction')) {
+            const result = await planJunctions(sim, deleted);
+            for (const line of result.log) console.log(`${tag} junction: ${line}`);
+            if (!result.ids.length) console.log(`${tag} junction: nothing to do`);
         }
 
         for (const id of ids) {
@@ -5817,6 +6068,14 @@
                 for (const id of step.ids) push(id, describe.clone(step.offset.distance, t('cloneArrow')[step.offset.dir]));
                 continue;
             }
+            if (kind === 'junction') {
+                for (const id of step.ids) {
+                    const mine = step.crossings.filter((c) => c.ids.includes(id));
+                    const n = mine.reduce((sum, c) => sum + c.points.length, 0);
+                    push(id, describe.junction(n, mine.map((c) => c.ids.find((other) => other !== id)).join(', ')));
+                }
+                continue;
+            }
             for (const id of new Set(step.ids)) {
                 if (kind === 'geometry' || kind === 'straighten') {
                     const { before, after } = step.perId?.get(id) ?? {};
@@ -5864,6 +6123,7 @@
             ['align', alignSegments],
             ['trace', traceSegments],
             ['clone', cloneSegments],
+            ['junction', junctionSegments],
         ];
         try {
             for (const [key, fn] of steps) {
@@ -5883,7 +6143,7 @@
             // After a clone, the copies are selected ; otherwise the selection is restored.
             const copies = plan.steps.get('clone')?.created ?? [];
             if (copies.length) await selectSegments(copies);
-            else await restoreSelection(selectedBefore, idsBefore);
+            else await restoreSelection(selectedBefore, idsBefore, plan.steps.get('junction')?.replaced);
             if (quotaBlocked) showToast(t('appliedStopped', actions), 6000);
             else showToast(t('appliedDone', actions), 4000);
             cleanRunning = false;
@@ -5904,15 +6164,24 @@
      * merges (negative id, absent before the run). With a selection, the steps only touch it, so every new segment
      * comes from it. Does nothing if there was no selection.
      */
-    async function restoreSelection(selectedBefore, idsBefore) {
+    async function restoreSelection(selectedBefore, idsBefore, gone = new Set()) {
         if (!selectedBefore.length) return;
+        let created = [];
         try {
-            const now = (await sdk.DataModel.Segments.getAll()).map((s) => s.id);
+            const now = (await sdk.DataModel.Segments.getAll()).map((s) => s.id).filter((id) => !gone.has(id));
             const wanted = new Set(selectedBefore);
-            const ids = now.filter((id) => wanted.has(id) || (id < 0 && !idsBefore.has(id)));
+            created = now.filter((id) => id < 0 && !idsBefore.has(id));
+            const ids = now.filter((id) => wanted.has(id) || created.includes(id));
             if (ids.length) await sdk.Editing.setSelection({ selection: { ids, objectType: 'segment' } });
         } catch (e) {
+            // A segment still in the data model but no longer on the map (replaced): only the new segments.
             console.warn(`[${SCRIPT_ID}] selection not restored`, e);
+            if (!created.length) return;
+            try {
+                await sdk.Editing.setSelection({ selection: { ids: created, objectType: 'segment' } });
+            } catch (e2) {
+                console.warn(`[${SCRIPT_ID}] new segments not selected`, e2);
+            }
         }
     }
 
