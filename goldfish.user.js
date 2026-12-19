@@ -976,7 +976,7 @@
     const COMPANION_HIDE_DELAY_MS = 1000; // hover mode: delay before a companion window hides once the mouse left
     /**
      * Optional scripts (they move, rotate and shift segments or roundabouts) whose own floating window is kept attached to the toolbar.
-     * `key` names the prefs (`<key>`: integration, on by default; `<key>OnHover`: show only after hovering the fish) and
+     * `key` names the prefs (`<key>`: integration, on by default; `<key>OnHover`: show only after hovering the fish, on by default) and
      * the messages (`<key>Integration`, `<key>Missing`, `<key>OnHover`). `revealed`: the fish was hovered since the
      * selection changed; `shownFor`: the `selectionKind` it is shown for (hidden otherwise); `collapse`: ids of its collapsible body, caret icon and toggle link (never left collapsed);
      * `notice`/`options`: Scripts tab elements.
@@ -1041,9 +1041,9 @@
         return loadPrefs()[companion.key] !== false;
     }
 
-    /** True when the companion window only shows after the fish was hovered (pref `<key>OnHover`, off by default). */
+    /** True when the companion window only shows after the fish was hovered (pref `<key>OnHover`, on by default). */
     function companionOnHover(companion) {
-        return loadPrefs()[`${companion.key}OnHover`] === true;
+        return loadPrefs()[`${companion.key}OnHover`] !== false;
     }
 
     /** True when the companion script is installed (it creates its window at startup). */
@@ -1099,7 +1099,7 @@
         for (const companion of COMPANIONS) {
             companion.options = document.createElement('div');
             const integration = createPrefCheckbox(companion.key, `${companion.key}Integration`, true);
-            const onHover = createPrefCheckbox(`${companion.key}OnHover`, `${companion.key}OnHover`, false);
+            const onHover = createPrefCheckbox(`${companion.key}OnHover`, `${companion.key}OnHover`, true);
             // The hover option only makes sense while the companion is integrated: grey it out otherwise.
             const syncOnHover = () => {
                 const on = integration.querySelector('input').checked;
