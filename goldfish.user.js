@@ -1314,6 +1314,7 @@
             tabLabel.title = `${SCRIPT_NAME} v${SCRIPT_VERSION}`;
             // Compact text: the sidebar is narrow (headings follow the pane size).
             tabPane.style.fontSize = '12px';
+            enableFastTooltips(tabPane);
             const title = document.createElement('h4');
             title.textContent = SCRIPT_NAME;
             tabVersionText = document.createElement('div');
@@ -2101,6 +2102,69 @@
         document.head.appendChild(style);
     }
 
+    const TOOLTIP_DELAY_MS = 150;
+    let tooltipEl = null;
+    let tooltipTimer = null;
+
+    function hideFastTooltip() {
+        clearTimeout(tooltipTimer);
+        tooltipTimer = null;
+        if (tooltipEl) tooltipEl.style.display = 'none';
+    }
+
+    /**
+     * Shows the `title` of the elements under `root` after TOOLTIP_DELAY_MS instead of the browser's
+     * delay (about a second). The native title is moved to `data-gf-tip` while hovered so that the
+     * browser does not show its own tooltip too, and put back when the pointer leaves.
+     */
+    function enableFastTooltips(root) {
+        if (!root || root.dataset.gfFastTips) return;
+        root.dataset.gfFastTips = '1';
+        let current = null;
+        const restore = () => {
+            if (current?.dataset.gfTip !== undefined) {
+                if (!current.title) current.title = current.dataset.gfTip;
+                delete current.dataset.gfTip;
+            }
+            current = null;
+            hideFastTooltip();
+        };
+        root.addEventListener('mouseover', (event) => {
+            const el = event.target.closest?.('[title], [data-gf-tip]');
+            if (!el || !root.contains(el) || el === current) return;
+            restore();
+            const text = el.title || el.dataset.gfTip;
+            if (!text) return;
+            el.dataset.gfTip = text;
+            el.removeAttribute('title');
+            current = el;
+            tooltipTimer = setTimeout(() => {
+                if (!tooltipEl) {
+                    tooltipEl = document.createElement('div');
+                    Object.assign(tooltipEl.style, {
+                        position: 'fixed', zIndex: '2147483647', pointerEvents: 'none', maxWidth: '320px',
+                        padding: '4px 8px', borderRadius: '4px', background: '#222', color: '#fff',
+                        font: '12px/1.4 sans-serif', whiteSpace: 'pre-wrap', boxShadow: '0 2px 6px rgba(0,0,0,.4)',
+                    });
+                    document.body.appendChild(tooltipEl);
+                }
+                tooltipEl.textContent = el.dataset.gfTip || '';
+                tooltipEl.style.display = 'block';
+                const r = el.getBoundingClientRect();
+                const w = tooltipEl.offsetWidth;
+                const h = tooltipEl.offsetHeight;
+                const left = Math.max(4, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 4));
+                const top = r.bottom + 6 + h > window.innerHeight ? r.top - h - 6 : r.bottom + 6;
+                tooltipEl.style.left = `${left}px`;
+                tooltipEl.style.top = `${Math.max(4, top)}px`;
+            }, TOOLTIP_DELAY_MS);
+        });
+        root.addEventListener('mouseout', (event) => {
+            if (current && !current.contains(event.relatedTarget)) restore();
+        });
+        root.addEventListener('mousedown', restore, true);
+    }
+
     /** Toolbar button with an icon (CSS class gf-btn). */
     function toolbarButton(icon, extraClass = '') {
         const button = document.createElement('button');
@@ -2235,6 +2299,7 @@
         watchTheme();
         toolbar = document.createElement('div');
         toolbar.id = `${SCRIPT_ID}-toolbar`;
+        enableFastTooltips(toolbar);
 
         cleanButton = toolbarButton(null, 'gf-clean');
         cleanButton.addEventListener('click', () => runFish());
@@ -2368,6 +2433,7 @@
 
         // Summary panel (planned changes, Apply).
         reportPanel = document.createElement('div');
+        enableFastTooltips(reportPanel);
         reportPanel.id = `${SCRIPT_ID}-report`;
         Object.assign(reportPanel.style, {
             display: 'none',
