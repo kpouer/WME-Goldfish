@@ -793,11 +793,11 @@
             styleRules: [{
                 style: {
                     strokeColor: '#ff0000',
-                    strokeOpacity: 1,
-                    strokeWidth: 2,
-                    fillColor: '#ff0000',
+                    strokeOpacity: 0.6,
+                    strokeWidth: 14,
+                    strokeLinecap: 'round',
                     fillOpacity: 0,
-                    pointRadius: 16,
+                    pointRadius: 0,
                 },
             }],
         });
@@ -1474,7 +1474,10 @@
                 const others = (node.connectedSegmentIds ?? []).filter((id) => id !== segment.id);
                 const maxDist = UNLIMITED_NEAR_ROAD_TYPES.has(segment.roadType) ? Infinity : NEAR_DISTANCE_M;
                 if (others.length === 0 && hasSegmentNearby(node.geometry.coordinates, allSegments, new Set([segment.id]), maxDist)) {
-                    nodes.set(nodeId, node);
+                    // Line oriented from the node, to draw a halo over the segment's end.
+                    const coords = segment.geometry.coordinates;
+                    const line = nodeId === segment.fromNodeId ? coords : [...coords].reverse();
+                    nodes.set(nodeId, { id: nodeId, geometry: node.geometry, line, segmentId: segment.id });
                 }
             }
         }
@@ -1579,15 +1582,23 @@
         }
         await drawCloseShapeHalos();
         await sdk.Map.removeAllFeaturesFromLayer({ layerName: UNCONNECTED_LAYER_NAME });
-        for (const { id, geometry } of unconnectedNodes) {
-            await sdk.Map.addFeatureToLayer({
+        if (unconnectedNodes.length) {
+            let mpp = null;
+            try {
+                mpp = await metersPerPixel(unconnectedNodes[0].geometry.coordinates[1]);
+            } catch (e) {
+                // fallback below
+            }
+            const length = (mpp || 0.3) * CLOSE_SHAPE_HALO_PX;
+            await sdk.Map.addFeaturesToLayer({
                 layerName: UNCONNECTED_LAYER_NAME,
-                feature: {
+                // Red halo over the dangling end of the segment, like the purple one of close shape points.
+                features: unconnectedNodes.map(({ id, line, segmentId }) => ({
                     type: 'Feature',
                     id: `goldfish-node-${id}`,
-                    geometry,
-                    properties: { nodeId: id },
-                },
+                    geometry: { type: 'LineString', coordinates: polylineStart(line, length) },
+                    properties: { nodeId: id, segmentId },
+                })),
             });
         }
         await sdk.Map.removeAllFeaturesFromLayer({ layerName: LAYER_NAME });
