@@ -53,7 +53,7 @@ lost.
    *unpaved* flag, restrictions and speed limits, whatever the angle at the node, and never when the merged segment
    would join the same two nodes as another segment). By default, and always in France, only unsaved segments are
    merged.
-2. It removes useless shape points (Douglas-Peucker, 0.5 m tolerance). End points are kept, and so are the first and
+2. It removes useless shape points (Douglas-Peucker, 0.75 m tolerance). End points are kept, and so are the first and
    last shape points when they lie within 10 m of their node and turn the line by at least 5°: these micro-doglegs set
    the junction angle, and therefore the turn instruction. Doglegs are never simplified, whatever their length; other
    shape points sharper than 20° are always removed. A segment over 50 m is only simplified when it loses at least 10
@@ -209,7 +209,7 @@ et ramène la barre à l'écran si elle s'est perdue.
    sens, même option *non bitumé*, mêmes restrictions et mêmes limitations de vitesse, quel que soit l'angle au nœud, et
    jamais si le segment fusionné relierait les mêmes deux nœuds qu'un autre segment). Par défaut, et toujours en France,
    seuls les segments non enregistrés sont fusionnés.
-2. Elle retire les points de forme inutiles (Douglas-Peucker, tolérance 0,5 m). Les extrémités sont conservées, ainsi
+2. Elle retire les points de forme inutiles (Douglas-Peucker, tolérance 0,75 m). Les extrémités sont conservées, ainsi
    que le premier et le dernier point de forme lorsqu'ils sont à moins de 10 m de leur nœud et font tourner la ligne
    d'au moins 5° : ces micro-doglegs fixent l'angle de l'intersection, et donc l'instruction de navigation. Les doglegs
    ne sont jamais simplifiés, quelle que soit leur longueur ; les autres points de forme à angle inférieur à 20° sont
