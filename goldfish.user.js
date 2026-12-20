@@ -3210,6 +3210,12 @@
     const SELECTION_ACTIONS = STANDALONE_ACTIONS;
     /** True while segments are selected (read by updateSelectionButtons, also used by setBusy). */
     let hasSelection = false;
+    /** Number of selected segments (align needs 2, the roads from GPS traces need none). */
+    let selectedCount = 0;
+    /** True when the selection rules out the button (it is then hidden): no selection (selection-only actions), under 2 segments (align), any segment (roads from GPS traces). */
+    const selectionDisables = (key) => (key === 'traceRoad' ? selectedCount > 0
+        : key === 'align' ? selectedCount < 2
+        : SELECTION_ACTIONS.includes(key) && !hasSelection);
     /** Incremented on each update: an older one still reading the selection gives up. */
     let selectionButtonsToken = 0;
 
@@ -3219,20 +3225,27 @@
     async function updateSelectionButtons() {
         const token = ++selectionButtonsToken;
         let selected = false;
+        let count = 0;
         let kind = 'none';
         try {
             const ids = await selectedSegmentIds();
+            count = ids.length;
             selected = ids.length > 0;
             if (selected) kind = (await selectedRoundabout(ids)) != null ? 'roundabout' : 'segments';
         } catch (e) { /* unreadable selection: no selection */ }
         if (token !== selectionButtonsToken) return;
         selectionKind = kind;
         hasSelection = selected;
+        selectedCount = count;
         for (const key of SELECTION_ACTIONS) {
             const button = actionButtons[key];
             if (!button) continue;
-            button.disabled = busyNow || !selected;
-            button.classList.toggle('gf-hidden', !selected);
+            button.disabled = busyNow || selectionDisables(key);
+            button.classList.toggle('gf-hidden', !selected || selectionDisables(key));
+        }
+        if (actionButtons.traceRoad) {
+            actionButtons.traceRoad.disabled = busyNow || selectionDisables('traceRoad');
+            actionButtons.traceRoad.classList.toggle('gf-hidden', selectionDisables('traceRoad'));
         }
         applyButtonVisibility();
     }
@@ -6595,7 +6608,7 @@
             if (!busy) button.blur();
         }
         // Without a selection, the selection-only buttons stay disabled.
-        if (!busy) for (const key of SELECTION_ACTIONS) if (actionButtons[key]) actionButtons[key].disabled = !hasSelection;
+        if (!busy) for (const key of [...SELECTION_ACTIONS, 'traceRoad']) if (actionButtons[key]) actionButtons[key].disabled = selectionDisables(key);
         if (!busy && actionButtons.connectedSuggestions) actionButtons.connectedSuggestions.disabled = !koiMode;
     }
 
