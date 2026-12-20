@@ -1393,6 +1393,11 @@
         return lineLength(geometry) <= ZERO_LENGTH_M;
     }
 
+    /** True when simplifying a non-zero line would make it zero-length. */
+    function simplificationCollapsesLine(before, after) {
+        return !isShortLine({ coordinates: before }) && isShortLine({ coordinates: after });
+    }
+
     /**
      * Every loaded segment suggestion: [{ id, status, geometry }], from the SDK, completed by the WME model
      * (`geoJSONGeometry`) for those the SDK does not list (an approval not saved yet leaves them ACCEPTED there).
@@ -2973,7 +2978,21 @@
         let before = new Set();
         let pieces = new Set();
         try {
-            alignSuggestionEnds(ids);
+            let unsafe = alignSuggestionEnds(ids);
+            while (unsafe.length) {
+                // Do not approve a suggestion whose ends were aligned onto one point. Reject it before WME creates
+                // a segment, and exclude it even when the rejection itself fails.
+                const rejected = await rejectShortSuggestions(unsafe);
+                for (const id of rejected) koiRejected.add(id);
+                await deselectSuggestions(unsafe);
+                ids = ids.filter((id) => !unsafe.includes(id));
+                if (!ids.length) {
+                    await sdk.Editing.clearSelection();
+                    return;
+                }
+                // Rejection can make WME rebuild its models: align the remaining suggestions again before clicking.
+                unsafe = alignSuggestionEnds(ids);
+            }
             await sdk.Editing.setSelection({ selection: { ids, objectType: 'segmentSuggestion' } });
             const label = String(pageWindow.I18n?.t?.('edit.segment_suggestion.add_to_map') ?? '').trim();
             let button = null;
@@ -3035,21 +3054,27 @@
      * The suggestions' geometry is changed in the legacy model only (`geoJSONGeometry`, and the end vertex of the
      * OpenLayers `geometry`, Web Mercator or degrees), never on the server: the segments created by the approval take
      * it. The common end is the most frequent one, then the one written with the fewest decimals (not a float32
-     * rounding). Not a scripted edit (nothing is written until the approval, which is WME's own).
+     * rounding). Not a scripted edit (nothing is written until the approval, which is WME's own). Returns the ids
+     * whose alignment would make them zero-length; the caller rejects them instead of approving them.
      */
     function alignSuggestionEnds(ids) {
         const wanted = new Set(ids);
         /** external node id -> [{ id, model, end }] */
         const groups = new Map();
+        /** suggestion id -> model and coordinates before any move */
+        const suggestions = new Map();
+        /** Moves are planned for every group before applying any of them. */
+        const moves = [];
         let models;
         try {
             models = pageWindow.W?.model?.segmentSuggestions?.getObjectArray?.() ?? [];
         } catch (e) {
-            return;
+            return [];
         }
         for (const model of models) {
             const a = model.attributes;
             if (!a || !wanted.has(a.id) || !a.geoJSONGeometry?.coordinates?.length) continue;
+            suggestions.set(a.id, { model, coordinates: a.geoJSONGeometry.coordinates.map((p) => [...p]) });
             for (const [nodeId, end] of [[a.externalFromNodeId, 'first'], [a.externalToNodeId, 'last']]) {
                 if (nodeId == null) continue;
                 const key = String(nodeId);
@@ -3062,7 +3087,6 @@
             return end === 'first' ? c[0] : c[c.length - 1];
         };
         const decimals = (v) => (String(v).split('.')[1] ?? '').length;
-        let aligned = 0;
         for (const [nodeId, list] of groups) {
             if (list.length < 2) continue;
             const ends = list.map(endOf);
@@ -3073,15 +3097,37 @@
                 const p = endOf(entry);
                 const gap = haversine(p, target);
                 if (gap <= SUGGESTION_END_MISMATCH_M) continue;
-                if (setSuggestionEnd(entry, target)) {
-                    aligned++;
-                    console.log(`[${SCRIPT_ID}] koifish: suggestion ${entry.id} ${entry.end} end moved ${gap.toFixed(3)} m onto [${target}] (source node ${nodeId} shared with ${list.filter((e) => e.id !== entry.id).map((e) => e.id).join(', ')})`);
-                } else {
-                    console.warn(`[${SCRIPT_ID}] koifish: suggestion ${entry.id} ${entry.end} end could not be moved (${gap.toFixed(3)} m off source node ${nodeId}): the approval may fail`);
-                }
+                moves.push({ entry, target, gap, nodeId, list });
+                // Simulate the move without changing the model: two moves can otherwise collapse one suggestion.
+                const coordinates = suggestions.get(entry.id).coordinates;
+                const index = entry.end === 'first' ? 0 : coordinates.length - 1;
+                coordinates[index] = [...target];
             }
         }
+        const unsafe = new Set();
+        for (const [id, { coordinates }] of suggestions) {
+            if (!isShortLine({ type: 'LineString', coordinates })) continue;
+            unsafe.add(id);
+            console.warn(`[${SCRIPT_ID}] koifish: suggestion ${id} would become zero-length while aligning its ends; it must be rejected instead of added`);
+        }
+        let aligned = 0;
+        for (const { entry, target, gap, nodeId, list } of moves) {
+            if (unsafe.has(entry.id)) continue;
+            if (setSuggestionEnd(entry, target)) {
+                aligned++;
+                console.log(`[${SCRIPT_ID}] koifish: suggestion ${entry.id} ${entry.end} end moved ${gap.toFixed(3)} m onto [${target}] (source node ${nodeId} shared with ${list.filter((e) => e.id !== entry.id).map((e) => e.id).join(', ')})`);
+            } else {
+                console.warn(`[${SCRIPT_ID}] koifish: suggestion ${entry.id} ${entry.end} end could not be moved (${gap.toFixed(3)} m off source node ${nodeId}): the approval may fail`);
+            }
+        }
+        // Re-check the GeoJSON after the writes: the caller must reject any suggestion that is still short.
+        for (const [id, { model }] of suggestions) {
+            if (unsafe.has(id) || !isShortLine(model.attributes.geoJSONGeometry)) continue;
+            unsafe.add(id);
+            console.warn(`[${SCRIPT_ID}] koifish: suggestion ${id} is zero-length after aligning its ends; it must be rejected instead of added`);
+        }
         if (aligned) console.log(`[${SCRIPT_ID}] koifish: ${aligned} suggestion end(s) aligned before the approval`);
+        return [...unsafe];
     }
 
     /**
@@ -6879,6 +6925,10 @@
                 const simplified = douglasPeucker(coords, DP_EPSILON_M, true, !plan.options.targets);
                 const after = simplified.length;
                 const removed = coords.length - after;
+                if (simplificationCollapsesLine(coords, simplified)) {
+                    console.log(`[${SCRIPT_ID}] geometry: segment ${id} ignored (simplification would make it zero-length)`);
+                    continue;
+                }
                 if (!simplificationWorthIt(coords, removed)) {
                     console.log(`[${SCRIPT_ID}] geometry: segment ${id} ignored (${removed} point(s) to remove${removed > 0 ? `, under ${LONG_SEGMENT_MIN_REMOVED} on a segment over ${LONG_SEGMENT_M} m` : ''}; ${coords.length} points)`,
                         coords.map((c, i) => `#${i}: ${haversine(coords[0], c).toFixed(1)} m from start, ${haversine(coords[coords.length - 1], c).toFixed(1)} m from end`));
@@ -7833,6 +7883,10 @@
                 const coords = segment.geometry.coordinates;
                 const simplified = douglasPeucker(coords, DP_EPSILON_M, true, !plan.options?.targets);
                 if (!simplificationWorthIt(coords, coords.length - simplified.length)) continue;
+                if (simplificationCollapsesLine(coords, simplified)) {
+                    console.warn(`[${SCRIPT_ID}] simplification of segment ${id} abandoned: it would become zero-length`);
+                    continue;
+                }
                 if (!reserveEdits([editKey(id)])) break;
                 try {
                     await sdk.DataModel.Segments.updateSegment({
