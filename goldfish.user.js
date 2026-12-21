@@ -274,7 +274,7 @@
             collapse: 'Réduire la barre',
             expand: 'Afficher toutes les actions',
             cleanTitle: 'Clean : fusionne les nœuds inutiles puis simplifie la géométrie (résumé, puis application)',
-            koiTitle: () => `Koifish : rejette les suggestions sélectionnées de longueur nulle (« Looks like a bug ») et ajoute les autres à la carte (puis fusion des nœuds inutiles et simplification)`,
+            koiTitle: () => `Koifish : rejette les suggestions sélectionnées de longueur nulle (« Looks like a bug ») et ajoute les autres à la carte (type Rue, rue et ville « Aucune », non revêtu retiré, double sens, puis fusion des nœuds inutiles et simplification)`,
             cleanTitleCount: (n) => `Clean : fusionne les nœuds inutiles puis simplifie la géométrie (résumé, puis application ; ${n} segment${n > 1 ? 's' : ''} de longueur nulle)`,
             planTitle: 'Goldfish : changements prévus',
             planNone: 'Aucun changement à faire',
@@ -332,7 +332,7 @@
             raUtilOnHover: 'Afficher RA Util seulement après le survol du poisson',
             settingsDebug: 'Mode debug : expliquer dans la console pourquoi les segments sélectionnés sont modifiés, fusionnés ou non',
             shortcutsTitle: 'Raccourcis clavier',
-            shortcut_clean: 'Lancer le poisson (fusion des nœuds inutiles puis simplification, après résumé)',
+            shortcut_clean: 'Lancer le poisson : nettoie les segments ou traite les suggestions Koifish sélectionnées',
             shortcut_straighten: 'Rendre rectilignes les segments sélectionnés',
             shortcut_align: 'Rendre rectilignes et aligner les segments sélectionnés',
             shortcut_trace: 'Aligner les segments sélectionnés sur les traces GPS',
@@ -481,7 +481,7 @@
             collapse: 'Collapse the bar',
             expand: 'Show all actions',
             cleanTitle: 'Clean: merges useless nodes then simplifies geometry (summary, then apply)',
-            koiTitle: () => `Koifish: rejects the selected suggestions of zero length ("Looks like a bug") and adds the others to the map (then useless nodes merged and geometry simplified)`,
+            koiTitle: () => `Koifish: rejects the selected suggestions of zero length ("Looks like a bug") and adds the others to the map (Street type, "None" street and city, unpaved removed, two-way, then useless nodes merged and geometry simplified)`,
             cleanTitleCount: (n) => `Clean: merges useless nodes then simplifies geometry (summary, then apply; ${n} segment${n > 1 ? 's' : ''} of zero length)`,
             planTitle: 'Goldfish: planned changes',
             planNone: 'Nothing to change',
@@ -539,7 +539,7 @@
             raUtilOnHover: 'Show RA Util only after hovering the fish',
             settingsDebug: 'Debug mode: explain in the console why the selected segments are changed, merged or not',
             shortcutsTitle: 'Keyboard shortcuts',
-            shortcut_clean: 'Run the fish (merge useless nodes then simplify, after a summary)',
+            shortcut_clean: 'Run the fish: clean segments or process the selected Koifish suggestions',
             shortcut_straighten: 'Straighten the selected segments',
             shortcut_align: 'Straighten and align the selected segments',
             shortcut_trace: 'Align the selected segments on the GPS traces',
@@ -3164,9 +3164,9 @@
     /**
      * Among the segments `created` by "Add to map", those of the suggestions themselves. The approval may cut an
      * existing segment where the suggestion joins it (intersection): its pieces are new segments too, which must be
-     * left as they are (never merged nor simplified by the koi). A piece is a created segment whose points all lie
-     * within PIECE_TOLERANCE_M of a segment that disappeared during the approval (`beforeSegments`: id -> segment
-     * before the click, `after`: segments after).
+     * left as they are (never merged nor simplified by the koi). A segment that already has a street is also left as
+     * it is. A piece is a created segment whose points all lie within PIECE_TOLERANCE_M of a segment that disappeared
+     * during the approval (`beforeSegments`: id -> segment before the click, `after`: segments after).
      */
     function suggestionSegments(created, after, beforeSegments) {
         const PIECE_TOLERANCE_M = 0.5;
@@ -3177,8 +3177,8 @@
             const seg = now.get(id);
             const coords = seg?.geometry?.coordinates ?? [];
             const source = removed.find((old) => coords.length && coords.every((p) => distanceToLine(p, old.geometry.coordinates) <= PIECE_TOLERANCE_M));
-            if (source) {
-                console.log(`[${SCRIPT_ID}] koifish: segment ${id} left as is (piece of segment ${source.id}, cut by the approval)`);
+            if (seg?.primaryStreetId != null || source) {
+                console.log(`[${SCRIPT_ID}] koifish: segment ${id} left as is (${source ? `piece of segment ${source.id}` : 'has a street'}, cut by the approval)`);
                 continue;
             }
             kept.push(id);
@@ -3186,12 +3186,81 @@
         return kept;
     }
 
+    /** True when the unsaved segment must be put on "None" street and "None" city. */
+    function needsNoneAddress(address, segment) {
+        if (!segment) return false;
+        if (segment.primaryStreetId == null) return true;
+        return Boolean(address) && !isEmptyAddress(address, segment);
+    }
+
+    /** Puts the unsaved segments created from suggestions on "None" street and "None" city. */
+    async function cleanNewSegments({ ids }) {
+        let cleaned = 0;
+        for (const id of ids) {
+            try {
+                const address = await readAddress(id);
+                const segment = await segmentById(id);
+                // Only unsaved segments created by the approval are cleaned; existing roads keep their address.
+                if (!segment || segment.id >= 0 || !needsNoneAddress(address, segment)) continue;
+                if (!reserveEdits([editKey(id)])) break;
+                await sdk.DataModel.Segments.updateAddress({ segmentId: id, primaryStreetId: await noneStreetId(address) });
+                // Never count a success without checking it: re-read the address.
+                if (!isEmptyAddress(await readAddress(id), await segmentById(id))) {
+                    console.warn(`[${SCRIPT_ID}] segment ${id} : rue ou ville toujours présente après la mise à « Aucune »`);
+                    continue;
+                }
+                logChange('clean', [id]);
+                cleaned++;
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] nettoyage impossible du segment ${id}`, e);
+            }
+        }
+        console.log(`[${SCRIPT_ID}] ${cleaned}/${ids.length} segment(s) nettoyé(s)`);
+    }
+
+    /** Attribute normalization applied to unsaved segments created from suggestions. */
+    const ATTRIBUTE_ACTIONS = {
+        roadType: {
+            needs: (s) => s.roadType !== ROAD_TYPE_STREET,
+            write: (segmentId) => sdk.DataModel.Segments.updateSegment({ segmentId, roadType: ROAD_TYPE_STREET }),
+        },
+        unpaved: {
+            needs: (s) => Boolean(s.flagAttributes?.unpaved),
+            write: (segmentId) => sdk.DataModel.Segments.updateSegment({ segmentId, flagAttributes: { unpaved: false } }),
+        },
+        twoWay: {
+            needs: (s) => !s.isTwoWay,
+            write: (segmentId) => sdk.DataModel.Segments.updateSegment({ segmentId, direction: 'TWO_WAY' }),
+        },
+    };
+
+    /** Applies one attribute action, re-checking the segment before each write. */
+    async function applyAttributeAction(key, { ids }) {
+        const action = ATTRIBUTE_ACTIONS[key];
+        const targets = ids.filter((id) => id < 0);
+        let done = 0;
+        for (const id of targets) {
+            if (quotaBlocked) break;
+            try {
+                const segment = await segmentById(id);
+                // updateSegment fails (InvalidStateError) when nothing changes: avoid it.
+                if (!segment || !action.needs(segment)) continue;
+                if (!reserveEdits([editKey(id)])) break;
+                await action.write(id);
+                logChange(key, [id]);
+                done++;
+            } catch (e) {
+                console.warn(`[${SCRIPT_ID}] ${key}: segment ${id} could not be updated`, e);
+            }
+        }
+        console.log(`[${SCRIPT_ID}] ${key}: ${done}/${targets.length} segment(s) updated`);
+    }
+
     /**
-     * Cleans the geometry of the segments `ids` (unsaved, created by "Add to map" from the suggestions, never the
-     * pieces of a cut existing segment). Their name, direction, road type and "unpaved" flag are kept as the approval
-     * set them. Geometry step on them only (`buildPlan` with `targets`, `simplifyGeometry`): merges of the useless
-     * nodes joining two of them, then simplification of those segments and of the merge results. No summary, like the
-     * rest of the koi.
+     * Cleans the segments `ids` (unsaved, created by "Add to map" from the suggestions, never the pieces of a cut
+     * existing segment): "None" street and "None" city, road type Street, no "unpaved" flag and two-way. Then the
+     * geometry step on them only (`buildPlan` with `targets`, `simplifyGeometry`): merges of the useless nodes joining
+     * two of them, then simplification of those segments and of the merge results. No summary, like the rest of the koi.
      */
     async function cleanSuggestionSegments(ids) {
         await refreshCountry();
@@ -3199,8 +3268,15 @@
         cleanRunning = true;
         runLog = new Map();
         try {
-            const plan = await buildPlan(new Set(['geometry']), { targets: ids });
-            if (plan.steps.has('merge') || plan.steps.has('geometry')) await simplifyGeometry(plan);
+            await cleanNewSegments({ ids });
+            for (const key of Object.keys(ATTRIBUTE_ACTIONS)) {
+                if (quotaBlocked) break;
+                await applyAttributeAction(key, { ids });
+            }
+            if (!quotaBlocked) {
+                const plan = await buildPlan(new Set(['geometry']), { targets: ids });
+                if (plan.steps.has('merge') || plan.steps.has('geometry')) await simplifyGeometry(plan);
+            }
         } finally {
             runLog = null;
             cleanRunning = false;
