@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.33.1
+// @version      0.33.2
 // @description  Goldfish, a fish to help you manage Koifish. Koi: rejects short suggestions, cleans the segments it adds (no name, Street, two-way). Merges useless nodes, simplifies geometry. Realigns segments on GPS traces, checks direction, clones, shifts. Flags short segments and unconnected nodes. Saved segments only touched if visible and allowed by your rank and area. Summary first, never saves, 500 scripted edits/h max.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Koï : rejette les suggestions trop courtes, nettoie les segments ajoutés (sans nom, Street, double sens). Fusionne les nœuds inutiles, simplifie la géométrie. Réaligne sur les traces GPS, vérifie le sens, clone, décale. Signale segments courts et nœuds non connectés. Segments enregistrés modifiés si visibles et permis par rang et zone. Résumé d'abord, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. Koi: rejects short suggestions, cleans the segments it adds (no name, Street, two-way). Merges useless nodes, simplifies geometry. Realigns segments on GPS traces, checks direction, clones, shifts. Flags short segments and unconnected nodes. Saved segments only touched if visible and allowed by your rank and area. Summary first, never saves, 500 scripted edits/h max.
@@ -136,7 +136,8 @@
     // ...and arrow pixels per meter in its direction: a single trip gives ~3.5 px/m (arrows ~20 m apart, seen in
     // Algeria), so a road needs several trips one way, none the other, to be one-way.
     const ROAD_ONE_WAY_MIN_PX_PER_M = 10;
-    // GPS glitch: a straight run of arrows with the same heading exactly on a line (missing fixes) is not a road.
+    // GPS glitch: only a straight run of arrows with the same heading exactly on a line over 300 m is not a road.
+    // Shorter straight runs can be real roads and stay in the grid.
     const ROAD_ARROW_MIN_PX = 30;   // an arrow has ~80 pixels at zoom 18 (two overlapping ~150-400)...
     const ROAD_ARROW_MAX_PX = 450;  // ...larger blobs: the merged arrows of a busy road, never tested
     const ROAD_GLITCH_HEADING_DEG = 6; // every arrow of a glitch has the same heading (the layer's hues come in ~10 degree steps)
@@ -145,7 +146,7 @@
     const ROAD_GLITCH_STEP_M = 1;   // ...and, from the second arrow on, within this of the line (the chain stops at a kink)
     const ROAD_GLITCH_TOL_M = 0.4;  // a chain straying less than this (RMS) from its line is a glitch (real fixes scatter by meters)
     const ROAD_GLITCH_MIN_ARROWS = 5;
-    const ROAD_GLITCH_SPAN_M = 80;
+    const ROAD_GLITCH_SPAN_M = 300; // a perfectly straight trace is ignored only over this distance
     const ROAD_MAX_TURN_DEG = 100;  // a path turning more than this within ROAD_TURN_SPAN_M is cut there (two roads joined by a U-turn)
     const ROAD_TURN_SPAN_M = 20;
     const ROAD_CLEAR_M = 6;         // skeleton cleared this far around a road taken, before looking for the next one
@@ -427,7 +428,7 @@
             analyzeChanged: (id) => `Goldfish : le segment ${id} a changé depuis l'analyse, relancez-la`,
             analyzeFixFailed: (id) => `Goldfish : sens du segment ${id} non modifié`,
             traceRoad: `Créer les routes des traces GPS visibles (plus de ${ROAD_MIN_LENGTH_M} m)`,
-            traceRoadDesc: `Lit le calque des traces GPS de WME dans la zone visible, écarte les traces à moins de ${ROAD_COVER_M} m d'un segment existant, et crée un segment (type Rue, rue et ville « Aucune », non connecté, non enregistré) sur chaque route de plus de ${ROAD_MIN_LENGTH_M} m qui reste : en sens unique dans le sens des traces quand moins de ${Math.round(ANALYZE_BOTH_SHARE * 100)} % d'entre elles vont dans l'autre sens, sinon en double sens, centré entre les traces des deux sens (au plus ${ROAD_MAX_CREATED}, les plus longues d'abord), puis les sélectionne. Pas besoin de sélection ; zoomez si la zone est trop grande. Vérifiez chaque segment (imagerie, nom, type, connexions) avant d'enregistrer. Action indépendante, appliquée directement sans résumé.`,
+            traceRoadDesc: `Lit le calque des traces GPS de WME dans la zone visible, écarte les traces à moins de ${ROAD_COVER_M} m d'un segment existant, et crée un segment (type Rue, rue et ville « Aucune », non connecté, non enregistré) sur chaque route de plus de ${ROAD_MIN_LENGTH_M} m qui reste : en sens unique dans le sens des traces quand moins de ${Math.round(ANALYZE_BOTH_SHARE * 100)} % d'entre elles vont dans l'autre sens, sinon en double sens, centré entre les traces des deux sens (au plus ${ROAD_MAX_CREATED}, les plus longues d'abord), puis les sélectionne. Les traces parfaitement rectilignes sur ${ROAD_GLITCH_SPAN_M} m sont ignorées. Pas besoin de sélection ; zoomez si la zone est trop grande. Vérifiez chaque segment (imagerie, nom, type, connexions) avant d'enregistrer. Action indépendante, appliquée directement sans résumé.`,
             traceRoadProgress: (pct) => `Goldfish : recherche de routes dans les traces GPS (${pct} %)…`,
             traceRoadFailed: (why) => `Goldfish : création des routes impossible (${why})`,
             traceRoadTooLarge: (n) => `zone visible trop grande (${n} tuiles de traces, ${ROAD_MAX_TILES} au plus) : zoomez`,
@@ -634,7 +635,7 @@
             analyzeChanged: (id) => `Goldfish: segment ${id} changed since the analysis, run it again`,
             analyzeFixFailed: (id) => `Goldfish: direction of segment ${id} not changed`,
             traceRoad: `Create the roads of the visible GPS traces (over ${ROAD_MIN_LENGTH_M} m)`,
-            traceRoadDesc: `Reads WME's GPS traces layer in the visible area, drops the traces within ${ROAD_COVER_M} m of an existing segment, and creates a segment (Street, "None" street and city, unconnected, unsaved) on each remaining road over ${ROAD_MIN_LENGTH_M} m: one-way in the direction of the traces when under ${Math.round(ANALYZE_BOTH_SHARE * 100)}% of them run the other way, otherwise two-way, centered between the traces of both directions (at most ${ROAD_MAX_CREATED}, longest first), then selects them. No selection needed; zoom in if the area is too large. Check each segment (imagery, name, type, connections) before saving. Standalone action, applied directly without summary.`,
+            traceRoadDesc: `Reads WME's GPS traces layer in the visible area, drops the traces within ${ROAD_COVER_M} m of an existing segment, and creates a segment (Street, "None" street and city, unconnected, unsaved) on each remaining road over ${ROAD_MIN_LENGTH_M} m: one-way in the direction of the traces when under ${Math.round(ANALYZE_BOTH_SHARE * 100)}% of them run the other way, otherwise two-way, centered between the traces of both directions (at most ${ROAD_MAX_CREATED}, longest first), then selects them. Traces perfectly straight over ${ROAD_GLITCH_SPAN_M} m are ignored. No selection needed; zoom in if the area is too large. Check each segment (imagery, name, type, connections) before saving. Standalone action, applied directly without summary.`,
             traceRoadProgress: (pct) => `Goldfish: looking for roads in the GPS traces (${pct}%)…`,
             traceRoadFailed: (why) => `Goldfish: cannot create the roads (${why})`,
             traceRoadTooLarge: (n) => `visible area too large (${n} trace tiles, at most ${ROAD_MAX_TILES}): zoom in`,
@@ -5551,9 +5552,9 @@
      * heading as the first one (within ROAD_GLITCH_HEADING_DEG), from the second arrow on lies within
      * ROAD_GLITCH_STEP_M of the line (the chain stops at a kink: each straight leg is judged alone) and is the one nearest that line (lateral offset plus
      * ROAD_GLITCH_ALONG_WEIGHT times the distance: the arrows of a parallel trip 2-3 m away are not taken). A chain of
-     * ROAD_GLITCH_MIN_ARROWS over ROAD_GLITCH_SPAN_M whose arrows stray less than ROAD_GLITCH_TOL_M (RMS) from their
-     * principal axis is a glitch: real fixes scatter by meters and their headings vary. Returns the glitch chains
-     * ({ arrows, span, rms, x, y }) for the log.
+     * ROAD_GLITCH_MIN_ARROWS over ROAD_GLITCH_SPAN_M (300 m) whose arrows stray less than ROAD_GLITCH_TOL_M (RMS) from their
+     * principal axis is a glitch; shorter straight runs are kept because they can be real roads. Real fixes scatter by
+     * meters and their headings vary. Returns the glitch chains ({ arrows, span, rms, x, y }) for the log.
      */
     function roadGlitches(arrows) {
         const rad = Math.PI / 180;
