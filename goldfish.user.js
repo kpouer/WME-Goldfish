@@ -6615,7 +6615,7 @@
             if (await turnsRefusal(nodeId)) continue;
             if (!reserveEdits([`n${nodeId}`])) break;
             try {
-                await sdk.DataModel.Nodes.allowNodeTurns({ nodeId });
+                await sdk.DataModel.Nodes.allowNodeTurns({ allow: true, nodeId });
                 logChange('turns', segmentIds);
                 done++;
             } catch (e) {
