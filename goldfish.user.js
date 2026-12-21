@@ -136,8 +136,8 @@
     // ...and arrow pixels per meter in its direction: a single trip gives ~3.5 px/m (arrows ~20 m apart, seen in
     // Algeria), so a road needs several trips one way, none the other, to be one-way.
     const ROAD_ONE_WAY_MIN_PX_PER_M = 10;
-    // GPS glitch: only a straight run of arrows with the same heading exactly on a line over 300 m is not a road.
-    // Shorter straight runs can be real roads and stay in the grid.
+    // GPS glitch: only a straight run of arrows with the same heading exactly on a line over the configured span
+    // (300 m by default) is not a road. Shorter straight runs can be real roads and stay in the grid.
     const ROAD_ARROW_MIN_PX = 30;   // an arrow has ~80 pixels at zoom 18 (two overlapping ~150-400)...
     const ROAD_ARROW_MAX_PX = 450;  // ...larger blobs: the merged arrows of a busy road, never tested
     const ROAD_GLITCH_HEADING_DEG = 6; // every arrow of a glitch has the same heading (the layer's hues come in ~10 degree steps)
@@ -146,7 +146,7 @@
     const ROAD_GLITCH_STEP_M = 1;   // ...and, from the second arrow on, within this of the line (the chain stops at a kink)
     const ROAD_GLITCH_TOL_M = 0.4;  // a chain straying less than this (RMS) from its line is a glitch (real fixes scatter by meters)
     const ROAD_GLITCH_MIN_ARROWS = 5;
-    const ROAD_GLITCH_SPAN_M = 300; // a perfectly straight trace is ignored only over this distance
+    const ROAD_GLITCH_SPAN_M = 300; // default span; the roadGlitchSpan pref can override it
     const ROAD_MAX_TURN_DEG = 100;  // a path turning more than this within ROAD_TURN_SPAN_M is cut there (two roads joined by a U-turn)
     const ROAD_TURN_SPAN_M = 20;
     const ROAD_CLEAR_M = 6;         // skeleton cleared this far around a road taken, before looking for the next one
@@ -332,6 +332,8 @@
             ssUtilOnHover: 'Afficher Segment Shift Utility seulement après le survol du poisson',
             raUtilOnHover: 'Afficher RA Util seulement après le survol du poisson',
             settingsDebug: 'Mode debug : expliquer dans la console pourquoi les segments sélectionnés sont modifiés, fusionnés ou non',
+            settingsRoadGlitchSpan: 'Longueur minimale des traces rectilignes ignorées (m)',
+            settingsRoadGlitchSpanHelp: 'Seuil du bouton Routes des traces GPS : les traces parfaitement rectilignes au-delà de cette longueur sont ignorées.',
             shortcutsTitle: 'Raccourcis clavier',
             shortcut_clean: 'Lancer le poisson : nettoie les segments ou traite les suggestions Koifish sélectionnées',
             shortcut_straighten: 'Rendre rectilignes les segments sélectionnés',
@@ -428,7 +430,7 @@
             analyzeChanged: (id) => `Goldfish : le segment ${id} a changé depuis l'analyse, relancez-la`,
             analyzeFixFailed: (id) => `Goldfish : sens du segment ${id} non modifié`,
             traceRoad: `Créer les routes des traces GPS visibles (plus de ${ROAD_MIN_LENGTH_M} m)`,
-            traceRoadDesc: `Lit le calque des traces GPS de WME dans la zone visible, écarte les traces à moins de ${ROAD_COVER_M} m d'un segment existant, et crée un segment (type Rue, rue et ville « Aucune », non connecté, non enregistré) sur chaque route de plus de ${ROAD_MIN_LENGTH_M} m qui reste : en sens unique dans le sens des traces quand moins de ${Math.round(ANALYZE_BOTH_SHARE * 100)} % d'entre elles vont dans l'autre sens, sinon en double sens, centré entre les traces des deux sens (au plus ${ROAD_MAX_CREATED}, les plus longues d'abord), puis les sélectionne. Les traces parfaitement rectilignes sur ${ROAD_GLITCH_SPAN_M} m sont ignorées. Pas besoin de sélection ; zoomez si la zone est trop grande. Vérifiez chaque segment (imagerie, nom, type, connexions) avant d'enregistrer. Action indépendante, appliquée directement sans résumé.`,
+            traceRoadDesc: () => `Lit le calque des traces GPS de WME dans la zone visible, écarte les traces à moins de ${ROAD_COVER_M} m d'un segment existant, et crée un segment (type Rue, rue et ville « Aucune », non connecté, non enregistré) sur chaque route de plus de ${ROAD_MIN_LENGTH_M} m qui reste : en sens unique dans le sens des traces quand moins de ${Math.round(ANALYZE_BOTH_SHARE * 100)} % d'entre elles vont dans l'autre sens, sinon en double sens, centré entre les traces des deux sens (au plus ${ROAD_MAX_CREATED}, les plus longues d'abord), puis les sélectionne. Les traces parfaitement rectilignes sur ${roadGlitchSpan()} m sont ignorées. Pas besoin de sélection ; zoomez si la zone est trop grande. Vérifiez chaque segment (imagerie, nom, type, connexions) avant d'enregistrer. Action indépendante, appliquée directement sans résumé.`,
             traceRoadProgress: (pct) => `Goldfish : recherche de routes dans les traces GPS (${pct} %)…`,
             traceRoadFailed: (why) => `Goldfish : création des routes impossible (${why})`,
             traceRoadTooLarge: (n) => `zone visible trop grande (${n} tuiles de traces, ${ROAD_MAX_TILES} au plus) : zoomez`,
@@ -539,6 +541,8 @@
             ssUtilOnHover: 'Show Segment Shift Utility only after hovering the fish',
             raUtilOnHover: 'Show RA Util only after hovering the fish',
             settingsDebug: 'Debug mode: explain in the console why the selected segments are changed, merged or not',
+            settingsRoadGlitchSpan: 'Minimum length of straight traces to ignore (m)',
+            settingsRoadGlitchSpanHelp: 'Threshold for the Roads from GPS traces button: perfectly straight traces beyond this length are ignored.',
             shortcutsTitle: 'Keyboard shortcuts',
             shortcut_clean: 'Run the fish: clean segments or process the selected Koifish suggestions',
             shortcut_straighten: 'Straighten the selected segments',
@@ -635,7 +639,7 @@
             analyzeChanged: (id) => `Goldfish: segment ${id} changed since the analysis, run it again`,
             analyzeFixFailed: (id) => `Goldfish: direction of segment ${id} not changed`,
             traceRoad: `Create the roads of the visible GPS traces (over ${ROAD_MIN_LENGTH_M} m)`,
-            traceRoadDesc: `Reads WME's GPS traces layer in the visible area, drops the traces within ${ROAD_COVER_M} m of an existing segment, and creates a segment (Street, "None" street and city, unconnected, unsaved) on each remaining road over ${ROAD_MIN_LENGTH_M} m: one-way in the direction of the traces when under ${Math.round(ANALYZE_BOTH_SHARE * 100)}% of them run the other way, otherwise two-way, centered between the traces of both directions (at most ${ROAD_MAX_CREATED}, longest first), then selects them. Traces perfectly straight over ${ROAD_GLITCH_SPAN_M} m are ignored. No selection needed; zoom in if the area is too large. Check each segment (imagery, name, type, connections) before saving. Standalone action, applied directly without summary.`,
+            traceRoadDesc: () => `Reads WME's GPS traces layer in the visible area, drops the traces within ${ROAD_COVER_M} m of an existing segment, and creates a segment (Street, "None" street and city, unconnected, unsaved) on each remaining road over ${ROAD_MIN_LENGTH_M} m: one-way in the direction of the traces when under ${Math.round(ANALYZE_BOTH_SHARE * 100)}% of them run the other way, otherwise two-way, centered between the traces of both directions (at most ${ROAD_MAX_CREATED}, longest first), then selects them. Traces perfectly straight over ${roadGlitchSpan()} m are ignored. No selection needed; zoom in if the area is too large. Check each segment (imagery, name, type, connections) before saving. Standalone action, applied directly without summary.`,
             traceRoadProgress: (pct) => `Goldfish: looking for roads in the GPS traces (${pct}%)…`,
             traceRoadFailed: (why) => `Goldfish: cannot create the roads (${why})`,
             traceRoadTooLarge: (n) => `visible area too large (${n} trace tiles, at most ${ROAD_MAX_TILES}): zoom in`,
@@ -1150,6 +1154,31 @@
         return row;
     }
 
+    /** Settings of the "Scripts" tab: minimum span of a perfectly straight trace to ignore. */
+    function createRoadGlitchSpanSetting() {
+        const row = document.createElement('label');
+        Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: '6px', margin: '6px 0' });
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.min = '0';
+        input.step = 'any';
+        input.value = roadGlitchSpan();
+        input.title = t('settingsRoadGlitchSpanHelp');
+        input.style.width = '80px';
+        input.addEventListener('change', () => {
+            const value = input.valueAsNumber;
+            if (!Number.isFinite(value) || value < 0) {
+                input.value = roadGlitchSpan();
+                return;
+            }
+            savePrefs({ ...loadPrefs(), roadGlitchSpan: value });
+            input.value = roadGlitchSpan();
+            if (actionButtons.traceRoad) actionButtons.traceRoad.title = actionTooltip('traceRoad');
+        });
+        row.append(document.createTextNode(t('settingsRoadGlitchSpan')), input);
+        return row;
+    }
+
     /**
      * Keyboard shortcuts (WME SDK format: optional modifiers A = Alt, C = Ctrl/Cmd, S = Shift, then `+`,
      * then one alphanumeric character or a keycode, e.g. '1', 'C+3', 'AS+32'). Default keys are only
@@ -1340,7 +1369,7 @@
                     settingsSubtitle(t('settingsButtons')), ...toolbarButtonKeys().map(createButtonSetting)),
                 createIntegrationSection(),
                 settingsSection('shortcutsTitle', ...Object.keys(SHORTCUTS).map(createShortcutSetting)),
-                settingsSection('settingsAdvanced', createDebugSetting()),
+                settingsSection('settingsAdvanced', createDebugSetting(), createRoadGlitchSpanSetting()),
             );
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] impossible d'enregistrer l'onglet Scripts`, e);
@@ -3391,6 +3420,12 @@
         } catch (e) {
             return {};
         }
+    }
+
+    /** Minimum span of a perfectly straight trace to ignore (pref `roadGlitchSpan`, default 300 m). */
+    function roadGlitchSpan() {
+        const value = loadPrefs().roadGlitchSpan;
+        return Number.isFinite(value) && value >= 0 ? value : ROAD_GLITCH_SPAN_M;
     }
 
     /** Fills the panel with the changes of the versions newer than `since`, grouped by version (not modal). */
@@ -5552,12 +5587,13 @@
      * heading as the first one (within ROAD_GLITCH_HEADING_DEG), from the second arrow on lies within
      * ROAD_GLITCH_STEP_M of the line (the chain stops at a kink: each straight leg is judged alone) and is the one nearest that line (lateral offset plus
      * ROAD_GLITCH_ALONG_WEIGHT times the distance: the arrows of a parallel trip 2-3 m away are not taken). A chain of
-     * ROAD_GLITCH_MIN_ARROWS over ROAD_GLITCH_SPAN_M (300 m) whose arrows stray less than ROAD_GLITCH_TOL_M (RMS) from their
+     * ROAD_GLITCH_MIN_ARROWS over roadGlitchSpan() (300 m by default) whose arrows stray less than ROAD_GLITCH_TOL_M (RMS) from their
      * principal axis is a glitch; shorter straight runs are kept because they can be real roads. Real fixes scatter by
      * meters and their headings vary. Returns the glitch chains ({ arrows, span, rms, x, y }) for the log.
      */
     function roadGlitches(arrows) {
         const rad = Math.PI / 180;
+        const minSpan = roadGlitchSpan();
         const tested = arrows.filter((a) => a.pix.length >= ROAD_ARROW_MIN_PX && a.pix.length <= ROAD_ARROW_MAX_PX);
         const bucket = ROAD_LINK_M;
         const buckets = new Map();
@@ -5601,7 +5637,7 @@
                 span = Math.hypot(last.x - a.x, last.y - a.y);
                 if (span > 1) [ux, uy] = [(last.x - a.x) / span, (last.y - a.y) / span];
             }
-            if (chain.length < ROAD_GLITCH_MIN_ARROWS || span < ROAD_GLITCH_SPAN_M) continue;
+            if (chain.length < ROAD_GLITCH_MIN_ARROWS || span < minSpan) continue;
             const [mx, my] = [chain.reduce((t, c) => t + c.x, 0) / chain.length, chain.reduce((t, c) => t + c.y, 0) / chain.length];
             let [sxx, syy, sxy] = [0, 0, 0];
             for (const c of chain) {
