@@ -66,7 +66,6 @@
     // (alignSuggestionEnds): otherwise WME's approval fails ("Could not find connecting node between segment ...").
     const SUGGESTION_END_MISMATCH_M = 0.001;
     const REFRESH_DELAY_MS = 250;  // refresh debounce
-    const MANUAL_ADDRESS_DELAY_MS = 800;  // wait after a hand-drawn segment is added before giving it "None" street and city
     const EARTH_RADIUS_M = 6371008.8;
     const RELOAD_WAIT_STEPS = 60; // reload button: at most 60 x 500 ms waiting for WME to load the data
     const ROLLBACK_MAX_UNDOS = 10000; // rollback: upper bound on WME undo calls (never loops forever)
@@ -249,11 +248,6 @@
     let quotaBlocked = false;
     /** True while Clean runs: reserved edits are not all written yet. */
     let cleanRunning = false;
-    /** True while the suggestions are being added to the map: the segments created then are handled by that flow. */
-    let suggestionAdding = false;
-    /** Unsaved segments added to the data model while the script was idle (drawn by hand), waiting for "None" street and city. */
-    const manualSegmentIds = new Set();
-    let manualTimer;
     /** Log of the current Clean run: change type -> { ids, extra, actions }. */
     let runLog = null;
     let reportPanel;
@@ -3034,15 +3028,6 @@
      * re-reading the statuses (no longer OPEN).
      */
     async function addSuggestionsToMap(ids) {
-        suggestionAdding = true;
-        try {
-            await addSuggestionsToMapRun(ids);
-        } finally {
-            suggestionAdding = false;
-        }
-    }
-
-    async function addSuggestionsToMapRun(ids) {
         let added = [];
         let created = [];
         let before = new Set();
@@ -3383,30 +3368,6 @@
             runLog = null;
             cleanRunning = false;
         }
-    }
-
-    /**
-     * Segments drawn by hand (unsaved ids added to the data model while the script is idle) without a street name get
-     * "None" street and "None" city by default. Collected by the "objects added" event, handled once the editor stops
-     * drawing (debounce); dropped when a run, a suggestion approval or a summary is in progress (their segments are
-     * the script's, handled by their own flow).
-     */
-    function noteManualSegments(objectIds) {
-        if (cleanRunning || busyNow || suggestionAdding || !Array.isArray(objectIds)) return;
-        for (const id of objectIds) if (typeof id === 'number' && id < 0) manualSegmentIds.add(id);
-        if (!manualSegmentIds.size) return;
-        clearTimeout(manualTimer);
-        manualTimer = setTimeout(async () => {
-            const ids = [...manualSegmentIds];
-            manualSegmentIds.clear();
-            if (cleanRunning || busyNow || suggestionAdding) return;
-            try {
-                const existing = new Set((await sdk.DataModel.Segments.getAll()).map((s) => s.id));
-                await clearUnnamedAddresses(ids.filter((id) => existing.has(id)));
-            } catch (e) {
-                console.warn(`[${SCRIPT_ID}] manual segments: "None" street and city failed`, e);
-            }
-        }, MANUAL_ADDRESS_DELAY_MS);
     }
 
     /** Actions that only work on the selection: their button is hidden while no segment is selected. */
@@ -8432,8 +8393,7 @@
         });
         sdk.Events.on({
             eventName: 'wme-data-model-objects-added',
-            eventHandler: ({ dataModelName, objectIds }) => {
-                if (dataModelName === 'segments') noteManualSegments(objectIds);
+            eventHandler: ({ dataModelName }) => {
                 // Segments loaded from the server too: their ends close to a shape point get a purple halo.
                 if (dataModelName === 'segmentSuggestions' || dataModelName === 'segments') scheduleRefresh();
             },
