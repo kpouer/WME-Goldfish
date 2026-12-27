@@ -3,6 +3,7 @@
 ## Depuis la 0.31.0 (version 0.33.0)
 
 ### Nouveautés
+- Bouton **Pattes d’oie** en lecture seule : analyse les traces GPS des routes arrivant sur un rond-point sélectionné et détecte les fourches claires avec leurs deux contacts, en refusant les routes voisines ou les intersections ambiguës. Le nombre de candidats est affiché puis l’écriture est refusée, car le SDK public ne permet pas de modifier la topologie d’un rond-point ; les big junction sont spécifiquement refusées pour les coupures et la suppression de jonction.
 - Nouveau bouton **Routes des traces GPS** : dans la zone visible, crée un segment (Rue, rue et ville « Aucune », non connecté, non enregistré) en sens unique ou en double sens selon le sens des traces sur chaque route de traces GPS de plus de 200 m qui n'est pas à moins de 15 m d'un segment existant (au plus 20 par clic), puis les sélectionne. Les bugs GPS (suite de flèches parfaitement alignées) sont ignorés.
 - Nouveau bouton **Virages** : autorise tous les virages aux deux extrémités des segments sélectionnés (nœuds modifiables seulement).
 - Nouveau bouton **Jonctions** : là où deux segments sélectionnés se croisent sans jonction, il crée la jonction, puis recommence avec les morceaux créés jusqu'à ce qu'il ne reste aucun croisement. Aucun segment n'est supprimé ; jamais entre deux niveaux différents, avec une voie ferrée ou une piste, ni sur un rond-point.

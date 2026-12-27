@@ -4,6 +4,8 @@
 
 ### New
 
+- **Goose feet** button in read-only mode: analyzes GPS traces on roads entering a selected roundabout and detects clear forks with their two contacts, refusing nearby roads and ambiguous intersections. It reports the number of candidates and refuses the write, because the public SDK cannot modify roundabout topology; big junctions are specifically refused for splits and junction deletion.
+
 **Koifish**
 - With segment suggestions selected, the fish becomes two koi. It rejects the zero-length suggestions ("Looks like a bug"), also those already added to the map but not saved, and adds the others to the map with WME's own button.
 - The segments added from suggestions get "None" street and city, the Street type, no *unpaved* flag and two-way, then the useless nodes between them are merged and their geometry simplified. Pieces of an existing segment cut by a suggestion keep their name and road type.

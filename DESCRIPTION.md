@@ -31,6 +31,7 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 |---|---|---|
 | 🐟 | **Clean**: merges the useless nodes then simplifies the geometry, after a summary | Those of Simplify geometry |
 | 〰 | Simplify geometry | Selection, otherwise the unsaved segments, otherwise the segments visible on the map (at most 20 changed objects, nearest the center first) |
+| | **Goose feet**: read-only detection of a GPS-supported fork and its two roundabout contacts | One or more segments of the same roundabout; no write with the public SDK |
 | | **Straighten**: keep only the two end points | Selection |
 | | **Align**: put the intermediate nodes of a chain on the line between its two ends | Selection (a single chain) |
 | | **GPS traces**: realign on the GPS traces (see below) | Selection |
@@ -40,6 +41,8 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 | | **Direction analysis**: list the segments whose direction does not match the GPS traces (see below) | Selection, otherwise the visible segments |
 | ↶ | **Rollback**: undo Goldfish's own changes (not yours) with WME's undo | |
 | « | Collapse the bar to the fish and its counters (» expands it) | |
+
+Goose feet analyzes incoming roads on a selected roundabout in read-only mode and refuses ambiguous GPS or nearby-road conflicts. It reports the detected candidates and refuses the write: the public SDK cannot modify roundabout topology, and big junction segments cannot be split or have their junction deleted.
 
 Straighten, align, GPS traces, clone and junctions need a selection (their buttons are disabled otherwise) and are applied at once,
 without a summary (WME's undo reverts them). Keyboard shortcuts, editable in the WME *Scripts* tab: `1` fish, `2`

@@ -81,6 +81,17 @@
     const JUNCTION_MAX_PASSES = 200; // junctions: at most this many intersections in one run (never loops forever)
     // Junctions: never with these road types (Railroad, Runway/Taxiway): a road crossing them is not connected.
     const JUNCTION_NEVER_ROAD_TYPES = new Set([18, 19]);
+    // Roundabout goose feet: a fork this far back from the old connection, and two contacts this far along the ring.
+    const GOOSEFOOT_FORK_M = 20;
+    const GOOSEFOOT_TARGET_M = 10;
+    const GOOSEFOOT_MIN_ARM_ANGLE_DEG = 20;
+    const GOOSEFOOT_MAX_ARM_ANGLE_DEG = 150;
+    const GOOSEFOOT_HEADING_CONE_DEG = 75;
+    const GOOSEFOOT_MAX_TRACE_OFFSET_M = 5;
+    const GOOSEFOOT_CONFLICT_M = 5;
+    const GOOSEFOOT_NODE_CLEARANCE_M = 2;
+    const GOOSEFOOT_TARGET_CLEARANCE_M = 4;
+    const GOOSEFOOT_MAX_CANDIDATES = 4;
     // GPS traces alignment: WME's GPS layer tiles (arrows whose hue is their heading) read at this zoom.
     const TRACE_TILE_ZOOM = 18;    // about 0.2 m per pixel at mid latitudes
     const TRACE_TILE_PX = 512;     // size of a GPS tile
@@ -383,6 +394,19 @@
             },
             junction: 'Créer les jonctions entre les segments sélectionnés qui se croisent',
             junctionDesc: `Là où deux segments sélectionnés se croisent sans jonction, crée la jonction (intersection de WME : les deux segments sont coupés et partagent le nouveau nœud), puis recommence avec les morceaux créés jusqu'à ce qu'il ne reste aucun croisement. Aucun segment n'est supprimé, et un segment qui se croise lui-même n'est jamais coupé sur lui-même. Jamais entre deux niveaux différents (pont, tunnel), avec une voie ferrée ou une piste d'aéroport, entre une route et un chemin non routable, ni sur un rond-point ; un croisement à moins de ${JUNCTION_END_CLEARANCE_M} m d'une extrémité est ignoré. Un segment enregistré doit être visible à l'écran et modifiable avec votre rang et votre zone d'édition. Action indépendante, appliquée directement sans résumé : le poisson ne l'exécute jamais.`,
+            goosefoot: 'Analyser les pattes d’oie du rond-point sélectionné',
+            goosefootDesc: `Analyse en lecture seule les traces GPS des segments qui arrivent sur le rond-point sélectionné. Quand deux branches sont clairement visibles, détecte la fourche et ses deux contacts distincts, en refusant les candidats dont une route voisine touche ou chevauche une branche ou dont les traces sont ambiguës. Aucun segment ni nœud n'est modifié : le SDK public ne permet pas de modifier la topologie d'un rond-point et refuse les coupures des big junction. Le message donne le nombre de candidats détectés.`,
+            goosefootNoSelection: 'Goldfish : sélectionnez un ou plusieurs segments du même rond-point',
+            goosefootNothing: 'Goldfish : aucune candidate de patte d’oie claire détectée sur le rond-point sélectionné',
+            goosefootRefused: (why) => `Goldfish : écriture des pattes d’oie refusée (${why})`,
+            goosefootWhy: {
+                noLayer: 'calque des traces GPS introuvable',
+                incomplete: 'rond-point incomplet ou non fermé',
+                tooManyTiles: 'zone des traces GPS trop grande, zoomez',
+                sdkWrite: (n) => `${n} patte(s) d’oie détectée(s), mais le SDK public ne permet pas de couper les segments d’une big junction ni de supprimer sa jonction ; aucune modification écrite`,
+                readOnly: (n) => `${n} patte(s) d’oie détectée(s) en lecture seule ; le SDK public ne permet pas de modifier la topologie d’un rond-point, aucune modification écrite`,
+                fetchFailed: 'lecture des traces GPS impossible',
+            },
             junctionNoSelection: 'Goldfish : sélectionnez les segments qui se croisent',
             junctionNothing: 'Goldfish : aucun croisement sans jonction entre les segments sélectionnés (niveaux différents, non visibles ou non modifiables exclus)',
             turns: 'Autoriser tous les virages sur les segments sélectionnés',
@@ -592,6 +616,19 @@
             },
             junction: 'Create the junctions between the selected segments that cross',
             junctionDesc: `Where two selected segments cross without a junction, creates the junction (WME intersection: both segments are split and share the new node), then starts again with the pieces created until no crossing is left. No segment is deleted, and a segment crossing itself is never cut on itself. Never between two different elevation levels (bridge, tunnel), with a railroad or a runway, between a road and a non-routable path, nor on a roundabout; a crossing within ${JUNCTION_END_CLEARANCE_M} m of a segment end is ignored. A saved segment must be visible on screen and editable with your rank and editing area. Standalone action, applied directly without a summary: the fish never runs it.`,
+            goosefoot: 'Analyze goose feet on the selected roundabout',
+            goosefootDesc: `Read-only analysis of the GPS traces of the segments entering the selected roundabout. When two branches are clearly visible, detects the fork and its two distinct roundabout contacts, refusing candidates when a nearby road touches or overlaps a branch or when traces are ambiguous. No segment or node is modified: the public SDK cannot modify roundabout topology and refuses splits in big junctions. The message gives the number of detected candidates.`,
+            goosefootNoSelection: 'Goldfish: select one or more segments of the same roundabout',
+            goosefootNothing: 'Goldfish: no clear goose-foot candidate detected on the selected roundabout',
+            goosefootRefused: (why) => `Goldfish: goose-foot writing refused (${why})`,
+            goosefootWhy: {
+                noLayer: 'GPS traces layer not found',
+                incomplete: 'incomplete or open roundabout',
+                tooManyTiles: 'GPS trace area too large, zoom in',
+                sdkWrite: (n) => `${n} goose foot/feet detected, but the public SDK cannot split segments in a big junction or delete its junction; nothing was written`,
+                readOnly: (n) => `${n} goose foot/feet detected in read-only mode; the public SDK cannot modify roundabout topology, nothing was written`,
+                fetchFailed: 'cannot read the GPS traces',
+            },
             junctionNoSelection: 'Goldfish: select the segments that cross',
             junctionNothing: 'Goldfish: no crossing without a junction between the selected segments (different levels, not visible or not editable excluded)',
             turns: 'Allow all turns on the selected segments',
@@ -1988,7 +2025,7 @@
     /** Actions, in the order they are applied (checkboxes and toolbar buttons). */
     const ACTIONS = ['geometry'];
     /** Standalone actions: a toolbar button each, no checkbox, never run by the fish (Clean). */
-    const STANDALONE_ACTIONS = ['straighten', 'align', 'trace', 'clone', 'junction', 'turns'];
+    const STANDALONE_ACTIONS = ['straighten', 'align', 'trace', 'clone', 'junction', 'turns', 'goosefoot'];
     /** Actions applied by runDirect (no summary): the standalone buttons. */
     const DIRECT_ACTIONS = STANDALONE_ACTIONS;
     /**
@@ -2002,6 +2039,8 @@
         clone: { d: 'M3 14L14 3M10 21L21 10M15.5 15.5l3 3M18.5 15.5v3h-3' },
         // Two roads crossing, the new junction as a ringed node.
         junction: { d: 'M3 8l18 8M8 21l8-18', dots: [[12, 12, 3.6, true], [12, 12, 1.4]] },
+        // A road splitting into two arms towards a roundabout.
+        goosefoot: { d: 'M12 21V12M12 12L4 3M12 12l8-9', dots: [[12, 12, 1.8], [4, 3, 1.8], [20, 3, 1.8]] },
         // A node with a straight road and a turn leaving it, both with an arrow head.
         turns: { d: 'M4 12h16M17 9l3 3-3 3M12 12v-7M9.5 7.5L12 5l2.5 2.5M12 12v7', dots: [[12, 12, 1.8]] },
         analyze: { d: 'M10.5 3.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15.5 15.5L21 21M7 10.5h6.5M11.5 8l2.5 2.5-2.5 2.5' },
@@ -6502,6 +6541,299 @@
         }
     }
 
+    // ------------------------------------------------------- roundabout goose feet
+
+    /** Splits a polyline at `distance` metres from its first point. Returns the point and both remaining polylines. */
+    function goosefootTrim(coords, distance) {
+        if (coords.length < 2 || distance <= 0) return null;
+        const frame = localFrame(coords[0]);
+        const pts = coords.map(frame.toXY);
+        const clean = (list) => list.filter((p, i) => i === 0 || haversine(p, list[i - 1]) > 0.000001);
+        let left = distance;
+        for (let i = 1; i < pts.length; i++) {
+            const [ax, ay] = pts[i - 1];
+            const [bx, by] = pts[i];
+            const length = Math.hypot(bx - ax, by - ay);
+            if (length <= 0.000001) continue;
+            if (left <= length) {
+                const k = left / length;
+                const point = frame.toLonLat([ax + (bx - ax) * k, ay + (by - ay) * k]);
+                return {
+                    point,
+                    before: clean([...coords.slice(0, i), point]),
+                    after: clean([point, ...coords.slice(i)]),
+                };
+            }
+            left -= length;
+        }
+        return null;
+    }
+
+    /** The part of `coords` left after removing `distance` metres from its last point. */
+    function goosefootTrimFromEnd(coords, distance) {
+        const trim = goosefootTrim([...coords].reverse(), distance);
+        return trim ? [...trim.after].reverse() : null;
+    }
+
+    /** Exact distance between two polylines in metres, including crossings and overlaps. */
+    function goosefootLineDistance(a, b) {
+        if (a.length < 2 || b.length < 2) return Infinity;
+        const frame = localFrame(a[0]);
+        const pa = a.map(frame.toXY);
+        const pb = b.map(frame.toXY);
+        const point = ([x, y]) => ({ x, y });
+        const cross = (o, p, q) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+        const on = (o, p, q) => Math.abs(cross(o, p, q)) < 0.000001
+            && p[0] >= Math.min(o[0], q[0]) - 0.000001 && p[0] <= Math.max(o[0], q[0]) + 0.000001
+            && p[1] >= Math.min(o[1], q[1]) - 0.000001 && p[1] <= Math.max(o[1], q[1]) + 0.000001;
+        const intersects = (a, b, c, d) => {
+            const abC = cross(a, b, c);
+            const abD = cross(a, b, d);
+            const cdA = cross(c, d, a);
+            const cdB = cross(c, d, b);
+            if (((abC > 0 && abD < 0) || (abC < 0 && abD > 0))
+                && ((cdA > 0 && cdB < 0) || (cdA < 0 && cdB > 0))) return true;
+            return (Math.abs(abC) < 0.000001 && on(a, c, b))
+                || (Math.abs(abD) < 0.000001 && on(a, d, b))
+                || (Math.abs(cdA) < 0.000001 && on(c, a, d))
+                || (Math.abs(cdB) < 0.000001 && on(c, b, d));
+        };
+        let best = Infinity;
+        for (let i = 1; i < pa.length; i++) {
+            for (let j = 1; j < pb.length; j++) {
+                if (intersects(pa[i - 1], pa[i], pb[j - 1], pb[j])) return 0;
+                best = Math.min(best,
+                    pointToSegmentDist(point(pa[i - 1]), point(pb[j - 1]), point(pb[j])),
+                    pointToSegmentDist(point(pa[i]), point(pb[j - 1]), point(pb[j])),
+                    pointToSegmentDist(point(pb[j - 1]), point(pa[i - 1]), point(pa[i])),
+                    pointToSegmentDist(point(pb[j]), point(pa[i - 1]), point(pa[i])));
+            }
+        }
+        return best;
+    }
+
+    /** True when the loaded ring is a closed loop of segments, each node joining exactly two of them. */
+    function goosefootRingClosed(ring) {
+        if (ring.length < 3) return false;
+        const degree = new Map();
+        for (const seg of ring) {
+            for (const nodeId of [seg.fromNodeId, seg.toNodeId]) {
+                if (nodeId == null) return false;
+                degree.set(nodeId, (degree.get(nodeId) ?? 0) + 1);
+            }
+        }
+        return degree.size === ring.length && [...degree.values()].every((n) => n === 2);
+    }
+
+    /** All segments of the selected roundabout, or null when the ring is incomplete or open. */
+    async function goosefootRing(junctionId, sim) {
+        let ids = null;
+        try {
+            ids = (await sdk.DataModel.Junctions?.getById({ junctionId }))?.segmentIds ?? null;
+        } catch (e) { /* fall back to the loaded closed ring */ }
+        const ring = (ids ?? [...sim.values()].filter((s) => s.junctionId === junctionId).map((s) => s.id))
+            .map((id) => sim.get(id)).filter(Boolean);
+        if (!ring.length || (ids && ids.length !== ring.length) || !goosefootRingClosed(ring)) return null;
+        return ring;
+    }
+
+    /** True for a big junction, false otherwise, null when the SDK answer is unavailable. */
+    async function goosefootSdkLimited(ring) {
+        try {
+            const contained = await Promise.all(ring.map((seg) => sdk.DataModel.Segments.isContainedInBigJunction({ segmentId: seg.id })));
+            return contained.some(Boolean);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /** Non-roundabout segments with exactly one endpoint on the ring, grouped by their roundabout contact node. */
+    async function goosefootIncoming(ring, sim) {
+        const ringNodes = new Set(ring.flatMap((s) => [s.fromNodeId, s.toNodeId]));
+        const found = new Map();
+        for (const nodeId of ringNodes) {
+            const incident = ring.filter((s) => s.fromNodeId === nodeId || s.toNodeId === nodeId);
+            if (incident.length !== 2) continue;
+            const node = await nodeById(nodeId);
+            if (!node) continue;
+            for (const id of node.connectedSegmentIds ?? []) {
+                const seg = sim.get(id) ?? await segmentById(id);
+                if (!seg || analysisSkip(seg)) continue;
+                const contacts = [seg.fromNodeId, seg.toNodeId].filter((n) => ringNodes.has(n));
+                if (contacts.length !== 1 || contacts[0] !== nodeId) continue;
+                if (found.has(seg.id)) found.get(seg.id).multiple = true;
+                else found.set(seg.id, { seg, nodeId, ring: incident, multiple: false });
+            }
+        }
+        return [...found.values()].filter((link) => !link.multiple);
+    }
+
+    /** Builds the geometric hypothesis for one incoming segment; no GPS or write yet. */
+    function goosefootCandidate(link, node) {
+        const incoming = link.seg;
+        const coords = incoming.geometry.coordinates;
+        const away = incoming.fromNodeId === link.nodeId ? coords : [...coords].reverse();
+        const trim = goosefootTrim(away, GOOSEFOOT_FORK_M);
+        if (!trim || lineLength({ coordinates: trim.after }) < TRACE_MIN_LENGTH_M) return null;
+        const arms = [];
+        for (const ringSeg of link.ring) {
+            const ringCoords = ringSeg.fromNodeId === link.nodeId ? ringSeg.geometry.coordinates : [...ringSeg.geometry.coordinates].reverse();
+            if (lineLength({ coordinates: ringCoords }) < GOOSEFOOT_TARGET_M + JUNCTION_END_CLEARANCE_M) return null;
+            const target = goosefootTrim(ringCoords, GOOSEFOOT_TARGET_M);
+            if (!target) return null;
+            arms.push({ ringId: ringSeg.id, target: target.point, coords: [trim.point, target.point] });
+        }
+        if (arms.length !== 2 || haversine(arms[0].target, arms[1].target) < GOOSEFOOT_TARGET_M) return null;
+        const frame = localFrame(trim.point);
+        const vector = (p) => {
+            const [x, y] = frame.toXY(p);
+            return [x, y];
+        };
+        const subtract = (a, b) => [a[0] - b[0], a[1] - b[1]];
+        const angle = (a, b) => {
+            const dot = a[0] * b[0] + a[1] * b[1];
+            const length = Math.hypot(...a) * Math.hypot(...b);
+            return length ? Math.acos(Math.max(-1, Math.min(1, dot / length))) * 180 / Math.PI : 180;
+        };
+        const fork = vector(trim.point);
+        const toward = subtract(vector(node.geometry.coordinates), fork);
+        const first = subtract(vector(arms[0].target), fork);
+        const second = subtract(vector(arms[1].target), fork);
+        const spread = angle(first, second);
+        if (spread < GOOSEFOOT_MIN_ARM_ANGLE_DEG || spread > GOOSEFOOT_MAX_ARM_ANGLE_DEG) return null;
+        if (angle(toward, first) > GOOSEFOOT_HEADING_CONE_DEG || angle(toward, second) > GOOSEFOOT_HEADING_CONE_DEG) return null;
+        return {
+            incoming,
+            nodeId: link.nodeId,
+            ring: link.ring,
+            fork: trim.point,
+            arms,
+        };
+    }
+
+    /**
+     * Checks a candidate against every loaded road and node. The old incoming road is allowed only near the fork,
+     * and each target ring segment only near its own contact; every other touch or overlap is a refusal.
+     */
+    async function goosefootCandidateClear(candidate, segments, nodes, otherCandidates = []) {
+        if (candidate.arms.length === 2) {
+            const first = goosefootTrim(candidate.arms[0].coords, GOOSEFOOT_TARGET_CLEARANCE_M)?.after;
+            const second = goosefootTrim(candidate.arms[1].coords, GOOSEFOOT_TARGET_CLEARANCE_M)?.after;
+            if (!first || !second || goosefootLineDistance(first, second) < JUNCTION_END_CLEARANCE_M) return false;
+        }
+        const targetIds = new Set(candidate.arms.map((arm) => arm.ringId));
+        for (const arm of candidate.arms) {
+            const afterFork = goosefootTrim(arm.coords, GOOSEFOOT_TARGET_CLEARANCE_M)?.after;
+            const beforeTarget = goosefootTrimFromEnd(arm.coords, GOOSEFOOT_TARGET_CLEARANCE_M);
+            if (!afterFork || !beforeTarget) return false;
+            for (const other of segments) {
+                const coords = other.geometry?.coordinates ?? [];
+                if (other.id === candidate.incoming.id) {
+                    if (goosefootLineDistance(afterFork, coords) < JUNCTION_END_CLEARANCE_M) return false;
+                } else if (targetIds.has(other.id)) {
+                    if (goosefootLineDistance(beforeTarget, coords) < JUNCTION_END_CLEARANCE_M) return false;
+                } else if (goosefootLineDistance(arm.coords, coords) < GOOSEFOOT_CONFLICT_M) return false;
+            }
+            for (const other of otherCandidates) {
+                for (const otherArm of other.arms) {
+                    if (goosefootLineDistance(arm.coords, otherArm.coords) < GOOSEFOOT_CONFLICT_M) return false;
+                }
+            }
+        }
+        for (const node of nodes) {
+            if (!node.geometry || node.id === candidate.nodeId) continue;
+            const p = node.geometry.coordinates;
+            if (haversine(p, candidate.fork) < GOOSEFOOT_NODE_CLEARANCE_M) return false;
+            for (const arm of candidate.arms) {
+                if (haversine(p, arm.target) < JUNCTION_END_CLEARANCE_M) return false;
+                if (distanceToLine(p, arm.coords) < GOOSEFOOT_NODE_CLEARANCE_M) return false;
+            }
+        }
+        return true;
+    }
+
+    /** Fits both arms on the GPS traces, keeping their exact fork and roundabout endpoints. */
+    async function goosefootFitCandidate(candidate, template, segments, nodes, otherCandidates) {
+        const arms = [];
+        for (const arm of candidate.arms) {
+            let fit;
+            try {
+                fit = await fitTraces(arm.coords, [0, 180], template);
+            } catch (e) {
+                if (e?.traceRefusal === 'tooManyTiles') return { refusal: 'tooManyTiles' };
+                throw e;
+            }
+            if (fit.jumps != null || fit.max == null || fit.drifted || fit.coverage < TRACE_MIN_COVERAGE
+                || fit.max > GOOSEFOOT_MAX_TRACE_OFFSET_M) return null;
+            const fitted = fit.line
+                ? douglasPeucker([candidate.fork, ...fit.line.slice(1, -1), arm.target], TRACE_DP_EPSILON_M)
+                : arm.coords;
+            if (lineLength({ coordinates: fitted }) < TRACE_MIN_LENGTH_M) return null;
+            arms.push({ ...arm, coords: fitted, trace: { coverage: fit.coverage, mean: fit.mean, max: fit.max } });
+        }
+        candidate.arms = arms;
+        return await goosefootCandidateClear(candidate, segments, nodes, otherCandidates) ? candidate : null;
+    }
+
+    /**
+     * Plans goose feet on the selected roundabout (read-only). A candidate needs two independent, trace-supported
+     * arms and a clear corridor. Returns { candidates, log, sdkLimited }, or a translated refusal. It never writes.
+     */
+    async function planGoosefoot(sim, deleted) {
+        const result = { candidates: [], log: [], sdkLimited: false };
+        const refuse = (key, ...args) => {
+            const text = (messages) => {
+                const value = messages.goosefootWhy[key];
+                return typeof value === 'function' ? value(...args) : value;
+            };
+            return { refusal: text(MESSAGES[lang] ?? MESSAGES.en), why: text(MESSAGES.en) };
+        };
+        const selected = (await selectedSegmentIds()).filter((id) => !deleted.has(id) && sim.has(id));
+        if (!selected.length) return result;
+        const junctionId = await selectedRoundabout(selected);
+        if (junctionId == null) return result;
+        const ring = await goosefootRing(junctionId, sim);
+        if (!ring) return refuse('incomplete');
+        result.sdkLimited = await goosefootSdkLimited(ring) === true;
+        const template = gpsTileUrlTemplate();
+        if (!template) return refuse('noLayer');
+        const incoming = await goosefootIncoming(ring, sim);
+        const segments = (await sdk.DataModel.Segments.getAll()).filter((s) => !deleted.has(s.id));
+        const nodes = await sdk.DataModel.Nodes.getAll();
+        const candidates = [];
+        for (const link of incoming) {
+            if (candidates.length >= GOOSEFOOT_MAX_CANDIDATES) break;
+            const node = await nodeById(link.nodeId);
+            if (!node) continue;
+            const candidate = goosefootCandidate(link, node);
+            if (!candidate) {
+                result.log.push(`segment ${link.seg.id}: no suitable fork geometry`);
+                continue;
+            }
+            if (!await goosefootCandidateClear(candidate, segments, nodes, candidates)) {
+                result.log.push(`segment ${link.seg.id}: a nearby road or node conflicts with the candidate`);
+                continue;
+            }
+            let fitted;
+            try {
+                fitted = await goosefootFitCandidate(candidate, template, segments, nodes, candidates);
+            } catch (e) {
+                if (e?.message === 'tooManyTiles' || e?.traceRefusal === 'tooManyTiles') return refuse('tooManyTiles');
+                console.warn(`[${SCRIPT_ID}] traces GPS pour les pattes d'oie`, e);
+                return refuse('fetchFailed');
+            }
+            if (fitted?.refusal) return refuse(fitted.refusal);
+            if (!fitted) {
+                result.log.push(`segment ${link.seg.id}: traces do not support two clear arms`);
+                continue;
+            }
+            candidates.push(fitted);
+            result.log.push(`segment ${link.seg.id}: two arms fitted (mean offsets ${fitted.arms.map((a) => a.trace.mean.toFixed(1)).join(', ')} m)`);
+        }
+        result.candidates = candidates;
+        return result;
+    }
+
     // ------------------------------------------------------- junctions
 
     /**
@@ -7141,6 +7473,13 @@
                 Object.assign(plan.steps.get('junction'), { crossings: result.crossings });
             }
         }
+        if (checked('goosefoot')) {
+            const result = await planGoosefoot(sim, deleted);
+            if (result.refusal) plan.refusal = result.refusal;
+            else if (result.candidates.length) {
+                plan.refusal = t(result.sdkLimited ? 'goosefootWhy.sdkWrite' : 'goosefootWhy.readOnly', result.candidates.length);
+            } else if ((await selectedSegmentIds()).length) plan.nothing = t('goosefootNothing');
+        }
         if (checked('turns')) {
             const result = await planTurns(sim, deleted);
             if (result.ids.length) {
@@ -7216,6 +7555,14 @@
             const result = await planJunctions(sim, deleted);
             for (const line of result.log) console.log(`${tag} junction: ${line}`);
             if (!result.ids.length) console.log(`${tag} junction: nothing to do`);
+        }
+        if (actions.has('goosefoot')) {
+            const result = await planGoosefoot(sim, deleted);
+            if (result.refusal) console.log(`${tag} goosefoot: refused (${result.why})`);
+            else {
+                for (const line of result.log) console.log(`${tag} goosefoot: ${line}`);
+                if (!result.candidates.length) console.log(`${tag} goosefoot: nothing to do`);
+            }
         }
 
         for (const id of ids) {
