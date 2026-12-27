@@ -1,6 +1,6 @@
 # Goldfish
 
-Goldfish is a userscript (Tampermonkey / Greasemonkey) for the **Waze Map Editor (WME)**. It supports **Koifish**, the code name of Waze's project to integrate Google Maps into WME. It helps clean up segments imported or drawn in the editor: tiny segments, dangling nodes, unnamed segments, overly detailed geometry. It also handles the segment suggestions (rejects the tiny ones, adds the others to the map), aligns segments on a line or on the GPS traces, checks their direction against the GPS traces, clones them, shifts them and reshapes roundabouts.
+Goldfish is a userscript (Tampermonkey / Greasemonkey) for the **Waze Map Editor (WME)**. It supports **Koifish**, the code name of Waze's project to integrate Google Maps into WME. It helps clean up segments imported or drawn in the editor: tiny segments, dangling nodes, unnamed segments, overly detailed geometry. It also handles the segment suggestions (rejects the tiny ones, adds the others to the map), aligns segments on a line or on the GPS traces, checks their direction against the GPS traces, clones them, creates junctions, allows turns and creates roads from the GPS traces or from the drive of an update request.
 
 The UI follows the WME language (French and English are supported, English by default).
 
@@ -12,22 +12,27 @@ Layers are added to the map to spot problems. Detection updates automatically wh
 
 | Detection | Criterion | Display |
 |---|---|---|
-| Zero-length segments | Unsaved segments of zero length. Existing segments are never reported. | Red circle at the segment's midpoint (a segment under 1 m is invisible). A badge on the fish shows their count. |
-| Unconnected nodes | Dangling node (on a new or existing segment) with another segment closer than 5 m (at any distance for Primary Street, Minor/Major Highway, Freeway and Ramp). Non-routable paths (trail, pedestrian boardwalk, stairway, railroad, runway) are ignored unless enabled in the settings. | A marker on the node. |
-| Shape point too close to a node | Segment (saved or not, roundabouts excluded) whose end lies less than 1 m from the next shape point: a dogleg to fix by hand (the simplification never removes it). | Purple circle at that end. |
+| Zero-length segments | Unsaved segments of zero length. Existing segments are never reported. | Red circle at the segment's midpoint (a zero-length segment is invisible). A badge on the fish shows their count. |
+| Unconnected nodes | Dangling node (on a new or existing segment) with another segment closer than 5 m (at any distance for Primary Street, Minor/Major Highway, Freeway and Ramp). Non-routable paths (trail, pedestrian boardwalk, stairway, railroad, runway) are always ignored, also as connection targets. | A red halo over the end of the segment. |
+| Shape point too close to a node | Segment (saved or not, roundabouts excluded) whose end lies less than 1 m from the next shape point: a dogleg to fix by hand (the simplification never removes it). | Purple halo over the start of the segment, from that end. |
 | Short suggestions | Open segment suggestions of zero length (any author), to be rejected rather than added (WME refuses to save them). | Dashed red circle at the midpoint. |
 
 ### 2. The toolbar
 
 The toolbar sits in WME's edit bar (it can also be dragged to float freely). From left to right:
 
-- the **fish** (**Clean**): merges the useless nodes then simplifies the geometry (the checked cleanup action), after a summary, with the short-segment badge and the hourly edit counter;
-- the **standalone buttons**: straighten, align, GPS traces, clone, junctions (see §4). They act on the selection (disabled while nothing is selected) and apply at once, without a summary; the fish never runs them;
+- the **fish** (**Clean**): merges the useless nodes then simplifies the geometry (the checked cleanup action), after a summary, with the short-segment badge;
+- the **standalone buttons**: straighten, align, GPS traces, clone, junctions, turns, goose feet (see §4). They act on the selection (hidden while nothing is selected, align while fewer than 2 segments are) and apply at once, without a summary; the fish never runs them;
 - the **direction analysis** button (see §5);
-- the **roads from GPS traces** button (see the end of §5);
+- the **roads from GPS traces** button, hidden while segments are selected (see the end of §5);
 - one button per **cleanup action** (runs that action alone, with its summary);
 - **rollback**: undoes Goldfish's own changes only, not yours (after a confirmation, WME's undo is repeated while the latest action comes from Goldfish; WME's redo restores them);
-- **«** collapses the bar down to the fish and its counters (**»** expands it again).
+- **reload**: empties the data loaded by WME and reloads the visible area, when WME gets slow (refused with unsaved changes); the button shows the segments and nodes loaded;
+- **«** collapses the bar down to the fish (**»** expands it again).
+
+While segment suggestions are selected, two more buttons appear: one rejects the selected suggestions ("There is nothing here"), the other adds to the selection the open suggestions connected to them.
+
+The panel of an update request also gets a button (see §6).
 
 A halo around the bar compares your version with the one published on [Greasy Fork](https://greasyfork.org/fr/scripts/609887-wme-goldfish): green when up to date, red when a newer version is available (an update button then appears next to the fish), orange when yours is newer.
 
@@ -36,7 +41,7 @@ A halo around the bar compares your version with the one published on [Greasy Fo
 When segment suggestions are selected, the fish becomes the **koi** (its icon turns into two koi):
 
 - the selected suggestions of zero length (open, or added to the map but not saved) are rejected with the reason "Looks like a bug", and Goldfish never touches them again;
-- the others are added to the map with WME's own "Add to map" button; the segments this creates get "None" street and city, the Street road type, no *unpaved* flag and two-way (only the koi makes these changes), then the useless nodes between them are merged and their geometry simplified, without a summary. Pieces of an existing segment cut by the suggestion keep their name and road type.
+- the others are added to the map with WME's own "Add to map" button; the segments this creates keep their name, direction, road type and *unpaved* flag (those without a street name get "None" street and city), then the useless nodes between them are merged and their geometry simplified, without a summary. Pieces of an existing segment cut by the suggestion are left as they are.
 
 Otherwise the fish runs the cleanup below, after a summary (§7):
 
@@ -55,10 +60,10 @@ While edits are in progress (unsaved changes), only new segments are processed. 
 
 ### 4. Standalone buttons
 
-These buttons act on the selected segments only (they are disabled while nothing is selected) and are applied directly, without a summary (WME's undo reverts them). For straighten, align and GPS traces, nothing is done when a segment or node they would touch is not visible on screen or not editable with your rank and editing area.
+These buttons act on the selected segments only (they are hidden while nothing is selected, align while fewer than 2 segments are) and are applied directly, without a summary (WME's undo reverts them). For straighten, align and GPS traces, nothing is done when a segment or node they would touch is not visible on screen or not editable with your rank and editing area.
 
 - **Straighten** removes every shape point of the selected segments: each becomes a straight line between its two nodes, which do not move.
-- **Align** straightens the selected segments and lines them up on one straight line. The selection must be a single chain of segments: its two end nodes stay in place, every intermediate node is moved perpendicularly onto the line joining them (unselected segments connected to a moved node follow), then every segment of the chain loses its shape points. Nothing is done when the selection is not a single chain, or when a node would go backwards along the line or leave a segment shorter than 1 m.
+- **Align** straightens the selected segments and lines them up on one straight line. The selection must be a single chain of segments: its two end nodes stay in place, every intermediate node is moved perpendicularly onto the line joining them (unselected segments connected to a moved node follow), then every segment of the chain loses its shape points. Nothing is done when the selection is not a single chain, or when a node would go backwards along the line or leave a segment of zero length.
 - **GPS traces** aligns the selected segments on WME's GPS traces layer (the layer does not need to be shown). A progress bar follows the reading.
   - The tiles of that layer are read from WME's own server. Each trace is an arrow whose color gives its heading, so only the traces running the segment's way count (both ways for a two-way road, which is then centered between its two directions, never moved onto one lane).
   - Every 5 m along the segment, the traces within 10 m before and after and up to 15 m on each side give the offset of the road; the nearest dense band wins over a busier parallel road. In curves the window along the segment is shortened, and the measure is repeated along the corrected line (up to 5 passes, never more than 12 m away from the original segment), so that a segment cutting a curve ends up following it.
@@ -79,34 +84,31 @@ Nothing is written until you click a row's fix button (disabled when your rank o
 
 The roads button reads WME's GPS traces layer in the visible area (no selection needed; zoom in when the area needs more than 160 trace tiles). The traces within 15 m of an existing segment are left out (they belong to it). The remaining arrows are joined along their heading, even when sparse (a single trip leaves an arrow every ~20 m); a line making a U-turn is cut there. GPS glitches are ignored only when a run of arrows stays on a perfectly straight line over the configured span (300 m by default, adjustable in Scripts → Advanced), without the lateral scatter of real GPS fixes; shorter straight traces can be real roads and are kept. On what remains, each road of traces longer than 200 m is listed in a summary, like the cleanup one: hover a row to see the road on the map, click it to center on it, remove it with the cross. Nothing is created before you click Apply. Each listed road then gets a new segment (Street, "None" street and "None" city, unsaved, connected to nothing), then simplified. Its direction comes from the traces, as in the direction analysis: one-way in their direction when under 25% of them run the other way and there are enough of them (several trips: a single one proves nothing), otherwise two-way. A two-way segment is centered between the traces of both directions, a one-way one on its own traces; at most 20 per click, longest first. A branch long enough becomes its own segment. The new segments are selected: check them (imagery, name, type, connections to the network) before saving. Each segment counts as one scripted edit.
 
-### 6. Shift panel and roundabouts
+### 6. Segments from an update request
 
-Hovering the fish while segments are selected opens a panel below it:
+When an update request contains the user's drive, a button in its panel creates a segment (Street, unsaved, connected to nothing) on each part of the drive that no routable segment covers within 5 m (parts under 10 m are ignored), then selects them.
 
-- four **arrows** shift the selection north, south, east or west by the distance in the field (1 m by default, up to 100 m). Nodes move with the segments; unselected segments connected to a moved node follow by that end. A roundabout touched by the selection moves as a whole;
-- when every selected segment belongs to the same roundabout, a **Rotation** section turns the whole roundabout around its center (angle in degrees, left = counterclockwise, right = clockwise) and a **Diameter** section shrinks or grows it by the distance in the field (never below 5 m);
-- with a single roundabout segment selected, a **Nodes** section moves node A or node B one geometry point along the ring ("in" shortens the selected segment, "out" lengthens it); the roundabout's shape does not change.
-
-These moves are applied directly and never count toward the hourly cap. Nothing moves when a segment would become zero-length, or when a touched segment or node is not editable with your rank and editing area (unlike the standalone buttons, saved segments need not be visible on screen).
+Shifting segments and moving, rotating or resizing roundabouts is not done by Goldfish: if [WME Segment Shift Utility](https://greasyfork.org/scripts/537258-wme-segment-shift-utility) or [WME RA Util](https://greasyfork.org/scripts/23616-wme-ra-util) is installed, its window can be attached to the Goldfish toolbar.
 
 ### 7. Summary before applying
 
-The cleanup actions never write anything directly. Clicking the fish or a cleanup button first shows a **summary**: a table listing each segment that will change, saved or unsaved, with its name, id (or "new"), length and every change on its own line as "before → after" (previous name, road type, merge partner and removed node, number of shape points), plus an estimate of the scripted edits against the hourly cap. Hovering a row circles its segment in red, clicking it centers the map on the segment and selects it, and the planned segments are surrounded by a halo. A cross before each row removes that segment from the plan. The nodes removed by merges are listed below the table (hovering one circles it on the map); a cross before a node keeps it, dropping that merge. The map can still be panned and zoomed through the window. Nothing is changed until you click **Apply**. If the map changed in the meantime, the summary is recomputed. The summary window is modal: while it is open, the map, the Save button and every WME keyboard shortcut (Save included) are blocked; Escape closes it.
+The cleanup actions never write anything directly. Clicking the fish or a cleanup button first shows a **summary**: a table listing each segment that will change, saved or unsaved, with its name, id (or "new"), length and every change on its own line as "before → after" (merge partner and removed node, number of shape points), plus an estimate of the scripted edits against the hourly cap. Hovering a row circles its segment in red, clicking it centers the map on the segment and selects it, and the planned segments are surrounded by a halo. A cross before each row removes that segment from the plan. The nodes removed by merges are listed below the table (hovering one circles it on the map); a cross before a node keeps it, dropping that merge. The map can still be panned and zoomed through the window. Nothing is changed until you click **Apply**. If the map changed in the meantime, the summary is recomputed. The summary window is modal: while it is open, the map, the Save button and every WME keyboard shortcut (Save included) are blocked; Escape closes it.
 
-During the run, the same window stays open (buttons disabled), then closes; a message gives the number of changes applied. The changes can be reverted with WME's own undo. Goldfish never saves anything by itself and never adds any road on its own (a merge only replaces segments with one; only the clone button creates copies, on request).
+During the run, the same window stays open (buttons disabled), then closes; a message gives the number of changes applied. The changes can be reverted with WME's own undo. Goldfish never saves anything by itself and never adds any road on its own (a merge only replaces segments with one; roads are only created on request, by the clone, roads from GPS traces and update request buttons).
 
 ### 8. Settings (WME *Scripts* tab)
 
 - **Actions run by the fish** (checkboxes).
 - **Buttons shown in the toolbar** (checkboxes), the toolbar **orientation** (horizontal or vertical) and a button that brings the toolbar back into view.
 - **Halo color** of the segments planned by the summary (green by default).
-- **Non-routable paths**: also flag the unconnected nodes of trails, pedestrian boardwalks, stairways, railroads and runways (off by default).
+- **Integration** of WME RA Util and WME Segment Shift Utility: attach their window to the toolbar, and show it only after hovering the fish.
+- **Minimum length of straight traces to ignore** (roads from GPS traces, 300 m by default).
 - **Debug mode**: explains in the browser console why each selected segment is or is not changed by each action (merges, alignment, GPS traces measures, etc.).
 - **Keyboard shortcuts**: `1` runs the fish, `2` straightens the selected segments, `3` aligns them and `4` aligns them on the GPS traces (clone has none). A default key is only assigned when no other shortcut (WME's or another script's) already uses it. Click a field, then press the key combination (Escape cancels, Backspace removes the shortcut).
 
 ## Country rules
 
-Goldfish follows by default the French community's [charter on scripts and mass editing](https://www.waze.com/discuss/t/scripts-et-edition-de-masse-la-doctrine-de-la-communaute-france/414279). The country is taken from the map (the main country in view) and shown in the toolbar, with the edit counter when the country is capped.
+Goldfish follows by default the French community's [charter on scripts and mass editing](https://www.waze.com/discuss/t/scripts-et-edition-de-masse-la-doctrine-de-la-communaute-france/414279). The country is taken from the map (the main country in view) and is not displayed: the summary shows the estimated edits against what is left of the cap.
 
 The **Default** row applies to France, to every country not configured in the script, and when the country is unknown (map without country, SDK error). Each other row is a configured country.
 
@@ -121,10 +123,9 @@ Functions that are the same in every country (not configurable):
 
 | Function | Segments concerned |
 |---|---|
-| Koi: "None" street and city, Street type, two-way, no *unpaved*, then useless nodes merged and geometry simplified | Segments it adds to the map from suggestions only |
+| Koi: "None" street and city on unnamed segments, then useless nodes merged and geometry simplified | Segments it adds to the map from suggestions only |
 | 〰 Remove useless shape points | Selection, otherwise unsaved segments, otherwise visible segments; never roundabouts; saved ones only when visible on screen and within your rank and editing area; micro-doglegs kept |
 | Straighten, align, GPS traces | Selection (and the segments connected to a moved node); saved ones only when visible on screen and within your rank and editing area |
-| Shift, roundabouts | Selection (and the segments connected to a moved node); saved ones only within your rank and editing area |
 | Clone | Selection; the originals are never modified |
 | Junctions | Selection (and the pieces created); saved ones only when visible on screen and within your rank and editing area |
 | Turns | End nodes of the selection whose turns you may edit |
@@ -136,7 +137,6 @@ How the hourly cap is counted:
 
 - Every modified object (segment or moved node) counts **once until it is saved**, whatever the number of actions on it. A whole roundabout counts as one object.
 - A segment created by the script counts with the one it comes from: a merge counts its segments, not the segment it creates. A clone counts one edit per copy. A rejected suggestion counts one edit; adding a suggestion to the map does not count (WME's own button), but the changes made afterwards on its segments do.
-- Shifts and roundabout changes (rotation, diameter, node moves) never count.
 - The count is kept per country, over a sliding hour, and shared between WME tabs. Edits move from *pending* to the hour's count when you save; they are dropped if every unsaved change is undone.
 - Before applying, the summary shows the estimated edits against what is left this hour. When the cap is reached during a run, the run stops, the following steps are skipped and a message is shown.
 
@@ -158,7 +158,7 @@ Configuring a country (top of `goldfish.user.js`, by WME country code or country
 
 1. Draw or import segments, or select the ones to process.
 2. Choose the actions run by the fish in the WME **Scripts** tab, or click a single action button.
-3. Check the summary, then click **Apply** (the standalone buttons and the shift panel apply at once).
+3. Check the summary, then click **Apply** (the standalone buttons apply at once).
 4. Check the result (WME undo reverts it), then save in WME as usual. Goldfish never saves anything by itself.
 
 ## Limitations

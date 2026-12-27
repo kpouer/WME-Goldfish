@@ -18,8 +18,8 @@ Open suggestions of zero length are dashed-circled on the map: WME refuses to sa
 
 - **Short suggestions** (and those already added to the map but not saved) are rejected at once ("Looks like a bug").
 - **The others** are added to the map with WME's own *Add to map* button.
-- **The segments added** get street and city "None", the *Street* road type, two-way and no *unpaved* flag (these
-  changes are only made by the koi). Pieces of an existing segment cut by the approval keep their name and road type.
+- **The segments added** keep their name, direction, road type and *unpaved* flag; those without a street name get
+  "None" street and city. Pieces of an existing segment cut by the approval are left as they are.
 - **Then** the useless nodes between the added segments are merged and their geometry is simplified, as **Simplify
   geometry** does (see below).
 
@@ -39,12 +39,14 @@ A button in the edit toolbar (it can also be dragged anywhere on the map) gives 
 | | **Junctions**: create the junctions where two selected segments cross without one (same level only, nothing deleted) | Selection |
 | | **Turns**: allow all turns at the ends of the selected segments | Selection |
 | | **Direction analysis**: list the segments whose direction does not match the GPS traces (see below) | Selection, otherwise the visible segments |
+| | **Roads from GPS traces**: create a segment on each road of traces over 200 m that no segment covers, after a summary | Visible area, nothing selected |
 | ↶ | **Rollback**: undo Goldfish's own changes (not yours) with WME's undo | |
-| « | Collapse the bar to the fish and its counters (» expands it) | |
+| | **Reload**: free and reload the data loaded by WME (no unsaved change) | |
+| « | Collapse the bar to the fish (» expands it) | |
 
 Goose feet analyzes incoming roads on a selected roundabout in read-only mode and refuses ambiguous GPS or nearby-road conflicts. It reports the detected candidates and refuses the write: the public SDK cannot modify roundabout topology, and big junction segments cannot be split or have their junction deleted.
 
-Straighten, align, GPS traces, clone and junctions need a selection (their buttons are disabled otherwise) and are applied at once,
+Straighten, align, GPS traces, clone, junctions, turns and goose feet need a selection (their buttons are hidden otherwise, align under 2 segments) and are applied at once,
 without a summary (WME's undo reverts them). Keyboard shortcuts, editable in the WME *Scripts* tab: `1` fish, `2`
 straighten, `3` align, `4` GPS traces. The *Scripts* tab also sets the actions run by the fish, the toolbar buttons
 shown, the toolbar orientation (horizontal or vertical), the halo color, and brings the toolbar back into view if it got
@@ -80,6 +82,10 @@ The **direction analysis** button reads the same GPS traces on the selection, ot
 lists the segments whose direction does not match: one-way roads driven the other way or both ways, two-way roads driven
 one way only, unknown directions. Nothing is written until you click a row's fix button; the list stays open while you
 move and edit the map. Check before fixing: some traces may come from a nearby road or from isolated wrong-way drivers.
+
+### From an update request
+
+When an update request contains the user's drive, a button in its panel creates a segment (Street, unsaved, unconnected) on each part of the drive that no segment covers.
 
 ### Shifting segments and roundabouts
 
@@ -119,8 +125,8 @@ Goldfish draws markers on the map and updates them automatically while you edit:
 ## Safety
 
 - Goldfish **never saves**: you review the result and save in WME as usual.
-- It **never adds** any road on its own (a merge only replaces segments with one; only the clone button copies the
-  selection, on request) and never erases the name of a saved road.
+- It **never adds** any road on its own (a merge only replaces segments with one; roads are only created on request, by the
+  clone, roads from GPS traces and update request buttons) and never erases the name of a saved road.
 - It follows the French community's [charter on scripts and mass
   editing](https://www.waze.com/discuss/t/scripts-et-edition-de-masse-la-doctrine-de-la-communaute-france/414279),
   applied by default in every country:
@@ -129,7 +135,7 @@ Goldfish draws markers on the map and updates them automatically while you edit:
     once, undone edits are released). When the cap is reached, the run stops and you are told so.
   - Merging is limited to unsaved segments.
   - An action your rank or editing area does not allow is never offered.
-- The country is read from the map and shown in the toolbar, with the edit counter.
+- The country is read from the map; the summary shows the estimated edits against the hourly cap.
 - The toolbar glows green, orange or red depending on whether your installed version is current, ahead of or behind the
   one published on Greasy Fork (a button then opens the update).
 - A **debug mode** (WME *Scripts* tab) logs in the console why each segment is or is not touched.
@@ -176,9 +182,9 @@ enregistrer, il faut donc les rejeter.
 - **Les suggestions courtes** (et celles déjà ajoutées à la carte mais non enregistrées) sont rejetées d'un coup
   (« Looks like a bug »).
 - **Les autres** sont ajoutées à la carte avec le bouton *Ajouter à la carte* de WME.
-- **Les segments ajoutés** passent en rue et ville « Aucune », en type *Street*, en double sens et sans option *non
-  bitumé* (seul le koï fait ces changements). Les morceaux d'un segment existant coupé par l'approbation gardent leur
-  nom et leur type de route.
+- **Les segments ajoutés** gardent leur nom, leur sens, leur type de route et leur option *non bitumé* ; ceux sans nom
+  de rue passent en rue et ville « Aucune ». Les morceaux d'un segment existant coupé par l'approbation ne sont pas
+  modifiés.
 - **Ensuite**, les nœuds inutiles entre les segments ajoutés sont fusionnés et leur géométrie simplifiée, comme le fait
   **Simplifier la géométrie** (voir plus bas).
 
@@ -197,10 +203,12 @@ Un bouton dans la barre d'édition (il peut aussi être déplacé n'importe où 
 | | **Jonctions** : crée les jonctions là où deux segments sélectionnés se croisent sans jonction (même niveau seulement, rien n'est supprimé) | Sélection |
 | | **Virages** : autorise tous les virages aux extrémités des segments sélectionnés | Sélection |
 | | **Analyse du sens** : liste les segments dont le sens ne correspond pas aux traces GPS (voir plus bas) | Sélection, sinon les segments visibles |
+| | **Routes des traces GPS** : crée un segment sur chaque route de traces de plus de 200 m qu'aucun segment ne couvre, après un résumé | Zone visible, sans sélection |
 | ↶ | **Annuler** : défait les modifications de Goldfish (pas les vôtres) avec l'annulation de WME | |
-| « | Réduire la barre au poisson et à ses compteurs (» la déplie) | |
+| | **Recharger** : libère et recharge les données chargées par WME (sans modification non enregistrée) | |
+| « | Réduire la barre au poisson (» la déplie) | |
 
-Rendre rectiligne, aligner, traces GPS, cloner et jonctions nécessitent une sélection (leurs boutons sont désactivés sinon) et
+Rendre rectiligne, aligner, traces GPS, cloner, jonctions, virages et pattes d'oie nécessitent une sélection (leurs boutons sont masqués sinon, aligner sous 2 segments) et
 s'appliquent directement, sans résumé (l'annulation de WME les défait). Raccourcis clavier, modifiables dans l'onglet
 *Scripts* de WME : `1` poisson, `2` rectiligne, `3` aligner, `4` traces GPS. L'onglet *Scripts* règle aussi les actions
 lancées par le poisson, les boutons affichés, l'orientation de la barre (horizontale ou verticale), la couleur du halo,
@@ -238,6 +246,10 @@ segments dont le sens ne correspond pas : sens uniques parcourus à contresens o
 parcourus dans un seul sens, sens inconnus. Rien n'est écrit avant de cliquer sur le bouton de correction d'une ligne ;
 la liste reste ouverte pendant que vous déplacez et modifiez la carte. Vérifiez avant de corriger : certaines traces
 peuvent venir d'une route voisine ou de rares conducteurs à contresens.
+
+### Depuis une demande de mise à jour (UR)
+
+Quand une UR contient le trajet de l'utilisateur, un bouton dans son panneau crée un segment (Street, non enregistré, non connecté) sur chaque partie du trajet qu'aucun segment ne couvre.
 
 ### Décaler des segments, manipuler des ronds-points
 
@@ -279,8 +291,9 @@ Goldfish place des repères sur la carte et les met à jour automatiquement pend
 ## Sécurité
 
 - Goldfish **n'enregistre jamais** : vous vérifiez le résultat et enregistrez dans WME comme d'habitude.
-- Il **n'ajoute aucune route** de lui-même (une fusion ne fait que remplacer des segments par un seul ; seul le bouton
-  de clonage copie la sélection, à la demande) et n'efface jamais le nom d'une route enregistrée.
+- Il **n'ajoute aucune route** de lui-même (une fusion ne fait que remplacer des segments par un seul ; des routes ne sont
+  créées qu'à la demande, par les boutons de clonage, des routes des traces GPS et des UR) et n'efface jamais le nom d'une
+  route enregistrée.
 - Il respecte la [doctrine de la communauté France sur les scripts et l'édition de
   masse](https://www.waze.com/discuss/t/scripts-et-edition-de-masse-la-doctrine-de-la-communaute-france/414279),
   appliquée par défaut dans tous les pays :
@@ -290,7 +303,7 @@ Goldfish place des repères sur la carte et les met à jour automatiquement pend
     s'arrête et vous en êtes averti.
   - La fusion est limitée aux segments non enregistrés.
   - Une action que votre rang ou votre zone d'édition n'autorise pas n'est jamais proposée.
-- Le pays est lu sur la carte et affiché dans la barre d'outils, avec le compteur d'éditions.
+- Le pays est lu sur la carte ; le résumé indique les éditions estimées par rapport au plafond horaire.
 - La barre d'outils est entourée d'un halo vert, orange ou rouge selon que la version installée est à jour, en avance ou
   en retard sur celle publiée sur Greasy Fork (un bouton ouvre alors la mise à jour).
 - Un **mode debug** (onglet *Scripts* de WME) explique dans la console pourquoi chaque segment est ou n'est pas touché.
