@@ -448,13 +448,17 @@
             analyzeChanged: (id) => `Goldfish : le segment ${id} a changé depuis l'analyse, relancez-la`,
             analyzeFixFailed: (id) => `Goldfish : sens du segment ${id} non modifié`,
             traceRoad: `Créer les routes des traces GPS visibles (plus de ${ROAD_MIN_LENGTH_M} m)`,
-            traceRoadDesc: () => `Lit le calque des traces GPS de WME dans la zone visible, écarte les traces à moins de ${ROAD_COVER_M} m d'un segment existant, et crée un segment (type Rue, rue et ville « Aucune », non connecté, non enregistré) sur chaque route de plus de ${ROAD_MIN_LENGTH_M} m qui reste : en sens unique dans le sens des traces quand moins de ${Math.round(ANALYZE_BOTH_SHARE * 100)} % d'entre elles vont dans l'autre sens, sinon en double sens, centré entre les traces des deux sens (au plus ${ROAD_MAX_CREATED}, les plus longues d'abord), puis les sélectionne. Les traces parfaitement rectilignes sur ${roadGlitchSpan()} m sont ignorées. Pas besoin de sélection ; zoomez si la zone est trop grande. Vérifiez chaque segment (imagerie, nom, type, connexions) avant d'enregistrer. Action indépendante, appliquée directement sans résumé.`,
+            traceRoadDesc: () => `Lit le calque des traces GPS de WME dans la zone visible, écarte les traces à moins de ${ROAD_COVER_M} m d'un segment existant, et crée un segment (type Rue, rue et ville « Aucune », non connecté, non enregistré) sur chaque route de plus de ${ROAD_MIN_LENGTH_M} m qui reste : en sens unique dans le sens des traces quand moins de ${Math.round(ANALYZE_BOTH_SHARE * 100)} % d'entre elles vont dans l'autre sens, sinon en double sens, centré entre les traces des deux sens (au plus ${ROAD_MAX_CREATED}, les plus longues d'abord), après validation de leur liste, puis les sélectionne. Les traces parfaitement rectilignes sur ${roadGlitchSpan()} m sont ignorées. Pas besoin de sélection ; zoomez si la zone est trop grande. Vérifiez chaque segment (imagerie, nom, type, connexions) avant d'enregistrer. Action indépendante : les segments ne sont créés qu'après « Appliquer » dans le résumé.`,
             traceRoadProgress: (pct) => `Goldfish : recherche de routes dans les traces GPS (${pct} %)…`,
             traceRoadFailed: (why) => `Goldfish : création des routes impossible (${why})`,
             traceRoadTooLarge: (n) => `zone visible trop grande (${n} tuiles de traces, ${ROAD_MAX_TILES} au plus) : zoomez`,
             traceRoadNone: `Goldfish : aucune trace GPS de plus de ${ROAD_MIN_LENGTH_M} m hors des segments existants dans la zone visible`,
             traceRoadDone: (n, oneWay, km) => `Goldfish : ${n} segment(s) créé(s) sur les traces GPS, dont ${oneWay} en sens unique (${km} km), à vérifier avant d'enregistrer`,
             traceRoadWriteFailed: 'Goldfish : création des segments impossible, voir la console',
+            traceRoadRow: (n) => `Route ${n}`,
+            traceRoadChange: (oneWay, points) => `créer une rue en ${oneWay ? 'sens unique' : 'double sens'} (${points} points)`,
+            traceRoadCheck: 'Aucun segment n’est créé avant « Appliquer ».',
+            previewCenter: 'Cliquer pour centrer la carte sur ce tracé',
             suggestionRejected: (n) => `Goldfish : ${n} suggestion(s) de longueur nulle rejetée(s) (« Looks like a bug »)`,
             suggestionRejectFailed: (n) => `Goldfish : ${n} suggestion(s) de longueur nulle non rejetée(s), voir la console`,
             suggestionAdded: (n) => `Goldfish : ${n} suggestion(s) ajoutée(s) à la carte`,
@@ -670,13 +674,17 @@
             analyzeChanged: (id) => `Goldfish: segment ${id} changed since the analysis, run it again`,
             analyzeFixFailed: (id) => `Goldfish: direction of segment ${id} not changed`,
             traceRoad: `Create the roads of the visible GPS traces (over ${ROAD_MIN_LENGTH_M} m)`,
-            traceRoadDesc: () => `Reads WME's GPS traces layer in the visible area, drops the traces within ${ROAD_COVER_M} m of an existing segment, and creates a segment (Street, "None" street and city, unconnected, unsaved) on each remaining road over ${ROAD_MIN_LENGTH_M} m: one-way in the direction of the traces when under ${Math.round(ANALYZE_BOTH_SHARE * 100)}% of them run the other way, otherwise two-way, centered between the traces of both directions (at most ${ROAD_MAX_CREATED}, longest first), then selects them. Traces perfectly straight over ${roadGlitchSpan()} m are ignored. No selection needed; zoom in if the area is too large. Check each segment (imagery, name, type, connections) before saving. Standalone action, applied directly without summary.`,
+            traceRoadDesc: () => `Reads WME's GPS traces layer in the visible area, drops the traces within ${ROAD_COVER_M} m of an existing segment, and creates a segment (Street, "None" street and city, unconnected, unsaved) on each remaining road over ${ROAD_MIN_LENGTH_M} m: one-way in the direction of the traces when under ${Math.round(ANALYZE_BOTH_SHARE * 100)}% of them run the other way, otherwise two-way, centered between the traces of both directions (at most ${ROAD_MAX_CREATED}, longest first) once you apply their list, then selects them. Traces perfectly straight over ${roadGlitchSpan()} m are ignored. No selection needed; zoom in if the area is too large. Check each segment (imagery, name, type, connections) before saving. Standalone action: segments are only created once you apply the summary.`,
             traceRoadProgress: (pct) => `Goldfish: looking for roads in the GPS traces (${pct}%)…`,
             traceRoadFailed: (why) => `Goldfish: cannot create the roads (${why})`,
             traceRoadTooLarge: (n) => `visible area too large (${n} trace tiles, at most ${ROAD_MAX_TILES}): zoom in`,
             traceRoadNone: `Goldfish: no GPS trace over ${ROAD_MIN_LENGTH_M} m away from the existing segments in the visible area`,
             traceRoadDone: (n, oneWay, km) => `Goldfish: ${n} segment(s) created on the GPS traces, ${oneWay} of them one-way (${km} km), check them before saving`,
             traceRoadWriteFailed: 'Goldfish: cannot create the segments, see the console',
+            traceRoadRow: (n) => `Road ${n}`,
+            traceRoadChange: (oneWay, points) => `create a ${oneWay ? 'one-way' : 'two-way'} street (${points} points)`,
+            traceRoadCheck: 'No segment is created before "Apply".',
+            previewCenter: 'Click to center the map on this line',
             suggestionRejected: (n) => `Goldfish: ${n} suggestion(s) of zero length rejected ("Looks like a bug")`,
             suggestionRejectFailed: (n) => `Goldfish: ${n} suggestion(s) of zero length not rejected, see the console`,
             suggestionAdded: (n) => `Goldfish: ${n} suggestion(s) added to the map`,
@@ -3668,6 +3676,7 @@
         reportMinimized = false;
         if (reportPanel) reportPanel.style.display = 'none';
         clearHalo();
+        previewGeometries.clear();
         updateModal();
     }
 
@@ -3802,6 +3811,14 @@
     /** Incremented on each draw or clear: a draw still running stops when a newer one (or a clear) starts. */
     let haloGeneration = 0;
 
+    /** Geometries of rows of the summary that are not segments yet (roads from GPS traces), by row id. */
+    const previewGeometries = new Map();
+
+    /** Geometry of a summary row: a planned one, else the segment's (null when it no longer exists). */
+    async function rowGeometry(id) {
+        return previewGeometries.get(id) ?? (await sdk.DataModel.Segments.getById({ segmentId: id }))?.geometry ?? null;
+    }
+
     /** Draws the halo around the given segments (those that still exist). */
     async function drawHalo(ids) {
         haloIds = [...new Set(ids)];
@@ -3809,12 +3826,12 @@
         try {
             await sdk.Map.removeAllFeaturesFromLayer({ layerName: HALO_LAYER_NAME });
             for (const id of haloIds) {
-                const segment = await sdk.DataModel.Segments.getById({ segmentId: id });
+                const geometry = await rowGeometry(id);
                 if (generation !== haloGeneration) return;
-                if (!segment) continue;
+                if (!geometry) continue;
                 await sdk.Map.addFeatureToLayer({
                     layerName: HALO_LAYER_NAME,
-                    feature: { type: 'Feature', id: `goldfish-halo-${id}`, geometry: segment.geometry, properties: { segmentId: id } },
+                    feature: { type: 'Feature', id: `goldfish-halo-${id}`, geometry, properties: { segmentId: id } },
                 });
             }
         } catch (e) {
@@ -3835,11 +3852,11 @@
         try {
             await sdk.Map.removeAllFeaturesFromLayer({ layerName: HOVER_LAYER_NAME });
             if (id == null) return;
-            const segment = await sdk.DataModel.Segments.getById({ segmentId: id });
-            if (!segment || generation !== hoverGeneration) return;
+            const geometry = await rowGeometry(id);
+            if (!geometry || generation !== hoverGeneration) return;
             await sdk.Map.addFeatureToLayer({
                 layerName: HOVER_LAYER_NAME,
-                feature: { type: 'Feature', id: `goldfish-hover-${id}`, geometry: segment.geometry, properties: { segmentId: id } },
+                feature: { type: 'Feature', id: `goldfish-hover-${id}`, geometry, properties: { segmentId: id } },
             });
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] halo de survol impossible`, e);
@@ -3867,9 +3884,9 @@
      */
     async function centerOnSegment(id) {
         try {
-            const segment = await sdk.DataModel.Segments.getById({ segmentId: id });
-            if (!segment) return;
-            const coords = segment.geometry.coordinates;
+            const geometry = await rowGeometry(id);
+            if (!geometry) return;
+            const coords = geometry.coordinates;
             const lons = coords.map((c) => c[0]);
             const lats = coords.map((c) => c[1]);
             const minLon = Math.min(...lons), maxLon = Math.max(...lons);
@@ -4009,13 +4026,13 @@
             head.appendChild(th);
         }
         const tbody = table.createTBody();
-        for (const { id, name, length, changes, removedPoints } of rows) {
+        for (const { id, name, length, changes, removedPoints, preview } of rows) {
             const row = tbody.insertRow();
-            row.title = `${t('savedSelect')} (${id})`;
+            row.title = preview ? t('previewCenter') : `${t('savedSelect')} (${id})`;
             row.style.cursor = 'pointer';
             row.addEventListener('click', () => {
                 centerOnSegment(id);
-                selectSegments([id]);
+                if (!preview) selectSegments([id]);
             });
             row.addEventListener('mouseenter', () => {
                 row.style.background = 'var(--gf-row-hover)';
@@ -4045,7 +4062,7 @@
                 cell.textContent = text;
                 Object.assign(cell.style, cellStyle);
                 if (i > 0) Object.assign(cell.style, { whiteSpace: 'nowrap', textAlign: 'right' });
-                if (i === 1 && id < 0) cell.style.color = 'var(--gf-muted)';
+                if (i === 1 && (preview || id < 0)) cell.style.color = 'var(--gf-muted)';
             });
             const cell = row.insertCell();
             Object.assign(cell.style, cellStyle);
@@ -4162,22 +4179,22 @@
         }
     }
 
+    /** Note of a summary: the estimated edits against what is left of the hourly cap. */
+    function quotaNote(estimate, countryKey) {
+        const limit = limitFor(currentCountry);
+        if (!Number.isFinite(limit)) return { text: t('planQuotaNone', estimate) };
+        const left = Math.max(0, limit - committedCount(countryKey) - pendingCount(countryKey));
+        return estimate > left
+            ? { text: t('planQuotaOver', estimate, left), color: 'var(--gf-danger)' }
+            : { text: t('planQuota', estimate, left) };
+    }
+
     /** Summary before applying (charter §3.3): changes segment by segment, estimated edits against the hourly cap. */
     function showPlan(plan) {
         const rows = plan.rows ?? [];
         const notes = [...(plan.notes ?? [])];
         if (plan.steps.has('merge')) notes.push({ text: t('planMergedNote') });
-        if (rows.length) {
-            const limit = limitFor(currentCountry);
-            if (!Number.isFinite(limit)) {
-                notes.push({ text: t('planQuotaNone', plan.estimate) });
-            } else {
-                const left = Math.max(0, limit - committedCount(plan.countryKey) - pendingCount(plan.countryKey));
-                notes.push(plan.estimate > left
-                    ? { text: t('planQuotaOver', plan.estimate, left), color: 'var(--gf-danger)' }
-                    : { text: t('planQuota', plan.estimate, left) });
-            }
-        }
+        if (rows.length) notes.push(quotaNote(plan.estimate, plan.countryKey));
         const buttons = [];
         if (rows.length) buttons.push({ label: t('planApply'), onClick: () => applyPlan(plan), primary: true });
         buttons.push({ label: t('close'), onClick: hideReport });
@@ -6095,7 +6112,8 @@
 
     /**
      * Roads button: creates a segment (two-way, or one-way in the direction of the traces) on each road of the visible GPS traces longer than ROAD_MIN_LENGTH_M
-     * that no segment covers (planTraceRoads, then createTraceRoads), and selects them. No selection needed.
+     * that no segment covers: planned (planTraceRoads), listed in a summary (showRoadPlan), then created once the user
+     * applies it (applyTraceRoads). No selection needed.
      */
     async function runTraceRoads() {
         if (busyNow || cleanRunning || isModal()) return;
@@ -6107,13 +6125,12 @@
         setBusy(true);
         hideReport();
         const progress = showProgress(t('traceRoadProgress', 0));
-        let created = null;
         let plan = null;
         try {
             const extent = await sdk.Map.getMapExtent();
             plan = await planTraceRoads(extent, template, (f) => progress.update(t('traceRoadProgress', Math.round(f * 100)), f));
             if (debugEnabled()) for (const line of plan.log) console.log(`[${SCRIPT_ID}] debug: traceRoad: ${line}`);
-            if (plan.lines.length) created = await createTraceRoads(plan.lines);
+            await refreshCountry();
         } catch (e) {
             if (e?.roadRefusal) showToast(t('traceRoadFailed', t('traceRoadTooLarge', e.tiles)), 6000);
             else {
@@ -6129,7 +6146,55 @@
             showToast(t('traceRoadNone'), 5000);
             return;
         }
-        if (!created?.length) {
+        showRoadPlan(plan.lines);
+    }
+
+    /**
+     * Summary of the planned roads ({ coords, direction }), one row each like the cleanup summary: the cross removes
+     * a road, hovering circles it, a click centers on it. Nothing is created before "Apply".
+     */
+    function showRoadPlan(lines) {
+        previewGeometries.clear();
+        const rows = lines.map((line, index) => {
+            const id = `road-${index}`;
+            const geometry = { type: 'LineString', coordinates: line.coords };
+            previewGeometries.set(id, geometry);
+            return {
+                id,
+                preview: true,
+                name: t('traceRoadRow', index + 1),
+                length: lineLength(geometry),
+                changes: [t('traceRoadChange', line.direction !== 'TWO_WAY', line.coords.length)],
+            };
+        });
+        const notes = [{ text: t('traceRoadCheck') }, quotaNote(lines.length, currentCountry.key)];
+        const buttons = [
+            { label: t('planApply'), onClick: () => applyTraceRoads(lines), primary: true },
+            { label: t('close'), onClick: hideReport },
+        ];
+        const onExclude = (id) => {
+            const left = lines.filter((line, index) => `road-${index}` !== id);
+            if (left.length) showRoadPlan(left);
+            else hideReport();
+        };
+        showPanel(t('planTitle'), rows, t('planNone'), notes, buttons, null, onExclude);
+        drawHalo(rows.map((row) => row.id));
+    }
+
+    /** Creates the roads of the summary, closes it and selects the new segments. */
+    async function applyTraceRoads(lines) {
+        setBusy(true);
+        markPanelApplying();
+        let created = [];
+        try {
+            created = await createTraceRoads(lines);
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] routes des traces GPS impossibles`, e);
+        } finally {
+            hideReport();
+            setBusy(false);
+        }
+        if (!created.length) {
             if (!quotaBlocked) showToast(t('traceRoadWriteFailed'), 5000);
             return;
         }
