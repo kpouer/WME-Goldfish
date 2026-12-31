@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Goldfish
 // @namespace    https://github.com/kpouer/wme-goldfish
-// @version      0.33.2
+// @version      0.33.3
 // @description  Goldfish, a fish to help you manage Koifish. Koi: rejects short suggestions, cleans the geometry of the segments it adds. Merges useless nodes, simplifies geometry. Realigns segments on GPS traces, checks direction, clones. Flags short segments and unconnected nodes. Saved segments only touched if visible and allowed by your rank and area. Summary first, never saves, 500 scripted edits/h max.
 // @description:fr  Goldfish, un poisson pour vous aider à gérer Koifish. Koï : rejette les suggestions trop courtes, nettoie la géométrie des segments ajoutés. Fusionne les nœuds inutiles, simplifie la géométrie. Réaligne sur les traces GPS, vérifie le sens, clone. Signale segments courts et nœuds non connectés. Segments enregistrés modifiés si visibles et permis par rang et zone. Résumé d'abord, n'enregistre jamais, 500 éditions/h max.
 // @description:en  Goldfish, a fish to help you manage Koifish. Koi: rejects short suggestions, cleans the geometry of the segments it adds. Merges useless nodes, simplifies geometry. Realigns segments on GPS traces, checks direction, clones. Flags short segments and unconnected nodes. Saved segments only touched if visible and allowed by your rank and area. Summary first, never saves, 500 scripted edits/h max.
@@ -39,6 +39,8 @@
     const CLOSE_SHAPE_COLOR = '#9c27b0'; // purple halo: segment end closer than CLOSE_SHAPE_M to its next shape point
     const CLOSE_SHAPE_M = 1;
     const CLOSE_SHAPE_HALO_PX = 12; // length on screen of the purple halo along the segment, from its end
+    const CLOSE_SHAPE_HOVER_PX = 8; // distance from a purple halo under which the mouse shows its delete window
+    const CLOSE_SHAPE_HIDE_DELAY_MS = 600; // time left to reach the window once the mouse left the halo
     const HALO_LAYER_NAME = 'goldfish-planned-segments';
     const HOVER_LAYER_NAME = 'goldfish-hovered-segment';
     const HOVER_NODE_LAYER_NAME = 'goldfish-hovered-node';
@@ -264,6 +266,13 @@
     let unconnectedNodes = [];
     /** Segment ends closer than CLOSE_SHAPE_M to the next shape point: [{ segmentId, end, line }] (line starts at that end) */
     let closeShapeEnds = [];
+    /** Purple halos as drawn ([{ segmentId, end, coords }]) and meters per pixel at that time, for hovering. */
+    let closeShapeHalos = [];
+    let closeShapeMpp = 0.3;
+    /** Floating delete window of the hovered purple halo, the halo it is about, and its pending closing. */
+    let closeShapePopup = null;
+    let closeShapeTarget = null;
+    let closeShapeHideTimer = null;
 
     // ---------------------------------------------------------------- init
 
@@ -352,7 +361,7 @@
             shortcutTaken: (keys) => `${keys} est déjà utilisé`,
             geometry: 'Simplifier la géométrie (points de forme, nœuds inutiles)',
             geometryMergeUnsaved: 'Simplifier la géométrie (points de forme, nœuds inutiles ; fusion limitée aux segments non enregistrés)',
-            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse (quel que soit l'angle au nœud ; jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées ; les micro-doglegs, premier et dernier point de forme à moins de ${DOGLEG_PROTECT_M} m de leur nœud où la ligne tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}°, ne sont jamais touchés). Un autre point de forme où la ligne forme un angle de moins de ${MIN_SHAPE_ANGLE_DEG}° (pointe) est toujours retiré. Un halo violet recouvre le début d'un segment dont l'extrémité est à moins de ${CLOSE_SHAPE_M} m du point de forme suivant.`,
+            geometryDesc: `Sur la sélection, sinon sur les segments non enregistrés, sinon sur les segments visibles : fusionne deux segments reliés par un nœud qui n'en relie aucun autre quand ils ont les mêmes type, nom, sens, option non bitumé, restrictions et limites de vitesse (quel que soit l'angle au nœud ; jamais si le segment fusionné relierait les mêmes nœuds qu'un autre segment), puis retire les points de forme qui s'écartent de moins de ${DP_EPSILON_M} m de la ligne (les extrémités sont gardées ; les micro-doglegs, premier et dernier point de forme à moins de ${DOGLEG_PROTECT_M} m de leur nœud où la ligne tourne d'au moins ${DOGLEG_MIN_DEVIATION_DEG}°, ne sont jamais touchés). Un autre point de forme où la ligne forme un angle de moins de ${MIN_SHAPE_ANGLE_DEG}° (pointe) est toujours retiré. Un halo violet recouvre le début d'un segment dont l'extrémité est à moins de ${CLOSE_SHAPE_M} m du point de forme suivant ; son survol propose de supprimer ce point.`,
             straighten: 'Rendre rectilignes les segments sélectionnés',
             straightenDesc: 'Retire tous les points de forme des segments sélectionnés : chacun devient une ligne droite entre ses deux nœuds, qui ne bougent pas. Action indépendante, appliquée directement sans résumé : le poisson ne l\'exécute jamais. Un segment enregistré doit être visible à l\'écran et modifiable avec votre rang et votre zone d\'édition.',
             straightenNoSelection: 'Goldfish : sélectionnez les segments à rendre rectilignes',
@@ -493,6 +502,9 @@
             appliedStopped: (n) => `Goldfish : interrompu, plafond horaire atteint (${n} changement(s) appliqué(s))`,
             close: 'Fermer',
             whatsNewTitle: (version) => `Goldfish ${version} : nouveautés`,
+            closeShapeDelete: 'Supprimer le point',
+            closeShapeDeleted: 'Goldfish : point supprimé',
+            closeShapeRefused: 'Goldfish : point non supprimable (droits, visibilité ou erreur, voir la console)',
             quotaReached: (name, limit) => `Goldfish : plafond de ${limit} éditions scriptées par heure atteint (${name}), actions interrompues`,
         },
         en: {
@@ -578,7 +590,7 @@
             shortcutTaken: (keys) => `${keys} is already in use`,
             geometry: 'Simplify geometry (shape points, useless nodes)',
             geometryMergeUnsaved: 'Simplify geometry (shape points, useless nodes; merge limited to unsaved segments)',
-            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits (whatever the angle at the node; never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept; micro-doglegs, the first and last shape points within ${DOGLEG_PROTECT_M} m of their node where the line turns by at least ${DOGLEG_MIN_DEVIATION_DEG}°, are never touched). Any other shape point where the line makes an angle sharper than ${MIN_SHAPE_ANGLE_DEG}° (spike) is always removed. A purple halo covers the start of a segment whose end is less than ${CLOSE_SHAPE_M} m from the next shape point.`,
+            geometryDesc: `On the selection, otherwise on the unsaved segments, otherwise on the visible segments: merges two segments joined by a node that connects no other segment when they share type, name, direction, unpaved option, restrictions and speed limits (whatever the angle at the node; never when the merged segment would join the same nodes as another segment), then removes the shape points less than ${DP_EPSILON_M} m off the line (end points are kept; micro-doglegs, the first and last shape points within ${DOGLEG_PROTECT_M} m of their node where the line turns by at least ${DOGLEG_MIN_DEVIATION_DEG}°, are never touched). Any other shape point where the line makes an angle sharper than ${MIN_SHAPE_ANGLE_DEG}° (spike) is always removed. A purple halo covers the start of a segment whose end is less than ${CLOSE_SHAPE_M} m from the next shape point; hovering it offers to delete that point.`,
             straighten: 'Straighten the selected segments',
             straightenDesc: 'Removes every shape point of the selected segments: each one becomes a straight line between its two nodes, which do not move. Standalone action, applied directly without a summary: the fish never runs it. A saved segment must be visible on screen and editable with your rank and editing area.',
             straightenNoSelection: 'Goldfish: select the segments to straighten',
@@ -719,6 +731,9 @@
             appliedStopped: (n) => `Goldfish: stopped, hourly limit reached (${n} change(s) applied)`,
             close: 'Close',
             whatsNewTitle: (version) => `Goldfish ${version}: what's new`,
+            closeShapeDelete: 'Delete point',
+            closeShapeDeleted: 'Goldfish: point deleted',
+            closeShapeRefused: 'Goldfish: point cannot be deleted (rights, visibility or error, see the console)',
             quotaReached: (name, limit) => `Goldfish: hourly limit of ${limit} scripted edits reached (${name}), actions stopped`,
         },
     };
@@ -1621,6 +1636,12 @@
      */
     async function drawCloseShapeHalos() {
         await sdk.Map.removeAllFeaturesFromLayer({ layerName: CLOSE_SHAPE_LAYER_NAME });
+        closeShapeHalos = [];
+        // The vertex of the open window may have been removed (deleted, undone).
+        const target = closeShapeTarget;
+        if (target && !closeShapeEnds.some((e) => e.segmentId === target.segmentId && e.end === target.end)) {
+            hideCloseShapePopup();
+        }
         if (!closeShapeEnds.length) return;
         let mpp = null;
         try {
@@ -1628,16 +1649,142 @@
         } catch (e) {
             // fallback below
         }
-        const length = (mpp || 0.3) * CLOSE_SHAPE_HALO_PX;
+        closeShapeMpp = mpp || 0.3;
+        const length = closeShapeMpp * CLOSE_SHAPE_HALO_PX;
+        closeShapeHalos = closeShapeEnds.map(({ segmentId, end, line }) => ({ segmentId, end, coords: polylineStart(line, length) }));
         await sdk.Map.addFeaturesToLayer({
             layerName: CLOSE_SHAPE_LAYER_NAME,
-            features: closeShapeEnds.map(({ segmentId, end, line }) => ({
+            features: closeShapeHalos.map(({ segmentId, end, coords }) => ({
                 type: 'Feature',
                 id: `goldfish-close-${segmentId}-${end}`,
-                geometry: { type: 'LineString', coordinates: polylineStart(line, length) },
+                geometry: { type: 'LineString', coordinates: coords },
                 properties: { segmentId, end },
             })),
         });
+    }
+
+    // ------------------------------------------ delete window of a purple halo
+
+    /** The purple halo under the mouse ([lon, lat]), the nearest within CLOSE_SHAPE_HOVER_PX, or null. */
+    function closeShapeAt(point) {
+        const { toXY } = localFrame(point);
+        let best = null;
+        let bestDistance = closeShapeMpp * CLOSE_SHAPE_HOVER_PX;
+        for (const halo of closeShapeHalos) {
+            const xy = halo.coords.map(toXY);
+            for (let i = 1; i < xy.length; i++) {
+                // The mouse is the origin of the frame.
+                const [ax, ay] = xy[i - 1];
+                const dx = xy[i][0] - ax;
+                const dy = xy[i][1] - ay;
+                const squared = dx * dx + dy * dy;
+                const k = squared > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / squared)) : 0;
+                const distance = Math.hypot(ax + k * dx, ay + k * dy);
+                if (distance <= bestDistance) {
+                    best = halo;
+                    bestDistance = distance;
+                }
+            }
+        }
+        return best;
+    }
+
+    function onMapMouseMove({ lon, lat, viewportX, viewportY }) {
+        if (busyNow || cleanRunning || isModal()) return;
+        const halo = closeShapeAt([lon, lat]);
+        if (!halo) {
+            if (closeShapeTarget) scheduleHideCloseShapePopup();
+            return;
+        }
+        clearTimeout(closeShapeHideTimer);
+        // Same halo: the window stays where it is, so that the mouse can reach it.
+        if (closeShapeTarget?.segmentId === halo.segmentId && closeShapeTarget.end === halo.end) return;
+        showCloseShapePopup(halo, viewportX, viewportY);
+    }
+
+    function showCloseShapePopup({ segmentId, end }, x, y) {
+        if (!closeShapePopup) {
+            closeShapePopup = document.createElement('div');
+            Object.assign(closeShapePopup.style, {
+                position: 'fixed', zIndex: 10002, padding: '6px', borderRadius: '6px', background: '#fff',
+                border: `2px solid ${CLOSE_SHAPE_COLOR}`, boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
+            });
+            const button = document.createElement('button');
+            button.type = 'button';
+            Object.assign(button.style, {
+                border: 'none', borderRadius: '4px', padding: '5px 10px', cursor: 'pointer',
+                background: CLOSE_SHAPE_COLOR, color: '#fff', font: '13px sans-serif',
+            });
+            button.addEventListener('click', () => {
+                const target = closeShapeTarget;
+                hideCloseShapePopup();
+                if (target) deleteCloseShapePoint(target);
+            });
+            closeShapePopup.appendChild(button);
+            closeShapePopup.addEventListener('mouseenter', () => clearTimeout(closeShapeHideTimer));
+            closeShapePopup.addEventListener('mouseleave', scheduleHideCloseShapePopup);
+            document.body.appendChild(closeShapePopup);
+        }
+        closeShapeTarget = { segmentId, end };
+        closeShapePopup.firstChild.textContent = t('closeShapeDelete');
+        closeShapePopup.style.display = 'block';
+        const { width, height } = closeShapePopup.getBoundingClientRect();
+        closeShapePopup.style.left = `${Math.max(0, Math.min(x + 10, window.innerWidth - width))}px`;
+        closeShapePopup.style.top = `${Math.max(0, Math.min(y + 10, window.innerHeight - height))}px`;
+    }
+
+    /** Closes the window after a delay (not restarted by each mouse move). */
+    function scheduleHideCloseShapePopup() {
+        if (closeShapeHideTimer) clearTimeout(closeShapeHideTimer);
+        closeShapeHideTimer = setTimeout(hideCloseShapePopup, CLOSE_SHAPE_HIDE_DELAY_MS);
+    }
+
+    function hideCloseShapePopup() {
+        clearTimeout(closeShapeHideTimer);
+        closeShapeTarget = null;
+        if (closeShapePopup) closeShapePopup.style.display = 'none';
+    }
+
+    /**
+     * Removes the shape point next to the `end` node of the segment (the one the purple halo is about). Same rules as
+     * any geometry change: editing rights (and visible saved segment), quota, and WME undo / Goldfish rollback.
+     */
+    async function deleteCloseShapePoint({ segmentId, end }) {
+        if (busyNow || cleanRunning || isModal()) return;
+        cleanRunning = true;
+        try {
+            await refreshCountry();
+            await primeJunctionKeys();
+            quotaBlocked = false;
+            const segment = await segmentById(segmentId);
+            const refusal = await simplifyRefusal(segment, await visibleIfSaved([segmentId]));
+            if (refusal) {
+                console.log(`[${SCRIPT_ID}] segment ${segmentId} : point non supprimé, ${refusal}`);
+                showToast(t('closeShapeRefused'), 4000);
+                return;
+            }
+            const coords = segment.geometry.coordinates;
+            const last = coords.length - 1;
+            const index = end === 'from' ? 1 : last - 1;
+            const node = end === 'from' ? 0 : last;
+            // Re-check: the geometry may have changed since the halo was drawn.
+            if (coords.length < 3 || haversine(coords[node], coords[index]) >= CLOSE_SHAPE_M) return;
+            if (!reserveEdits([editKey(segmentId)])) return;
+            runLog = new Map(); // the rollback button sees the write as the script's (trackUndoStack)
+            await sdk.DataModel.Segments.updateSegment({
+                segmentId,
+                geometry: { type: 'LineString', coordinates: coords.filter((_, i) => i !== index) },
+            });
+            logChange('closeShape', [segmentId], 1);
+            showToast(t('closeShapeDeleted'));
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] suppression du point impossible sur le segment ${segmentId}`, e);
+            showToast(t('closeShapeRefused'), 4000);
+        } finally {
+            runLog = null;
+            cleanRunning = false;
+            scheduleRefresh();
+        }
     }
 
     async function drawHighlights() {
@@ -8419,6 +8566,11 @@
             sdk.Events.on({ eventName: 'wme-map-zoom-changed', eventHandler: () => drawCloseShapeHalos().catch(() => {}) });
         } catch (e) {
             console.warn(`[${SCRIPT_ID}] zoom events unavailable`, e);
+        }
+        try {
+            sdk.Events.on({ eventName: 'wme-map-mouse-move', eventHandler: onMapMouseMove });
+        } catch (e) {
+            console.warn(`[${SCRIPT_ID}] mouse events unavailable`, e);
         }
         try {
             sdk.Events.on({ eventName: 'wme-selection-changed', eventHandler: onSelectionChanged });
