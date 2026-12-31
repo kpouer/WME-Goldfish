@@ -61,7 +61,7 @@
     const NON_ROUTABLE_ROAD_TYPES = new Set([5, 10, 16, 18, 19]);
     const DRIVE_COVER_M = 5;       // a part of an update request drive within this distance of a routable segment is already mapped
     const DRIVE_SAMPLE_M = 2;      // spacing of the points tested along the drive
-    const DRIVE_MIN_NEW_M = 10;    // an unmapped part of the drive shorter than this is ignored
+    const DRIVE_MIN_NEW_M = 50;    // an unmapped part of the drive shorter than this is ignored
     const SUGGESTION_JOIN_M = 1;  // suggestion ends this close (m) to another suggestion are connected
     const ZERO_LENGTH_M = 0.001;  // a segment of at most 1 mm counts as zero-length
     // Suggestions sharing a source node whose ends there differ by more than this are aligned before "Add to map"
@@ -419,7 +419,7 @@
             driveSegment: 'Créer un segment suivant le trajet de l\'UR',
             driveSegmentDesc: 'Avec une demande de mise à jour (UR) contenant le trajet de l\'utilisateur, crée un segment non enregistré qui suit ce trajet (simplifié), non connecté, puis le sélectionne.',
             driveSegmentNone: 'Goldfish : cette UR ne contient pas de trajet',
-            driveSegmentCovered: 'Goldfish : le trajet de l\'UR est déjà couvert par des segments existants',
+            driveSegmentCovered: 'Goldfish : aucune partie du trajet de l\'UR d\'au moins 50 m hors des segments existants',
             driveSegmentDone: (n) => `Goldfish : ${n} segment(s) créé(s) d'après le trajet de l'UR`,
             driveSegmentFailed: 'Goldfish : création du segment impossible, voir la console',
             connectedSuggestions: 'Sélectionner les suggestions connectées',
@@ -649,7 +649,7 @@
             driveSegment: 'Create a segment following the UR drive',
             driveSegmentDesc: 'With an update request (UR) that contains the user\'s drive, creates an unsaved, unconnected segment following that drive (simplified), then selects it.',
             driveSegmentNone: 'Goldfish: this UR has no drive',
-            driveSegmentCovered: 'Goldfish: the UR drive is already covered by existing segments',
+            driveSegmentCovered: 'Goldfish: no part of the UR drive of at least 50 m outside existing segments',
             driveSegmentDone: (n) => `Goldfish: ${n} segment(s) created from the UR drive`,
             driveSegmentFailed: 'Goldfish: could not create the segment, see the console',
             connectedSuggestions: 'Select connected suggestions',
