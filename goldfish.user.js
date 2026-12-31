@@ -502,7 +502,8 @@
             appliedStopped: (n) => `Goldfish : interrompu, plafond horaire atteint (${n} changement(s) appliqué(s))`,
             close: 'Fermer',
             whatsNewTitle: (version) => `Goldfish ${version} : nouveautés`,
-            closeShapeDelete: 'Supprimer le point',
+            closeShapeWarning: (m) => `Point de forme trop proche de la jonction (moins de ${m} m)`,
+            closeShapeDelete: 'Supprimer ce point',
             closeShapeDeleted: 'Goldfish : point supprimé',
             closeShapeRefused: 'Goldfish : point non supprimable (droits, visibilité ou erreur, voir la console)',
             quotaReached: (name, limit) => `Goldfish : plafond de ${limit} éditions scriptées par heure atteint (${name}), actions interrompues`,
@@ -731,7 +732,8 @@
             appliedStopped: (n) => `Goldfish: stopped, hourly limit reached (${n} change(s) applied)`,
             close: 'Close',
             whatsNewTitle: (version) => `Goldfish ${version}: what's new`,
-            closeShapeDelete: 'Delete point',
+            closeShapeWarning: (m) => `Shape point too close to the junction (less than ${m} m)`,
+            closeShapeDelete: 'Delete this point',
             closeShapeDeleted: 'Goldfish: point deleted',
             closeShapeRefused: 'Goldfish: point cannot be deleted (rights, visibility or error, see the console)',
             quotaReached: (name, limit) => `Goldfish: hourly limit of ${limit} scripted edits reached (${name}), actions stopped`,
@@ -1709,9 +1711,12 @@
                 position: 'fixed', zIndex: 10002, padding: '6px', borderRadius: '6px', background: '#fff',
                 border: `2px solid ${CLOSE_SHAPE_COLOR}`, boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
             });
+            const label = document.createElement('div');
+            Object.assign(label.style, { marginBottom: '6px', color: '#222', font: '13px sans-serif', maxWidth: '240px' });
             const button = document.createElement('button');
             button.type = 'button';
             Object.assign(button.style, {
+                display: 'block', width: '100%',
                 border: 'none', borderRadius: '4px', padding: '5px 10px', cursor: 'pointer',
                 background: CLOSE_SHAPE_COLOR, color: '#fff', font: '13px sans-serif',
             });
@@ -1720,13 +1725,15 @@
                 hideCloseShapePopup();
                 if (target) deleteCloseShapePoint(target);
             });
-            closeShapePopup.appendChild(button);
+            closeShapePopup.append(label, button);
             closeShapePopup.addEventListener('mouseenter', () => clearTimeout(closeShapeHideTimer));
             closeShapePopup.addEventListener('mouseleave', scheduleHideCloseShapePopup);
             document.body.appendChild(closeShapePopup);
         }
         closeShapeTarget = { segmentId, end };
-        closeShapePopup.firstChild.textContent = t('closeShapeDelete');
+        const [label, button] = closeShapePopup.children;
+        label.textContent = t('closeShapeWarning', CLOSE_SHAPE_M);
+        button.textContent = t('closeShapeDelete');
         closeShapePopup.style.display = 'block';
         const { width, height } = closeShapePopup.getBoundingClientRect();
         closeShapePopup.style.left = `${Math.max(0, Math.min(x + 10, window.innerWidth - width))}px`;
